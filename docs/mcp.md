@@ -86,7 +86,11 @@ The endpoint is stateless. It issues no MCP session ids and answers each JSON-RP
 Access tokens are signed PASETO `v4.local` strings backed by a revocable row. Get one in either of these ways:
 
 - **CLI:** `charter tokens:create <email> [name]` prints the token once. It cannot be recovered later.
-- **API:** `POST /api/auth/token` with `{"email": "...", "password": "...", "name": "..."}` returns `{"access_token": "...", "token_type": "Bearer", "expires_at": "..."}`. This endpoint is rate-limited to 10 requests per minute.
+- **Web UI:** sign in at `/login`, then create a token from `/account`.
+- **API (password mode):** `POST /api/auth/token` with `{"email": "...", "password": "...", "name": "..."}` returns `{"access_token": "...", "token_type": "Bearer", "expires_at": "..."}`. Rate-limited to 10 requests per minute. Hidden when `CHARTER_AUTH_MODE=sso`.
+- **API (SSO / web session):** after social login, `POST /api/auth/token/session` (session cookie + CSRF) issues a Bearer token.
+
+Self-service signup is off by default (`CHARTER_ALLOW_SIGNUP=false`). When enabled in password mode, `POST /api/users` creates an account and assigns `CHARTER_DEFAULT_ROLE` when that role exists. Authenticated callers can `GET`/`PATCH /api/user` and, in password mode, `PUT /api/user/password`.
 
 Revoke a token with `charter tokens:revoke [id]` or `DELETE /api/auth/token` (send the token itself as the Bearer credential). Revocation takes effect immediately. Tokens expire after `CHARTER_TOKEN_TTL` seconds (default 30 days).
 
@@ -210,7 +214,10 @@ Offered on stdio, and over HTTP to holders of the admin role. They call the same
 
 | Variable | Default | Effect |
 | --- | --- | --- |
-| `CHARTER_ADMIN_ROLE` | `admin` | Operator admin role: registry tools over `/mcp` today; user management later |
+| `CHARTER_ADMIN_ROLE` | `admin` | Operator admin role: registry tools over `/mcp` |
+| `CHARTER_AUTH_MODE` | `password` | `password` (email/password) or `sso` (social providers only) |
+| `CHARTER_ALLOW_SIGNUP` | `false` | Allow self-registration via API/UI (and SSO first-login create) |
+| `CHARTER_DEFAULT_ROLE` | unset | Role name assigned to newly created users when set |
 | `CHARTER_TOKEN_TTL` | `2592000` (30 days) | Lifetime of newly issued access tokens, in seconds |
 | `CHARTER_TOKEN_CACHE_TTL` | `300` | How long a validated token is cached before it is checked again. Revocation and role changes clear the cache |
 | `CHARTER_TOKEN_KEY` | derived from `APP_KEY` | 32-byte hex key that signs access tokens |
@@ -232,4 +239,4 @@ Spans are exported with the rest of the application's traces when `OTEL_EXPORTER
 
 ## Compared with the CLI and REST
 
-The registry tools mirror the `resources:*`, `fields:*`, `roles:*`, `permissions:*`, `users:*`, `ledger:*` and `config:*` console commands. Creating users and managing tokens stay CLI-only. The record tools are the MCP counterpart to REST `/v1` and enforce the same permissions. They don't offer full replacement (`PUT`) or anonymous access.
+The registry tools mirror the `resources:*`, `fields:*`, `roles:*`, `permissions:*`, `users:*`, `ledger:*` and `config:*` console commands. Self-service signup and token issue also exist on the HTTP API and web UI when configured. The record tools are the MCP counterpart to REST `/v1` and enforce the same permissions. They don't offer full replacement (`PUT`) or anonymous access.

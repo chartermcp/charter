@@ -7,6 +7,7 @@ use std::sync::Arc;
 use serde_json::{Map, Value, json};
 
 use super::query::{self, Column, Op, SystemColumn};
+use crate::config::charter::{AuthMode, Charter};
 use crate::support::registry::{FieldDef, FieldKind, OnDelete, Relation, ResourceDef};
 
 const EXAMPLE_UUID: &str = "00000000-0000-4000-8000-000000000000";
@@ -21,9 +22,15 @@ pub(crate) fn document(resources: &[&ResourceDef], base: &str) -> Value {
     enabled.sort_by(|left, right| left.name.cmp(&right.name));
 
     let names = resource_names(&enabled);
-    let mut paths = Map::with_capacity(enabled.len() * 2);
-    let mut tags = Vec::with_capacity(enabled.len());
+    let mut paths = Map::with_capacity(enabled.len() * 2 + 8);
+    let mut tags = Vec::with_capacity(enabled.len() + 1);
     let mut schemas = shared_schemas();
+
+    auth_paths(&mut paths);
+    tags.push(json!({
+        "name": "Auth",
+        "description": "Token issue/revoke and self-service account endpoints.",
+    }));
 
     for (resource, names) in enabled.iter().zip(&names) {
         tags.push(tag(resource, names));
@@ -50,12 +57,25 @@ pub(crate) fn document(resources: &[&ResourceDef], base: &str) -> Value {
         paths.insert(format!("/v1/{}/{{id}}", resource.name), Value::Object(item));
     }
 
+    schemas.extend(auth_schemas());
+
+    let mut description = String::from(
+        "Charter's HTTP API returns JSON:API documents for resource records. Token and self-service account endpoints are under `/api`.",
+    );
+    let config = laravel::config();
+    let charter = config.section::<Charter>();
+    if let Ok(AuthMode::Sso) = charter.auth_mode() {
+        description.push_str(
+            " Password login is disabled (`CHARTER_AUTH_MODE=sso`); use the web UI social-login flow, then create a token from `/account` or `POST /api/auth/token/session`.",
+        );
+    }
+
     json!({
         "openapi": "3.1.0",
         "info": {
             "title": "Charter",
             "version": env!("CARGO_PKG_VERSION"),
-            "description": "Charter's HTTP API returns JSON:API documents.",
+            "description": description,
         },
         "servers": [{
             "url": base,
@@ -152,24 +172,24 @@ fn resource_names(resources: &[&ResourceDef]) -> Vec<Names> {
 
 /// `todos` → `todo`, `blog_posts` → `blog_post`, `categories` → `category`, `statuses` → `status`.
 fn to_singular(name: &str) -> String {
-    if let Some(stem) = name.strip_suffix("ies") {
-        if !stem.is_empty() {
-            return format!("{stem}y");
-        }
+    if let Some(stem) = name.strip_suffix("ies")
+        && !stem.is_empty()
+    {
+        return format!("{stem}y");
     }
 
-    if let Some(stem) = name.strip_suffix("es") {
-        if !stem.is_empty() && ends_with_sibilant(stem) {
-            return stem.to_string();
-        }
+    if let Some(stem) = name.strip_suffix("es")
+        && !stem.is_empty()
+        && ends_with_sibilant(stem)
+    {
+        return stem.to_string();
     }
 
-    if !name.ends_with("ss") {
-        if let Some(stem) = name.strip_suffix('s') {
-            if !stem.is_empty() {
-                return stem.to_string();
-            }
-        }
+    if !name.ends_with("ss")
+        && let Some(stem) = name.strip_suffix('s')
+        && !stem.is_empty()
+    {
+        return stem.to_string();
     }
 
     name.to_string()
@@ -602,15 +622,15 @@ fn insert_example(schema: &mut Map<String, Value>, example: &str) {
     if schema.contains_key("pattern") {
         return;
     }
-    if let Some(min) = schema.get("minLength").and_then(Value::as_u64) {
-        if (example.len() as u64) < min {
-            return;
-        }
+    if let Some(min) = schema.get("minLength").and_then(Value::as_u64)
+        && (example.len() as u64) < min
+    {
+        return;
     }
-    if let Some(max) = schema.get("maxLength").and_then(Value::as_u64) {
-        if (example.len() as u64) > max {
-            return;
-        }
+    if let Some(max) = schema.get("maxLength").and_then(Value::as_u64)
+        && (example.len() as u64) > max
+    {
+        return;
     }
     schema.insert("examples".into(), json!([example]));
 }
@@ -855,10 +875,12 @@ fn created(resource: &str, names: &Names) -> Value {
 }
 
 fn shared_responses() -> Map<String, Value> {
-    let mut responses = Map::with_capacity(3);
+    let mut responses = Map::with_capacity(5);
     responses.insert("Unauthenticated".into(), error_body("unauthenticated."));
     responses.insert("Forbidden".into(), error_body("forbidden."));
     responses.insert("NotFound".into(), error_body("not_found."));
+    responses.insert("Conflict".into(), error_body("conflict."));
+    responses.insert("UnprocessableEntity".into(), error_body("unprocessable_entity."));
     responses
 }
 
@@ -1121,4 +1143,309 @@ fn filter_schema(column: &Column, op: Op) -> Value {
             | FieldKind::Relation => json!({ "type": "string" }),
         },
     }
+}
+
+
+fn auth_paths(paths: &mut Map<String, Value>) {
+    let config = laravel::config();
+    let charter = config.section::<Charter>();
+    let mode = charter.auth_mode().unwrap_or(AuthMode::Password);
+    let allow_signup = charter.allows_signup();
+
+    if mode == AuthMode::Password {
+        paths.insert(
+            "/api/auth/token".into(),
+            json!({
+                "post": {
+                    "tags": ["Auth"],
+                    "operationId": "issueToken",
+                    "summary": "Issue an access token with email and password",
+                    "requestBody": {
+                        "required": true,
+                        "content": {
+                            "application/json": {
+                                "schema": { "$ref": "#/components/schemas/IssueTokenRequest" }
+                            }
+                        }
+                    },
+                    "responses": {
+                        "201": {
+                            "description": "Token issued.",
+                            "content": {
+                                "application/json": {
+                                    "schema": { "$ref": "#/components/schemas/TokenResponse" }
+                                }
+                            }
+                        },
+                        "401": { "$ref": "#/components/responses/Unauthenticated" },
+                        "422": { "$ref": "#/components/responses/UnprocessableEntity" },
+                    }
+                },
+                "delete": {
+                    "tags": ["Auth"],
+                    "operationId": "revokeToken",
+                    "summary": "Revoke the access token sent as Bearer credential",
+                    "security": [{ "bearerAuth": [] }],
+                    "responses": {
+                        "204": { "description": "Token revoked." },
+                        "401": { "$ref": "#/components/responses/Unauthenticated" },
+                    }
+                }
+            }),
+        );
+    } else {
+        paths.insert(
+            "/api/auth/token".into(),
+            json!({
+                "delete": {
+                    "tags": ["Auth"],
+                    "operationId": "revokeToken",
+                    "summary": "Revoke the access token sent as Bearer credential",
+                    "security": [{ "bearerAuth": [] }],
+                    "responses": {
+                        "204": { "description": "Token revoked." },
+                        "401": { "$ref": "#/components/responses/Unauthenticated" },
+                    }
+                }
+            }),
+        );
+        paths.insert(
+            "/api/auth/token/session".into(),
+            json!({
+                "post": {
+                    "tags": ["Auth"],
+                    "operationId": "issueTokenFromSession",
+                    "summary": "Issue an access token for the current web session (after SSO)",
+                    "description": "Requires a web session cookie from the SSO/login UI. CSRF applies.",
+                    "requestBody": {
+                        "required": false,
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "name": { "type": "string", "default": "api" }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "responses": {
+                        "201": {
+                            "description": "Token issued.",
+                            "content": {
+                                "application/json": {
+                                    "schema": { "$ref": "#/components/schemas/TokenResponse" }
+                                }
+                            }
+                        },
+                        "401": { "$ref": "#/components/responses/Unauthenticated" },
+                    }
+                }
+            }),
+        );
+    }
+
+    if allow_signup && mode == AuthMode::Password {
+        paths.insert(
+            "/api/users".into(),
+            json!({
+                "post": {
+                    "tags": ["Auth"],
+                    "operationId": "signUp",
+                    "summary": "Create a user account",
+                    "requestBody": {
+                        "required": true,
+                        "content": {
+                            "application/json": {
+                                "schema": { "$ref": "#/components/schemas/SignUpRequest" }
+                            }
+                        }
+                    },
+                    "responses": {
+                        "201": {
+                            "description": "User created.",
+                            "content": {
+                                "application/json": {
+                                    "schema": { "$ref": "#/components/schemas/UserResponse" }
+                                }
+                            }
+                        },
+                        "403": { "$ref": "#/components/responses/Forbidden" },
+                        "409": { "$ref": "#/components/responses/Conflict" },
+                        "422": { "$ref": "#/components/responses/UnprocessableEntity" },
+                    }
+                }
+            }),
+        );
+    }
+
+    let mut user_item = Map::new();
+    user_item.insert(
+        "get".into(),
+        json!({
+            "tags": ["Auth"],
+            "operationId": "getCurrentUser",
+            "summary": "Get the authenticated user",
+            "security": [{ "bearerAuth": [] }],
+            "responses": {
+                "200": {
+                    "description": "Current user.",
+                    "content": {
+                        "application/json": {
+                            "schema": { "$ref": "#/components/schemas/UserResponse" }
+                        }
+                    }
+                },
+                "401": { "$ref": "#/components/responses/Unauthenticated" },
+            }
+        }),
+    );
+    user_item.insert(
+        "patch".into(),
+        json!({
+            "tags": ["Auth"],
+            "operationId": "updateCurrentUser",
+            "summary": "Update the authenticated user's name and/or email",
+            "security": [{ "bearerAuth": [] }],
+            "requestBody": {
+                "required": true,
+                "content": {
+                    "application/json": {
+                        "schema": { "$ref": "#/components/schemas/UpdateProfileRequest" }
+                    }
+                }
+            },
+            "responses": {
+                "200": {
+                    "description": "Updated user.",
+                    "content": {
+                        "application/json": {
+                            "schema": { "$ref": "#/components/schemas/UserResponse" }
+                        }
+                    }
+                },
+                "401": { "$ref": "#/components/responses/Unauthenticated" },
+                "409": { "$ref": "#/components/responses/Conflict" },
+                "422": { "$ref": "#/components/responses/UnprocessableEntity" },
+            }
+        }),
+    );
+    paths.insert("/api/user".into(), Value::Object(user_item));
+
+    if mode == AuthMode::Password {
+        paths.insert(
+            "/api/user/password".into(),
+            json!({
+                "put": {
+                    "tags": ["Auth"],
+                    "operationId": "changePassword",
+                    "summary": "Change the authenticated user's password",
+                    "security": [{ "bearerAuth": [] }],
+                    "requestBody": {
+                        "required": true,
+                        "content": {
+                            "application/json": {
+                                "schema": { "$ref": "#/components/schemas/ChangePasswordRequest" }
+                            }
+                        }
+                    },
+                    "responses": {
+                        "204": { "description": "Password updated." },
+                        "401": { "$ref": "#/components/responses/Unauthenticated" },
+                        "422": { "$ref": "#/components/responses/UnprocessableEntity" },
+                    }
+                }
+            }),
+        );
+    }
+}
+
+fn auth_schemas() -> Map<String, Value> {
+    let mut schemas = Map::new();
+    schemas.insert(
+        "IssueTokenRequest".into(),
+        json!({
+            "type": "object",
+            "required": ["email", "password"],
+            "properties": {
+                "email": { "type": "string", "format": "email" },
+                "password": { "type": "string", "format": "password" },
+                "name": { "type": "string", "description": "Token label", "default": "api" },
+            }
+        }),
+    );
+    schemas.insert(
+        "TokenResponse".into(),
+        json!({
+            "type": "object",
+            "required": ["access_token", "token_type", "expires_at"],
+            "properties": {
+                "access_token": { "type": "string" },
+                "token_type": { "type": "string", "enum": ["Bearer"] },
+                "expires_at": { "type": "string", "format": "date-time" },
+            }
+        }),
+    );
+    schemas.insert(
+        "SignUpRequest".into(),
+        json!({
+            "type": "object",
+            "required": ["name", "email", "password"],
+            "properties": {
+                "name": { "type": "string" },
+                "email": { "type": "string", "format": "email" },
+                "password": { "type": "string", "format": "password", "minLength": 8, "maxLength": 128 },
+            }
+        }),
+    );
+    schemas.insert(
+        "UpdateProfileRequest".into(),
+        json!({
+            "type": "object",
+            "properties": {
+                "name": { "type": "string" },
+                "email": { "type": "string", "format": "email" },
+            }
+        }),
+    );
+    schemas.insert(
+        "ChangePasswordRequest".into(),
+        json!({
+            "type": "object",
+            "required": ["current_password", "password"],
+            "properties": {
+                "current_password": { "type": "string", "format": "password" },
+                "password": { "type": "string", "format": "password", "minLength": 8, "maxLength": 128 },
+            }
+        }),
+    );
+    schemas.insert(
+        "UserResponse".into(),
+        json!({
+            "type": "object",
+            "required": ["id", "name", "email", "roles"],
+            "properties": {
+                "id": { "type": "string", "format": "uuid" },
+                "name": { "type": "string" },
+                "email": { "type": "string", "format": "email" },
+                "email_verified_at": { "type": ["string", "null"], "format": "date-time" },
+                "provider": { "type": ["string", "null"] },
+                "created_at": { "type": "string", "format": "date-time" },
+                "updated_at": { "type": "string", "format": "date-time" },
+                "roles": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "required": ["id", "name"],
+                        "properties": {
+                            "id": { "type": "string", "format": "uuid" },
+                            "name": { "type": "string" },
+                        }
+                    }
+                }
+            }
+        }),
+    );
+    schemas
 }

@@ -1,7 +1,8 @@
 use laravel::http::middleware::Throttle;
 use laravel::prelude::*;
 
-use crate::http::handlers::auth_tokens;
+use crate::http::handlers::{account, auth_tokens};
+use crate::http::middleware::authenticate_token;
 
 pub fn routes(route: &mut Router) {
     route
@@ -12,4 +13,20 @@ pub fn routes(route: &mut Router) {
         });
 
     route.delete("/auth/token", auth_tokens::destroy);
+
+    route
+        .prefix("/users")
+        .middleware(Throttle::per_minute(10).bucket("auth-signup"))
+        .group(|route| {
+            route.post("/", account::store);
+        });
+
+    route
+        .prefix("/user")
+        .middleware(authenticate_token)
+        .group(|route| {
+            route.get("/", account::show);
+            route.patch("/", account::update);
+            route.put("/password", account::update_password);
+        });
 }

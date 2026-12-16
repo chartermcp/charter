@@ -7,8 +7,72 @@
 @source not '../../target';
 
 @theme {
-    --font-sans:
-        'Instrument Sans', ui-sans-serif, system-ui, sans-serif, 'Apple Color Emoji', 'Segoe UI Emoji',
-        'Segoe UI Symbol', 'Noto Color Emoji';
-    --font-serif: 'Instrument Serif', ui-serif, Georgia, serif;
+    --font-sans: 'Geist', system-ui, sans-serif;
+    --font-mono: 'Geist Mono', ui-monospace, monospace;
+
+    --color-bg: var(--bg);
+    --color-surface: var(--surface);
+    --color-line: var(--line);
+    --color-line-strong: var(--line-strong);
+    --color-accent: var(--accent);
+    --color-accent-text: var(--accent-text);
+    --color-ink: var(--ink);
+    --color-foreground: var(--text);
+    --color-muted: var(--text-muted);
+    --color-soft: var(--text-soft);
+    --color-faint: var(--text-faint);
+    --color-danger: var(--danger);
+}
+
+:root {
+    color-scheme: light dark;
+    --bg: #f6f2f9;
+    --surface: #fff;
+    --line: #e5dded;
+    --line-strong: #c9bed8;
+    --accent: #e5483b;
+    --accent-text: #c93a2e;
+    --glow: #e5483b1f;
+    --glow-soft: #e5483b0d;
+    --text: #18121f;
+    --text-muted: #57516a;
+    --text-soft: #3d3648;
+    --text-faint: #6f6880;
+    --danger: #c93a2e;
+    --ink: #fafafa;
+    --btn-primary-hover: #09090b;
+}
+
+@media (prefers-color-scheme: dark) {
+    :root {
+        --bg: #0f0a16;
+        --surface: #1c1529;
+        --line: #2e243c;
+        --line-strong: #433556;
+        --accent: #e5483b;
+        --accent-text: #e5483b;
+        --glow: #e5483b26;
+        --glow-soft: #e5483b12;
+        --text: #fafafa;
+        --text-muted: #a1a1aa;
+        --text-soft: #d4d4d8;
+        --text-faint: #82828c;
+        --danger: #f0625a;
+        --ink: #09090b;
+        --btn-primary-hover: #fff;
+    }
+}
+
+@layer base {
+    html {
+        @apply antialiased;
+    }
+
+    body {
+        @apply m-0 min-h-svh bg-bg font-sans text-foreground;
+    }
+
+    ::selection {
+        background: color-mix(in srgb, var(--accent) 35%, transparent);
+    }
 }

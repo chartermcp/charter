@@ -103,10 +103,19 @@ async fn the_spec_matches_the_enabled_resources(app: Application) -> laravel::Re
     response.assert_ok().assert_header("content-type", "application/json");
     let spec = response.json();
     assert_eq!(spec["openapi"], "3.1.0");
-    assert_eq!(
-        spec["info"]["description"],
-        "Charter's HTTP API returns JSON:API documents."
+    assert!(
+        spec["info"]["description"]
+            .as_str()
+            .is_some_and(|text| text.contains("JSON:API")),
+        "{}",
+        spec["info"]["description"]
     );
+    assert!(spec["paths"]["/api/auth/token"]["post"].is_object());
+    assert!(spec["paths"]["/api/auth/token"]["delete"].is_object());
+    assert!(spec["paths"]["/api/user"]["get"].is_object());
+    assert!(spec["paths"]["/api/user"]["patch"].is_object());
+    assert!(spec["paths"]["/api/user/password"]["put"].is_object());
+    assert!(spec["paths"]["/api/users"].is_null());
     assert_eq!(spec["servers"][0]["description"], "This Charter server");
     assert_eq!(spec["components"]["securitySchemes"]["bearerAuth"]["scheme"], "bearer");
 
@@ -321,4 +330,30 @@ fn parameter<'a>(operation: &'a Value, name: &str) -> Option<&'a Value> {
 /// The schema itself, or the non-null branch when the field is optional.
 fn shape(schema: &Value) -> &Value {
     schema.get("anyOf").and_then(|options| options.get(0)).unwrap_or(schema)
+}
+
+
+fn with_sso_and_signup() -> Application {
+    app::testing::configure()
+        .with_env("CHARTER_AUTH_MODE", "sso")
+        .with_env("CHARTER_ALLOW_SIGNUP", "true")
+        .create()
+}
+
+#[laravel::test(app = with_sso_and_signup)]
+async fn auth_paths_follow_config(app: Application) -> laravel::Result<()> {
+    let spec = app.get("/openapi.json").await.assert_ok().json();
+
+    assert!(spec["paths"]["/api/auth/token"]["post"].is_null());
+    assert!(spec["paths"]["/api/auth/token"]["delete"].is_object());
+    assert!(spec["paths"]["/api/auth/token/session"]["post"].is_object());
+    assert!(spec["paths"]["/api/user/password"].is_null());
+    assert!(spec["paths"]["/api/users"].is_null());
+    assert!(
+        spec["info"]["description"]
+            .as_str()
+            .is_some_and(|text| text.contains("CHARTER_AUTH_MODE=sso"))
+    );
+
+    Ok(())
 }

@@ -17,6 +17,10 @@ pub fn configure() -> ApplicationBuilder {
             ("CACHE_STORE", "memory"),
             // refresh_database already migrates; skip boot-time auto-migrate.
             ("CHARTER_AUTO_MIGRATE", "false"),
+            // Keep auth gates independent of the developer's local `.env`.
+            ("CHARTER_ALLOW_SIGNUP", "false"),
+            ("CHARTER_AUTH_MODE", "password"),
+            ("CHARTER_DEFAULT_ROLE", ""),
             ("FEATURE_STORE", "memory"),
             ("INERTIA_SSR", "false"),
             ("MAIL_MAILER", "log"),

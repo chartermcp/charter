@@ -1,9 +1,12 @@
 //! Creating and changing users and the roles they hold.
 
+use laravel::auth::social;
+use laravel::hash;
 use laravel::model::{create, update};
 use laravel::str::Uuid;
 
 use crate::models::{Role, User, normalize_email, validate_user_email, validate_user_name, validate_user_password};
+use crate::support::auth_gates;
 
 /// Fields left as `None` are not changed.
 #[derive(Clone, Debug, Default)]
@@ -33,6 +36,63 @@ pub async fn create(name: &str, email: &str, password: &str, roles: &[Role]) -> 
     }
 
     Ok(user)
+}
+
+/// Creates or links a user from a social profile. Returns `None` when the email is unverified
+/// or when signups are disabled and no existing account can be linked.
+pub async fn find_or_create_from_social(profile: &social::User) -> laravel::Result<Option<User>> {
+    let linked = User::query()
+        .filter(User::provider.eq(&profile.provider) & User::provider_id.eq(&profile.id))
+        .first()
+        .await?;
+
+    if linked.is_some() {
+        return Ok(linked);
+    }
+
+    let Some(email) = profile.verified_email() else {
+        return Ok(None);
+    };
+
+    if let Some(mut user) = User::query().filter(User::email.eq(email)).first().await? {
+        if user.email_verified_at.is_none() {
+            update!(user {
+                password: None,
+                email_verified_at: laravel::now()
+            })
+            .await?;
+        }
+
+        if user.provider.is_none() {
+            update!(user {
+                provider: &profile.provider,
+                provider_id: &profile.id
+            })
+            .await?;
+        }
+
+        return Ok(Some(user));
+    }
+
+    if !auth_gates::charter().allows_signup() {
+        return Ok(None);
+    }
+
+    let user = create!(User {
+        name: profile.name.as_deref().unwrap_or(email).to_string(),
+        email: email,
+        email_verified_at: laravel::now(),
+        provider: &profile.provider,
+        provider_id: &profile.id,
+    })
+    .await?;
+
+    let roles = auth_gates::charter().resolve_default_roles().await?;
+    for role in &roles {
+        user.assign_role(role).await?;
+    }
+
+    Ok(Some(user))
 }
 
 pub async fn update(id: Uuid, changes: UserChanges) -> laravel::Result<User> {
@@ -92,6 +152,37 @@ pub async fn update(id: Uuid, changes: UserChanges) -> laravel::Result<User> {
     }
 
     Ok(user)
+}
+
+pub async fn update_profile(user: &mut User, name: Option<String>, email: Option<String>) -> laravel::Result<()> {
+    let changes = UserChanges {
+        name,
+        email,
+        ..UserChanges::default()
+    };
+
+    *user = update(user.id, changes).await?;
+    Ok(())
+}
+
+pub async fn change_password(user: &mut User, current: &str, new_password: &str) -> laravel::Result<()> {
+    let Some(hash) = user.password.as_ref() else {
+        return Err(laravel::Error::msg("account has no password"));
+    };
+
+    if !hash::check(current, hash).await {
+        return Err(laravel::Error::msg("current password is incorrect"));
+    }
+
+    validate_user_password(new_password).map_err(laravel::Error::msg)?;
+
+    update!(*user {
+        password: new_password,
+        updated_at: laravel::now(),
+    })
+    .await?;
+
+    Ok(())
 }
 
 async fn sync_roles(user: &User, wanted: &[Role]) -> laravel::Result<()> {

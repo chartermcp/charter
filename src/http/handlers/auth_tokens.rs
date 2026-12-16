@@ -5,6 +5,7 @@ use serde_json::json;
 use crate::config::charter::Charter;
 use crate::models::{User, normalize_email};
 use crate::support::api::{ApiError, ApiErrors};
+use crate::support::auth_gates;
 use crate::support::ledger::{self, Source};
 use crate::support::tokens;
 
@@ -18,6 +19,10 @@ pub struct IssueToken {
 
 /// Exchange an email and password for an access token.
 pub async fn store(request: Request) -> laravel::Result<Response> {
+    if let Err(error) = auth_gates::require_password_mode() {
+        return Ok(error.into_response());
+    }
+
     let input: IssueToken = match request.parse() {
         Ok(input) => input,
         Err(_) => return Ok(ApiError::invalid_json("body must be a JSON object").into_response()),
@@ -40,29 +45,18 @@ pub async fn store(request: Request) -> laravel::Result<Response> {
         return Ok(invalid_credentials());
     };
 
-    if !hash::check(&password, &user.password).await {
+    let Some(hash) = user.password.as_ref() else {
+        return Ok(invalid_credentials());
+    };
+
+    if !hash::check(&password, hash).await {
         return Ok(invalid_credentials());
     }
 
     ledger::source(Source::Api);
     ledger::acting_as(&user).await?;
 
-    let ttl = laravel::config().section::<Charter>().token_ttl;
-    let name = input.name.as_deref().unwrap_or("api");
-    let issued = match tokens::issue(&user, name, ttl).await {
-        Ok(issued) => issued,
-        Err(error) => return Ok(ApiError::bad_request(error.to_string()).into_response()),
-    };
-
-    Ok((
-        StatusCode::CREATED,
-        Json(json!({
-            "access_token": issued.token,
-            "token_type": "Bearer",
-            "expires_at": issued.record.expires_at,
-        })),
-    )
-        .into_response())
+    token_response(&user, input.name.as_deref().unwrap_or("api")).await
 }
 
 /// Revoke the token this request authenticated with.
@@ -79,6 +73,24 @@ pub async fn destroy(request: Request) -> laravel::Result<Response> {
     tokens::revoke(principal.token_id).await?;
 
     Ok(StatusCode::NO_CONTENT.into_response())
+}
+
+async fn token_response(user: &User, name: &str) -> laravel::Result<Response> {
+    let ttl = laravel::config().section::<Charter>().token_ttl;
+    let issued = match tokens::issue(user, name, ttl).await {
+        Ok(issued) => issued,
+        Err(error) => return Ok(ApiError::bad_request(error.to_string()).into_response()),
+    };
+
+    Ok((
+        StatusCode::CREATED,
+        Json(json!({
+            "access_token": issued.token,
+            "token_type": "Bearer",
+            "expires_at": issued.record.expires_at,
+        })),
+    )
+        .into_response())
 }
 
 fn invalid_credentials() -> Response {

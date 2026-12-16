@@ -1,4 +1,5 @@
 pub mod api;
+pub mod auth_gates;
 pub mod authz;
 pub mod field_validations;
 pub mod ledger;

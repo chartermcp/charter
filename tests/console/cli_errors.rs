@@ -36,7 +36,7 @@ async fn json_failures_emit_one_stderr_object(app: Application) -> laravel::Resu
     assert!(error["summary"].as_str().unwrap().contains("Pass --yes"));
     assert!(error["detail"].is_null());
     assert_eq!(error["fields"], serde_json::json!([]));
-    assert!(error["next_steps"].as_array().unwrap().len() >= 1);
+    assert!(!error["next_steps"].as_array().unwrap().is_empty());
     assert_eq!(error["exit_code"], 6);
 
     Ok(())

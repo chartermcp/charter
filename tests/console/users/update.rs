@@ -25,7 +25,7 @@ async fn updating_a_user_changes_details_and_syncs_roles(app: Application) -> la
 
     assert_eq!(user.name, "Ada Lovelace");
     assert_eq!(user.email, "ada.new@example.com");
-    assert!(hash::check("brand-new-pass", &user.password).await);
+    assert!(hash::check("brand-new-pass", user.password.as_ref().unwrap()).await);
     assert!(user.has_role("viewer").await?);
     assert!(!user.has_role("editor").await?);
 
@@ -51,7 +51,7 @@ async fn updating_a_user_may_keep_their_own_email_and_password(app: Application)
     let updated = User::query().filter(User::id.eq(user.id)).first_or_fail().await?;
 
     assert_eq!(updated.name, "Renamed");
-    assert!(hash::check("password", &updated.password).await);
+    assert!(hash::check("password", updated.password.as_ref().unwrap()).await);
 
     Ok(())
 }

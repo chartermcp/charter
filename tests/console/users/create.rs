@@ -24,7 +24,7 @@ async fn creating_a_user_via_prompts_persists_it_with_roles(app: Application) ->
         .await?;
 
     assert_eq!(user.name, "Ada Lovelace");
-    assert!(hash::check("correct-horse", &user.password).await);
+    assert!(hash::check("correct-horse", user.password.as_ref().unwrap()).await);
     assert!(user.has_role("editor").await?);
     assert!(!user.has_role("viewer").await?);
 

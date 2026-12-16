@@ -1,4 +1,33 @@
+use std::str::FromStr;
+
 use laravel::config::Section;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AuthMode {
+    Password,
+    Sso,
+}
+
+impl FromStr for AuthMode {
+    type Err = String;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "password" => Ok(Self::Password),
+            "sso" => Ok(Self::Sso),
+            other => Err(format!("unsupported CHARTER_AUTH_MODE `{other}`: use password or sso")),
+        }
+    }
+}
+
+impl AuthMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Password => "password",
+            Self::Sso => "sso",
+        }
+    }
+}
 
 #[derive(Debug, Clone, Section)]
 pub struct Charter {
@@ -34,4 +63,56 @@ pub struct Charter {
     /// Name of the operator admin role (registry tools, and later user management).
     #[env("CHARTER_ADMIN_ROLE", default = "admin")]
     pub admin_role: String,
+
+    /// Allow self-registration via password signup or SSO first-login create.
+    #[env("CHARTER_ALLOW_SIGNUP", default = false)]
+    pub allow_signup: bool,
+
+    /// Role name assigned to newly created users. When unset, no default role is attached.
+    #[env("CHARTER_DEFAULT_ROLE")]
+    pub default_role: Option<String>,
+
+    /// How users authenticate: `password` (email/password) or `sso` (social providers).
+    #[env("CHARTER_AUTH_MODE", default = "password")]
+    pub auth_mode: String,
+}
+
+impl Charter {
+    pub fn auth_mode(&self) -> laravel::Result<AuthMode> {
+        self.auth_mode
+            .parse()
+            .map_err(|error: String| laravel::Error::msg(error))
+    }
+
+    pub fn allows_password_auth(&self) -> laravel::Result<bool> {
+        Ok(self.auth_mode()? == AuthMode::Password)
+    }
+
+    pub fn allows_sso(&self) -> laravel::Result<bool> {
+        Ok(self.auth_mode()? == AuthMode::Sso)
+    }
+
+    pub fn allows_signup(&self) -> bool {
+        self.allow_signup
+    }
+
+    /// Role names that should be attached when a user is created without an explicit role list.
+    pub async fn resolve_default_roles(&self) -> laravel::Result<Vec<crate::models::Role>> {
+        let Some(name) = self
+            .default_role
+            .as_deref()
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+        else {
+            return Ok(Vec::new());
+        };
+
+        let Some(role) = crate::models::Role::find_live_by_name(name).await? else {
+            return Err(laravel::Error::msg(format!(
+                "default role `{name}` does not exist; create it or unset CHARTER_DEFAULT_ROLE"
+            )));
+        };
+
+        Ok(vec![role])
+    }
 }
