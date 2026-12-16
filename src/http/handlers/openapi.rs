@@ -18,9 +18,10 @@ pub async fn yaml() -> laravel::Result<Response> {
     let document = specification().await?;
     let body = serde_yml::to_string(&document).map_err(|error| laravel::Error::msg(error.to_string()))?;
 
+    // Browsers download application/yaml; text/yaml displays inline...
     Ok((StatusCode::OK, body)
         .into_response()
-        .with_header("content-type", "application/yaml"))
+        .with_header("content-type", "text/yaml; charset=utf-8"))
 }
 
 pub async fn catalog(request: Request) -> laravel::Result<Response> {

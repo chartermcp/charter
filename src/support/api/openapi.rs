@@ -90,7 +90,7 @@ pub(crate) fn catalog(base: &str) -> Value {
             "anchor": format!("{base}/v1"),
             "service-desc": [
                 { "href": format!("{base}/openapi.json"), "type": "application/json" },
-                { "href": format!("{base}/openapi.yaml"), "type": "application/yaml" },
+                { "href": format!("{base}/openapi.yaml"), "type": "text/yaml" },
             ]
         }]
     })

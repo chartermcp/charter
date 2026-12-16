@@ -233,7 +233,8 @@ async fn the_spec_matches_the_enabled_resources(app: Application) -> laravel::Re
     let yaml = app.get("/openapi.yaml").await;
 
     // Assert
-    yaml.assert_ok().assert_header("content-type", "application/yaml");
+    yaml.assert_ok()
+        .assert_header("content-type", "text/yaml; charset=utf-8");
     let yaml = yaml.text();
     assert!(yaml.contains("/v1/posts"), "{yaml}");
     assert!(yaml.contains("/v1/pages"), "{yaml}");
