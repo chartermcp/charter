@@ -10,8 +10,8 @@ use super::query::{self, Column, Op, SystemColumn};
 use crate::config::charter::{AuthMode, Charter};
 use crate::support::registry::{FieldDef, FieldKind, OnDelete, Relation, ResourceDef};
 
-const EXAMPLE_UUID: &str = "00000000-0000-4000-8000-000000000000";
-const EXAMPLE_TIMESTAMP: &str = "2020-01-01T00:00:00Z";
+pub(crate) const EXAMPLE_UUID: &str = "00000000-0000-4000-8000-000000000000";
+pub(crate) const EXAMPLE_TIMESTAMP: &str = "2020-01-01T00:00:00Z";
 
 /// The OpenAPI document for `resources`. Disabled resources are left out.
 #[must_use]
@@ -59,23 +59,12 @@ pub(crate) fn document(resources: &[&ResourceDef], base: &str) -> Value {
 
     schemas.extend(auth_schemas());
 
-    let mut description = String::from(
-        "Charter's HTTP API returns JSON:API documents for resource records. Token and self-service account endpoints are under `/api`.",
-    );
-    let config = laravel::config();
-    let charter = config.section::<Charter>();
-    if let Ok(AuthMode::Sso) = charter.auth_mode() {
-        description.push_str(
-            " Password login is disabled (`CHARTER_AUTH_MODE=sso`); use the web UI social-login flow, then create a token from `/account` or `POST /api/auth/token/session`.",
-        );
-    }
-
     json!({
         "openapi": "3.1.0",
         "info": {
             "title": "Charter",
             "version": env!("CARGO_PKG_VERSION"),
-            "description": description,
+            "description": info_description(),
         },
         "servers": [{
             "url": base,
@@ -100,6 +89,48 @@ pub(crate) fn document(resources: &[&ResourceDef], base: &str) -> Value {
     })
 }
 
+/// `CHARTER_BASE_URL` when it is set. Otherwise the origin of this request.
+#[must_use]
+pub(crate) fn origin() -> String {
+    laravel::config()
+        .section::<Charter>()
+        .base_url
+        .as_deref()
+        .map(str::trim)
+        .filter(|base| !base.is_empty())
+        .map_or_else(|| laravel::url::to("/"), |base| base.trim_end_matches('/').to_string())
+}
+
+/// The OpenAPI `info.description`, including the SSO note when password login is off.
+#[must_use]
+pub(crate) fn info_description() -> String {
+    let mut description = String::from(
+        "Charter's HTTP API returns JSON:API documents for resource records. Token and self-service account endpoints are under `/api`.",
+    );
+    if auth_options().mode == AuthMode::Sso {
+        description.push_str(
+            " Password login is disabled (`CHARTER_AUTH_MODE=sso`); use the web UI social-login flow, then create a token from `/account` or `POST /api/auth/token/session`.",
+        );
+    }
+    description
+}
+
+/// Which auth operations the spec and the docs pages include.
+pub(crate) struct AuthOptions {
+    pub(crate) mode: AuthMode,
+    pub(crate) allow_signup: bool,
+}
+
+#[must_use]
+pub(crate) fn auth_options() -> AuthOptions {
+    let config = laravel::config();
+    let charter = config.section::<Charter>();
+    AuthOptions {
+        mode: charter.auth_mode().unwrap_or(AuthMode::Password),
+        allow_signup: charter.allows_signup(),
+    }
+}
+
 /// `application/linkset+json` catalog pointing at the two spec URLs.
 #[must_use]
 pub(crate) fn catalog(base: &str) -> Value {
@@ -118,11 +149,11 @@ pub(crate) fn catalog(base: &str) -> Value {
 
 /// OpenAPI names for one resource. `singular_pascal` is the raw resource name when two resources
 /// singularize to the same token.
-struct Names {
+pub(crate) struct Names {
     plural_pascal: String,
     singular_pascal: String,
-    label_plural: String,
-    label_singular: String,
+    pub(crate) label_plural: String,
+    pub(crate) label_singular: String,
 }
 
 impl Names {
@@ -139,12 +170,12 @@ impl Names {
         format!("{}{suffix}", self.singular_pascal)
     }
 
-    fn singular_phrase(&self) -> String {
+    pub(crate) fn singular_phrase(&self) -> String {
         format!("{} {}", article(&self.label_singular), self.label_singular)
     }
 }
 
-fn resource_names(resources: &[&ResourceDef]) -> Vec<Names> {
+pub(crate) fn resource_names(resources: &[&ResourceDef]) -> Vec<Names> {
     let singulars = resources
         .iter()
         .map(|resource| to_singular(&resource.name))
@@ -665,7 +696,7 @@ fn insert_number(schema: &mut Map<String, Value>, key: &str, value: &Value) {
     }
 }
 
-fn field_description(field: &FieldDef) -> Option<String> {
+pub(crate) fn field_description(field: &FieldDef) -> Option<String> {
     let mut parts = Vec::new();
 
     if let Some(description) = &field.description {
@@ -745,7 +776,7 @@ fn list_operation(resource: &ResourceDef, names: &Names) -> Value {
     })
 }
 
-fn list_description(resource: &ResourceDef) -> String {
+pub(crate) fn list_description(resource: &ResourceDef) -> String {
     let limit = format!(
         "A list accepts at most {} filters. `include` is not accepted.",
         query::MAX_FILTERS
@@ -955,7 +986,7 @@ fn security(resource: &ResourceDef) -> Value {
     }
 }
 
-fn list_parameters(resource: &ResourceDef) -> Vec<Value> {
+pub(crate) fn list_parameters(resource: &ResourceDef) -> Vec<Value> {
     let mut parameters = Vec::with_capacity(4 + (resource.fields.len() + 3) * Op::ALL.len());
     parameters.extend([
         json!({
@@ -1029,7 +1060,7 @@ fn push_sort(values: &mut Vec<String>, name: &str) {
     values.push(descending);
 }
 
-fn fields_parameter(resource: &ResourceDef) -> Value {
+pub(crate) fn fields_parameter(resource: &ResourceDef) -> Value {
     let names = resource
         .fields
         .iter()
@@ -1145,12 +1176,8 @@ fn filter_schema(column: &Column, op: Op) -> Value {
     }
 }
 
-
 fn auth_paths(paths: &mut Map<String, Value>) {
-    let config = laravel::config();
-    let charter = config.section::<Charter>();
-    let mode = charter.auth_mode().unwrap_or(AuthMode::Password);
-    let allow_signup = charter.allows_signup();
+    let AuthOptions { mode, allow_signup } = auth_options();
 
     if mode == AuthMode::Password {
         paths.insert(

@@ -90,9 +90,7 @@ pub async fn store(request: Request) -> laravel::Result<Response> {
             }
         },
         None => {
-            errors.push(
-                ApiError::validation("required", "password", "password is required").pointer("/password"),
-            );
+            errors.push(ApiError::validation("required", "password", "password is required").pointer("/password"));
             None
         }
     };
@@ -213,7 +211,11 @@ pub async fn update_password(request: Request) -> laravel::Result<Response> {
 
     let mut errors = Vec::new();
 
-    let current = match input.current_password.as_deref().filter(|password| !password.is_empty()) {
+    let current = match input
+        .current_password
+        .as_deref()
+        .filter(|password| !password.is_empty())
+    {
         Some(password) => Some(password),
         None => {
             errors.push(
@@ -233,9 +235,7 @@ pub async fn update_password(request: Request) -> laravel::Result<Response> {
             }
         },
         None => {
-            errors.push(
-                ApiError::validation("required", "password", "password is required").pointer("/password"),
-            );
+            errors.push(ApiError::validation("required", "password", "password is required").pointer("/password"));
             None
         }
     };

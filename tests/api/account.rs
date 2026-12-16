@@ -9,9 +9,7 @@ fn with_signup() -> Application {
 }
 
 fn with_sso() -> Application {
-    app::testing::configure()
-        .with_env("CHARTER_AUTH_MODE", "sso")
-        .create()
+    app::testing::configure().with_env("CHARTER_AUTH_MODE", "sso").create()
 }
 
 fn with_signup_and_default_role() -> Application {
@@ -60,10 +58,7 @@ async fn users_can_sign_up_when_enabled(app: Application) -> laravel::Result<()>
 
 #[laravel::test(app = with_signup_and_default_role)]
 async fn signup_assigns_the_default_role(app: Application) -> laravel::Result<()> {
-    Role::factory()
-        .state(|role, _| role.name("member"))
-        .create()
-        .await?;
+    Role::factory().state(|role, _| role.name("member")).create().await?;
 
     app.post("/api/users")
         .json(json!({

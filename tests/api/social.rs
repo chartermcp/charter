@@ -19,10 +19,7 @@ fn with_sso_no_signup() -> Application {
 
 #[laravel::test(app = with_sso_signup)]
 async fn people_can_sign_up_with_google(app: Application) -> laravel::Result<()> {
-    Role::factory()
-        .state(|role, _| role.name("member"))
-        .create()
-        .await?;
+    Role::factory().state(|role, _| role.name("member")).create().await?;
 
     let social = social::fake().with(
         Provider::GOOGLE,
@@ -63,11 +60,15 @@ async fn sso_does_not_create_users_when_signups_are_off(app: Application) -> lar
             .verified_email("taylor@laravel.com"),
     );
 
-    app.get("/auth/google/callback")
-        .await
-        .assert_redirect_to("/login");
+    app.get("/auth/google/callback").await.assert_redirect_to("/login");
 
-    assert!(User::query().filter(User::email.eq("taylor@laravel.com")).first().await?.is_none());
+    assert!(
+        User::query()
+            .filter(User::email.eq("taylor@laravel.com"))
+            .first()
+            .await?
+            .is_none()
+    );
 
     Ok(())
 }

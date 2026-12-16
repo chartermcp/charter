@@ -21,12 +21,9 @@ pub fn routes(route: &mut Router) {
             route.post("/", account::store);
         });
 
-    route
-        .prefix("/user")
-        .middleware(authenticate_token)
-        .group(|route| {
-            route.get("/", account::show);
-            route.patch("/", account::update);
-            route.put("/password", account::update_password);
-        });
+    route.prefix("/user").middleware(authenticate_token).group(|route| {
+        route.get("/", account::show);
+        route.patch("/", account::update);
+        route.put("/password", account::update_password);
+    });
 }

@@ -1,5 +1,6 @@
 pub mod api;
 pub mod channels;
+pub mod docs;
 pub mod mcp;
 pub mod openapi;
 pub mod v1;

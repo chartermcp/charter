@@ -48,12 +48,7 @@ pub async fn update_password(
     form: ValidRequest<ChangePassword>,
 ) -> laravel::Result<Redirect> {
     validate_user_password(form.password.as_str()).map_err(laravel::Error::msg)?;
-    users::change_password(
-        &mut user,
-        form.current_password.as_str(),
-        form.password.as_str(),
-    )
-    .await?;
+    users::change_password(&mut user, form.current_password.as_str(), form.password.as_str()).await?;
 
     Ok(redirect!(home::show).with("status", "Password updated."))
 }

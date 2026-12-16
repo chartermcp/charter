@@ -1,4 +1,5 @@
 mod budget;
+mod docs;
 mod openapi;
 mod queries;
 mod records;

@@ -303,9 +303,7 @@ pub(crate) fn map_error(error: &laravel::Error) -> CliError {
 pub(crate) fn map_db_connect(message: &str) -> Option<CliError> {
     let lower = message.to_ascii_lowercase();
     let connection_misconfigured = lower.contains("database connection")
-        && (lower.contains("isn't defined")
-            || lower.contains("unsupported")
-            || lower.contains("disabled driver"));
+        && (lower.contains("isn't defined") || lower.contains("unsupported") || lower.contains("disabled driver"));
     let pool_or_driver = lower.contains("couldn't acquire a connection")
         || lower.contains("failed to connect")
         || lower.contains("connection refused")

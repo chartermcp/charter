@@ -332,7 +332,6 @@ fn shape(schema: &Value) -> &Value {
     schema.get("anyOf").and_then(|options| options.get(0)).unwrap_or(schema)
 }
 
-
 fn with_sso_and_signup() -> Application {
     app::testing::configure()
         .with_env("CHARTER_AUTH_MODE", "sso")

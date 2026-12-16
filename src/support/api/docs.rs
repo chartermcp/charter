@@ -1,0 +1,1493 @@
+//! Human-readable docs for auth, account, and enabled resources.
+
+use std::fmt;
+use std::str::FromStr;
+use std::sync::Arc;
+
+use serde::Serialize;
+use serde_json::{Map, Value, json};
+
+use super::openapi::{self, Names};
+use super::query;
+use crate::config::charter::Charter;
+use crate::support::registry::{FieldDef, FieldKind, Registry, ResourceDef};
+
+const JSON_API: &str = "application/vnd.api+json";
+const JSON: &str = "application/json";
+
+const READ_ERRORS: &[&str] = &["400", "401", "403"];
+const GET_ERRORS: &[&str] = &["400", "401", "403", "404"];
+const CREATE_ERRORS: &[&str] = &["400", "401", "403", "409", "422"];
+const WRITE_ERRORS: &[&str] = &["400", "401", "403", "404", "409", "422"];
+const DELETE_ERRORS: &[&str] = &["401", "403", "404"];
+
+pub(crate) const AUTH_SECTION: &str = "authentication";
+pub(crate) const USER_SECTION: &str = "user";
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct IndexPage {
+    nav: DocsNav,
+    description: String,
+    sections: Vec<OverviewSection>,
+    spec: Option<SpecLinks>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct SectionPage {
+    nav: DocsNav,
+    section: SectionMeta,
+    actions: Vec<ActionLink>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ActionPage {
+    nav: DocsNav,
+    parent: ParentLink,
+    action: DocsAction,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ResourcePage {
+    nav: DocsNav,
+    resource: ResourceDetail,
+    actions: Vec<ActionLink>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ParentLink {
+    id: String,
+    index: Option<&'static str>,
+    label: String,
+    href: String,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DocsNav {
+    authentication: NavGroup,
+    user: NavGroup,
+    resources: Vec<NavResource>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct NavGroup {
+    id: &'static str,
+    label: &'static str,
+    href: String,
+    actions: Vec<ActionLink>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct NavResource {
+    name: String,
+    label: String,
+    read_only: bool,
+    href: String,
+    actions: Vec<ActionLink>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ActionLink {
+    id: &'static str,
+    label: &'static str,
+    method: String,
+    path: String,
+    summary: String,
+    href: String,
+}
+
+/// Stable docs action id — URL slug and Laravel-style nav label.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum DocsActionKind {
+    List,
+    Get,
+    Create,
+    Replace,
+    Update,
+    Delete,
+    IssueToken,
+    RevokeToken,
+    IssueTokenFromSession,
+    SignUp,
+    UpdatePassword,
+}
+
+impl DocsActionKind {
+    /// Path segment and serialized `id` field.
+    const fn slug(self) -> &'static str {
+        match self {
+            Self::List => "list",
+            Self::Get => "get",
+            Self::Create => "create",
+            Self::Replace => "replace",
+            Self::Update => "update",
+            Self::Delete => "delete",
+            Self::IssueToken => "issue-token",
+            Self::RevokeToken => "revoke-token",
+            Self::IssueTokenFromSession => "issue-token-from-session",
+            Self::SignUp => "sign-up",
+            Self::UpdatePassword => "update-password",
+        }
+    }
+
+    /// Sidebar / breadcrumb label (Laravel resource verbs where they apply).
+    const fn label(self) -> &'static str {
+        match self {
+            Self::List => "Index",
+            Self::Get => "Show",
+            Self::Create => "Store",
+            Self::Replace => "Replace",
+            Self::Update => "Update",
+            Self::Delete => "Destroy",
+            Self::IssueToken => "Issue token",
+            Self::RevokeToken => "Revoke token",
+            Self::IssueTokenFromSession => "Issue from session",
+            Self::SignUp => "Sign up",
+            Self::UpdatePassword => "Update password",
+        }
+    }
+}
+
+impl fmt::Display for DocsActionKind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.slug())
+    }
+}
+
+impl FromStr for DocsActionKind {
+    type Err = ();
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s {
+            "list" => Ok(Self::List),
+            "get" => Ok(Self::Get),
+            "create" => Ok(Self::Create),
+            "replace" => Ok(Self::Replace),
+            "update" => Ok(Self::Update),
+            "delete" => Ok(Self::Delete),
+            "issue-token" => Ok(Self::IssueToken),
+            "revoke-token" => Ok(Self::RevokeToken),
+            "issue-token-from-session" => Ok(Self::IssueTokenFromSession),
+            "sign-up" => Ok(Self::SignUp),
+            "update-password" => Ok(Self::UpdatePassword),
+            _ => Err(()),
+        }
+    }
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct OverviewSection {
+    id: String,
+    index: &'static str,
+    label: String,
+    intro: String,
+    href: String,
+    actions: Vec<ActionLink>,
+    resources: Vec<ResourceSummary>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SectionMeta {
+    id: &'static str,
+    index: &'static str,
+    label: &'static str,
+    intro: String,
+    href: String,
+}
+
+#[derive(Debug, Serialize)]
+struct SpecLinks {
+    json: &'static str,
+    yaml: &'static str,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ResourceSummary {
+    name: String,
+    label: String,
+    description: Option<String>,
+    read_only: bool,
+    href: String,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ResourceDetail {
+    name: String,
+    label: String,
+    singular: String,
+    object_title: String,
+    description: Option<String>,
+    read_only: bool,
+    anonymous: bool,
+    href: String,
+    fields: Vec<DocsField>,
+    returns: Vec<ReturnRow>,
+    example: String,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ReturnRow {
+    attribute: String,
+    #[serde(rename = "type")]
+    kind: String,
+    required: bool,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DocsField {
+    name: String,
+    #[serde(rename = "type")]
+    kind: String,
+    required: bool,
+    description: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DocsAction {
+    id: &'static str,
+    label: &'static str,
+    method: String,
+    path: String,
+    summary: String,
+    description: String,
+    href: String,
+    parameters: Vec<DocsParameter>,
+    request: Option<DocsRequest>,
+    request_attributes: Vec<DocsField>,
+    response: DocsResponse,
+    returns: DocsReturns,
+    errors: Vec<String>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+struct DocsReturns {
+    summary: String,
+    rows: Vec<ReturnRow>,
+}
+
+#[derive(Debug, Serialize)]
+struct DocsParameter {
+    name: String,
+    description: String,
+}
+
+#[derive(Debug, Serialize)]
+struct DocsRequest {
+    curl: String,
+    body: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+struct DocsResponse {
+    status: u16,
+    body: Option<String>,
+}
+
+struct Catalog {
+    resources: Vec<Arc<ResourceDef>>,
+    names: Vec<Names>,
+}
+
+/// Props for `docs/Index`.
+pub(crate) async fn index() -> laravel::Result<IndexPage> {
+    let catalog = catalog().await?;
+    let base = server_base();
+    let options = openapi::auth_options();
+    let auth_actions = auth_actions(&base, &options);
+    let user_actions = user_actions(&base, &options);
+    let nav = build_nav(&catalog, &base, &auth_actions, &user_actions);
+
+    let resources = catalog
+        .resources
+        .iter()
+        .zip(&catalog.names)
+        .map(|(resource, names)| ResourceSummary {
+            name: resource.name.clone(),
+            label: readable_label(&names.label_plural),
+            description: resource.description.clone(),
+            read_only: resource.read_only,
+            href: resource_href(&resource.name),
+        })
+        .collect::<Vec<_>>();
+
+    Ok(IndexPage {
+        nav,
+        description: openapi::info_description(),
+        sections: vec![
+            OverviewSection {
+                id: AUTH_SECTION.to_string(),
+                index: "01",
+                label: "Authentication".to_string(),
+                intro: auth_intro(&options),
+                href: section_href(AUTH_SECTION),
+                actions: action_links(&auth_actions),
+                resources: Vec::new(),
+            },
+            OverviewSection {
+                id: USER_SECTION.to_string(),
+                index: "02",
+                label: "User".to_string(),
+                intro: user_intro(&options),
+                href: section_href(USER_SECTION),
+                actions: action_links(&user_actions),
+                resources: Vec::new(),
+            },
+            OverviewSection {
+                id: "resources".to_string(),
+                index: "03",
+                label: "Resources".to_string(),
+                intro: "JSON:API record endpoints for each enabled resource.".to_string(),
+                href: "/docs".to_string(),
+                actions: Vec::new(),
+                resources,
+            },
+        ],
+        spec: spec_links(),
+    })
+}
+
+/// Props for `docs/authentication` or `docs/user`.
+pub(crate) async fn section(id: &str) -> laravel::Result<Option<SectionPage>> {
+    let Some(meta) = section_meta(id) else {
+        return Ok(None);
+    };
+
+    let catalog = catalog().await?;
+    let base = server_base();
+    let options = openapi::auth_options();
+    let actions = section_actions(id, &base, &options);
+    let nav = build_nav(
+        &catalog,
+        &base,
+        &auth_actions(&base, &options),
+        &user_actions(&base, &options),
+    );
+
+    Ok(Some(SectionPage {
+        nav,
+        section: meta,
+        actions: action_links(&actions),
+    }))
+}
+
+/// Props for `docs/authentication/{action}` or `docs/user/{action}`.
+pub(crate) async fn section_action(section_id: &str, action_id: &str) -> laravel::Result<Option<ActionPage>> {
+    let Some(meta) = section_meta(section_id) else {
+        return Ok(None);
+    };
+
+    let Ok(kind) = action_id.parse::<DocsActionKind>() else {
+        return Ok(None);
+    };
+
+    let catalog = catalog().await?;
+    let base = server_base();
+    let options = openapi::auth_options();
+    let actions = section_actions(section_id, &base, &options);
+    let Some(action) = actions.into_iter().find(|action| action.id == kind.slug()) else {
+        return Ok(None);
+    };
+    let nav = build_nav(
+        &catalog,
+        &base,
+        &auth_actions(&base, &options),
+        &user_actions(&base, &options),
+    );
+
+    Ok(Some(ActionPage {
+        nav,
+        parent: ParentLink {
+            id: meta.id.to_string(),
+            index: Some(meta.index),
+            label: meta.label.to_string(),
+            href: meta.href,
+        },
+        action,
+    }))
+}
+
+/// Props for `docs/{resource}`. `None` when unknown or disabled.
+pub(crate) async fn show(name: &str) -> laravel::Result<Option<ResourcePage>> {
+    if section_meta(name).is_some() {
+        return Ok(None);
+    }
+
+    let catalog = catalog().await?;
+    let Some(index) = catalog.resources.iter().position(|resource| resource.name == name) else {
+        return Ok(None);
+    };
+
+    let base = server_base();
+    let options = openapi::auth_options();
+    let resource = &catalog.resources[index];
+    let names = &catalog.names[index];
+    let actions = resource_actions(resource, names, &base);
+    let nav = build_nav(
+        &catalog,
+        &base,
+        &auth_actions(&base, &options),
+        &user_actions(&base, &options),
+    );
+
+    let fields = resource
+        .fields
+        .iter()
+        .map(|field| field_page(field))
+        .collect::<Vec<_>>();
+    let singular = readable_label(&names.label_singular);
+
+    Ok(Some(ResourcePage {
+        nav,
+        resource: ResourceDetail {
+            name: resource.name.clone(),
+            label: readable_label(&names.label_plural),
+            singular: singular.clone(),
+            object_title: format!("The {singular} object"),
+            description: resource.description.clone(),
+            read_only: resource.read_only,
+            anonymous: resource.allow_anonymous_access,
+            href: resource_href(&resource.name),
+            returns: return_rows(resource, &fields),
+            example: pretty(&single_document(resource, true, AttributeSet::Response)),
+            fields,
+        },
+        actions: action_links(&actions),
+    }))
+}
+
+/// Props for `docs/{resource}/{action}`.
+pub(crate) async fn resource_action(name: &str, action_id: &str) -> laravel::Result<Option<ActionPage>> {
+    if section_meta(name).is_some() {
+        return Ok(None);
+    }
+
+    let catalog = catalog().await?;
+    let Some(index) = catalog.resources.iter().position(|resource| resource.name == name) else {
+        return Ok(None);
+    };
+
+    let base = server_base();
+    let options = openapi::auth_options();
+    let resource = &catalog.resources[index];
+    let names = &catalog.names[index];
+    let Ok(kind) = action_id.parse::<DocsActionKind>() else {
+        return Ok(None);
+    };
+    let actions = resource_actions(resource, names, &base);
+    let Some(action) = actions.into_iter().find(|action| action.id == kind.slug()) else {
+        return Ok(None);
+    };
+    let nav = build_nav(
+        &catalog,
+        &base,
+        &auth_actions(&base, &options),
+        &user_actions(&base, &options),
+    );
+
+    Ok(Some(ActionPage {
+        nav,
+        parent: ParentLink {
+            id: resource.name.clone(),
+            index: None,
+            label: readable_label(&names.label_plural),
+            href: resource_href(&resource.name),
+        },
+        action,
+    }))
+}
+
+fn section_meta(id: &str) -> Option<SectionMeta> {
+    let options = openapi::auth_options();
+    match id {
+        AUTH_SECTION => Some(SectionMeta {
+            id: AUTH_SECTION,
+            index: "01",
+            label: "Authentication",
+            intro: auth_intro(&options),
+            href: section_href(AUTH_SECTION),
+        }),
+        USER_SECTION => Some(SectionMeta {
+            id: USER_SECTION,
+            index: "02",
+            label: "User",
+            intro: user_intro(&options),
+            href: section_href(USER_SECTION),
+        }),
+        _ => None,
+    }
+}
+
+fn section_actions(id: &str, base: &str, options: &openapi::AuthOptions) -> Vec<DocsAction> {
+    match id {
+        AUTH_SECTION => auth_actions(base, options),
+        USER_SECTION => user_actions(base, options),
+        _ => Vec::new(),
+    }
+}
+
+fn auth_intro(options: &openapi::AuthOptions) -> String {
+    let mode = if options.mode == crate::config::charter::AuthMode::Password {
+        "Password authentication is enabled"
+    } else {
+        "Single sign-on is enabled"
+    };
+    let signup = if options.allow_signup {
+        "signup is allowed"
+    } else {
+        "signup is closed"
+    };
+    format!("{mode} and {signup}.")
+}
+
+fn user_intro(options: &openapi::AuthOptions) -> String {
+    if options.allow_signup && options.mode == crate::config::charter::AuthMode::Password {
+        "Manage the signed-in account. Signup is available when enabled.".to_string()
+    } else {
+        "Manage the signed-in account over `/api/user`.".to_string()
+    }
+}
+
+async fn catalog() -> laravel::Result<Catalog> {
+    let snapshot = laravel::resolve::<Registry>().await?.snapshot().await?;
+    let mut resources = snapshot
+        .resources()
+        .filter(|resource| resource.enabled)
+        .cloned()
+        .collect::<Vec<_>>();
+    resources.sort_by(|left, right| left.name.cmp(&right.name));
+
+    let refs = resources.iter().map(Arc::as_ref).collect::<Vec<_>>();
+    let names = openapi::resource_names(&refs);
+
+    Ok(Catalog { resources, names })
+}
+
+fn build_nav(catalog: &Catalog, base: &str, auth: &[DocsAction], user: &[DocsAction]) -> DocsNav {
+    DocsNav {
+        authentication: NavGroup {
+            id: AUTH_SECTION,
+            label: "Authentication",
+            href: section_href(AUTH_SECTION),
+            actions: action_links(auth),
+        },
+        user: NavGroup {
+            id: USER_SECTION,
+            label: "User",
+            href: section_href(USER_SECTION),
+            actions: action_links(user),
+        },
+        resources: catalog
+            .resources
+            .iter()
+            .zip(&catalog.names)
+            .map(|(resource, names)| {
+                let actions = resource_actions(resource, names, base);
+                NavResource {
+                    name: resource.name.clone(),
+                    label: readable_label(&names.label_plural),
+                    read_only: resource.read_only,
+                    href: resource_href(&resource.name),
+                    actions: action_links(&actions),
+                }
+            })
+            .collect(),
+    }
+}
+
+fn action_links(actions: &[DocsAction]) -> Vec<ActionLink> {
+    actions
+        .iter()
+        .map(|action| ActionLink {
+            id: action.id,
+            label: action.label,
+            method: action.method.clone(),
+            path: action.path.clone(),
+            summary: action.summary.clone(),
+            href: action.href.clone(),
+        })
+        .collect()
+}
+
+fn spec_links() -> Option<SpecLinks> {
+    if laravel::config().section::<Charter>().disable_openapi {
+        None
+    } else {
+        Some(SpecLinks {
+            json: "/openapi.json",
+            yaml: "/openapi.yaml",
+        })
+    }
+}
+
+fn server_base() -> String {
+    openapi::origin().trim_end_matches('/').to_string()
+}
+
+fn section_href(id: &str) -> String {
+    format!("/docs/{id}")
+}
+
+fn section_action_href(section: &str, action: DocsActionKind) -> String {
+    format!("/docs/{section}/{action}")
+}
+
+fn resource_href(name: &str) -> String {
+    format!("/docs/{name}")
+}
+
+fn resource_action_href(name: &str, action: DocsActionKind) -> String {
+    format!("/docs/{name}/{action}")
+}
+
+fn readable_label(label: &str) -> String {
+    let mut chars = label.chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
+        None => String::new(),
+    }
+}
+
+fn resource_actions(resource: &ResourceDef, names: &Names, base: &str) -> Vec<DocsAction> {
+    let bearer = !resource.allow_anonymous_access;
+    let collection = format!("/v1/{}", resource.name);
+    let item = format!("/v1/{}/{{id}}", resource.name);
+    let phrase = names.singular_phrase();
+    let fields = resource
+        .fields
+        .iter()
+        .map(|field| field_page(field))
+        .collect::<Vec<_>>();
+    let record = record_returns(resource, &fields, &names.label_singular);
+    let list = list_returns(resource, &fields, &names.label_plural);
+    let write_attributes = write_request_attributes(resource, &fields, false);
+    let patch_attributes = write_request_attributes(resource, &fields, true);
+    let mut actions = Vec::with_capacity(if resource.read_only { 2 } else { 6 });
+
+    actions.push(operation(
+        base,
+        resource_action_href(&resource.name, DocsActionKind::List),
+        Operation {
+            id: DocsActionKind::List,
+            method: "GET",
+            path: &collection,
+            summary: format!("List {}", names.label_plural),
+            description: openapi::list_description(resource),
+            parameters: parameters(openapi::list_parameters(resource)),
+            body: None,
+            content_type: None,
+            status: 200,
+            response_body: Some(list_document(resource)),
+            request_attributes: Vec::new(),
+            returns: list,
+            errors: READ_ERRORS,
+            bearer,
+        },
+    ));
+    actions.push(operation(
+        base,
+        resource_action_href(&resource.name, DocsActionKind::Get),
+        Operation {
+            id: DocsActionKind::Get,
+            method: "GET",
+            path: &item,
+            summary: format!("Get {phrase}"),
+            description: format!(
+                "Returns one {}. The record id is the `{{id}}` path segment. `fields` is the only accepted query parameter.",
+                names.label_singular
+            ),
+            parameters: parameters([openapi::fields_parameter(resource)]),
+            body: None,
+            content_type: None,
+            status: 200,
+            response_body: Some(single_document(resource, true, AttributeSet::Response)),
+            request_attributes: Vec::new(),
+            returns: record.clone(),
+            errors: GET_ERRORS,
+            bearer,
+        },
+    ));
+
+    if resource.read_only {
+        return actions;
+    }
+
+    actions.push(operation(
+        base,
+        resource_action_href(&resource.name, DocsActionKind::Create),
+        Operation {
+            id: DocsActionKind::Create,
+            method: "POST",
+            path: &collection,
+            summary: format!("Create {phrase}"),
+            description: format!(
+                "Creates {phrase}. Responds with 201 Created and a Location header of `/v1/{}/{{id}}`.",
+                resource.name
+            ),
+            parameters: Vec::new(),
+            body: Some(single_document(resource, false, AttributeSet::Write)),
+            content_type: Some(JSON_API),
+            status: 201,
+            response_body: Some(single_document(resource, true, AttributeSet::Response)),
+            request_attributes: write_attributes.clone(),
+            returns: record.clone(),
+            errors: CREATE_ERRORS,
+            bearer,
+        },
+    ));
+    actions.push(operation(
+        base,
+        resource_action_href(&resource.name, DocsActionKind::Replace),
+        Operation {
+            id: DocsActionKind::Replace,
+            method: "PUT",
+            path: &item,
+            summary: format!("Replace {phrase}"),
+            description: "Replaces the record. Omitted fields without a default are cleared. The record id is the `{id}` path segment.".to_string(),
+            parameters: Vec::new(),
+            body: Some(single_document(resource, true, AttributeSet::Write)),
+            content_type: Some(JSON_API),
+            status: 200,
+            response_body: Some(single_document(resource, true, AttributeSet::Response)),
+            request_attributes: write_attributes,
+            returns: record.clone(),
+            errors: WRITE_ERRORS,
+            bearer,
+        },
+    ));
+    actions.push(operation(
+        base,
+        resource_action_href(&resource.name, DocsActionKind::Update),
+        Operation {
+            id: DocsActionKind::Update,
+            method: "PATCH",
+            path: &item,
+            summary: format!("Update {phrase}"),
+            description: "Merges the attributes sent. At least one attribute is required. The record id is the `{id}` path segment.".to_string(),
+            parameters: Vec::new(),
+            body: Some(single_document(resource, true, AttributeSet::Patch)),
+            content_type: Some(JSON_API),
+            status: 200,
+            response_body: Some(single_document(resource, true, AttributeSet::Response)),
+            request_attributes: patch_attributes,
+            returns: record,
+            errors: WRITE_ERRORS,
+            bearer,
+        },
+    ));
+    actions.push(operation(
+        base,
+        resource_action_href(&resource.name, DocsActionKind::Delete),
+        Operation {
+            id: DocsActionKind::Delete,
+            method: "DELETE",
+            path: &item,
+            summary: format!("Delete {phrase}"),
+            description: format!("Deletes {phrase}. The record id is the `{{id}}` path segment."),
+            parameters: Vec::new(),
+            body: None,
+            content_type: None,
+            status: 204,
+            response_body: None,
+            request_attributes: Vec::new(),
+            returns: empty_returns(),
+            errors: DELETE_ERRORS,
+            bearer,
+        },
+    ));
+
+    actions
+}
+
+fn auth_actions(base: &str, options: &openapi::AuthOptions) -> Vec<DocsAction> {
+    use crate::config::charter::AuthMode;
+
+    let mut actions = Vec::with_capacity(3);
+    let password = options.mode == AuthMode::Password;
+
+    let token = token_returns();
+
+    if password {
+        actions.push(operation(
+            base,
+            section_action_href(AUTH_SECTION, DocsActionKind::IssueToken),
+            Operation {
+                id: DocsActionKind::IssueToken,
+                method: "POST",
+                path: "/api/auth/token",
+                summary: "Issue an access token with email and password".to_string(),
+                description: "Exchange an email and password for a bearer token.".to_string(),
+                parameters: Vec::new(),
+                body: Some(json!({
+                    "email": "ada@example.com",
+                    "password": "password",
+                    "name": "api",
+                })),
+                content_type: Some(JSON),
+                status: 201,
+                response_body: Some(token_document()),
+                request_attributes: Vec::new(),
+                returns: token.clone(),
+                errors: &["401", "422"],
+                bearer: false,
+            },
+        ));
+    }
+
+    actions.push(operation(
+        base,
+        section_action_href(AUTH_SECTION, DocsActionKind::RevokeToken),
+        Operation {
+            id: DocsActionKind::RevokeToken,
+            method: "DELETE",
+            path: "/api/auth/token",
+            summary: "Revoke the access token sent as Bearer credential".to_string(),
+            description: "Revokes the access token sent as the bearer credential.".to_string(),
+            parameters: Vec::new(),
+            body: None,
+            content_type: None,
+            status: 204,
+            response_body: None,
+            request_attributes: Vec::new(),
+            returns: empty_returns(),
+            errors: &["401"],
+            bearer: true,
+        },
+    ));
+
+    if !password {
+        actions.push(operation(
+            base,
+            section_action_href(AUTH_SECTION, DocsActionKind::IssueTokenFromSession),
+            Operation {
+                id: DocsActionKind::IssueTokenFromSession,
+                method: "POST",
+                path: "/api/auth/token/session",
+                summary: "Issue an access token for the current web session (after SSO)".to_string(),
+                description: "Requires a web session cookie from the SSO/login UI. CSRF applies.".to_string(),
+                parameters: Vec::new(),
+                body: Some(json!({ "name": "api" })),
+                content_type: Some(JSON),
+                status: 201,
+                response_body: Some(token_document()),
+                request_attributes: Vec::new(),
+                returns: token,
+                errors: &["401"],
+                bearer: false,
+            },
+        ));
+    }
+
+    actions
+}
+
+fn user_actions(base: &str, options: &openapi::AuthOptions) -> Vec<DocsAction> {
+    use crate::config::charter::AuthMode;
+
+    let mut actions = Vec::with_capacity(4);
+    let password = options.mode == AuthMode::Password;
+    let user = user_returns();
+
+    if password && options.allow_signup {
+        actions.push(operation(
+            base,
+            section_action_href(USER_SECTION, DocsActionKind::SignUp),
+            Operation {
+                id: DocsActionKind::SignUp,
+                method: "POST",
+                path: "/api/users",
+                summary: "Create a user account".to_string(),
+                description: "Creates a user account when `CHARTER_ALLOW_SIGNUP` is enabled.".to_string(),
+                parameters: Vec::new(),
+                body: Some(json!({
+                    "name": "Ada Lovelace",
+                    "email": "ada@example.com",
+                    "password": "password",
+                })),
+                content_type: Some(JSON),
+                status: 201,
+                response_body: Some(user_document()),
+                request_attributes: Vec::new(),
+                returns: user.clone(),
+                errors: &["403", "409", "422"],
+                bearer: false,
+            },
+        ));
+    }
+
+    actions.push(operation(
+        base,
+        section_action_href(USER_SECTION, DocsActionKind::Get),
+        Operation {
+            id: DocsActionKind::Get,
+            method: "GET",
+            path: "/api/user",
+            summary: "Get the authenticated user".to_string(),
+            description: "Returns the authenticated user's profile and roles.".to_string(),
+            parameters: Vec::new(),
+            body: None,
+            content_type: None,
+            status: 200,
+            response_body: Some(user_document()),
+            request_attributes: Vec::new(),
+            returns: user.clone(),
+            errors: &["401"],
+            bearer: true,
+        },
+    ));
+    actions.push(operation(
+        base,
+        section_action_href(USER_SECTION, DocsActionKind::Update),
+        Operation {
+            id: DocsActionKind::Update,
+            method: "PATCH",
+            path: "/api/user",
+            summary: "Update the authenticated user's name and/or email".to_string(),
+            description: "Updates the authenticated user's name and/or email.".to_string(),
+            parameters: Vec::new(),
+            body: Some(json!({
+                "name": "Ada Lovelace",
+                "email": "ada@example.com",
+            })),
+            content_type: Some(JSON),
+            status: 200,
+            response_body: Some(user_document()),
+            request_attributes: Vec::new(),
+            returns: user,
+            errors: &["401", "409", "422"],
+            bearer: true,
+        },
+    ));
+
+    if password {
+        actions.push(operation(
+            base,
+            section_action_href(USER_SECTION, DocsActionKind::UpdatePassword),
+            Operation {
+                id: DocsActionKind::UpdatePassword,
+                method: "PUT",
+                path: "/api/user/password",
+                summary: "Change the authenticated user's password".to_string(),
+                description: "Changes the authenticated user's password.".to_string(),
+                parameters: Vec::new(),
+                body: Some(json!({
+                    "current_password": "password",
+                    "password": "new-password",
+                })),
+                content_type: Some(JSON),
+                status: 204,
+                response_body: None,
+                request_attributes: Vec::new(),
+                returns: empty_returns(),
+                errors: &["401", "422"],
+                bearer: true,
+            },
+        ));
+    }
+
+    actions
+}
+
+fn token_document() -> Value {
+    json!({
+        "access_token": "charter_example_token",
+        "token_type": "Bearer",
+        "expires_at": openapi::EXAMPLE_TIMESTAMP,
+    })
+}
+
+fn user_document() -> Value {
+    json!({
+        "id": openapi::EXAMPLE_UUID,
+        "name": "Ada Lovelace",
+        "email": "ada@example.com",
+        "email_verified_at": openapi::EXAMPLE_TIMESTAMP,
+        "provider": null,
+        "created_at": openapi::EXAMPLE_TIMESTAMP,
+        "updated_at": openapi::EXAMPLE_TIMESTAMP,
+        "roles": [{
+            "id": openapi::EXAMPLE_UUID,
+            "name": "member",
+        }],
+    })
+}
+
+struct Operation<'a> {
+    id: DocsActionKind,
+    method: &'a str,
+    path: &'a str,
+    summary: String,
+    description: String,
+    parameters: Vec<DocsParameter>,
+    body: Option<Value>,
+    content_type: Option<&'a str>,
+    status: u16,
+    response_body: Option<Value>,
+    request_attributes: Vec<DocsField>,
+    returns: DocsReturns,
+    errors: &'a [&'a str],
+    bearer: bool,
+}
+
+fn operation(base: &str, href: String, operation: Operation<'_>) -> DocsAction {
+    let url = format!("{base}{}", operation.path);
+    let request = operation.body.as_ref().map(|body| {
+        let content_type = operation.content_type.expect("a request body has a content type");
+        let body = pretty(body);
+        DocsRequest {
+            curl: curl(
+                operation.method,
+                &url,
+                operation.bearer,
+                Some(content_type),
+                Some(&body),
+            ),
+            body: Some(body),
+        }
+    });
+
+    DocsAction {
+        id: operation.id.slug(),
+        label: operation.id.label(),
+        method: operation.method.to_string(),
+        path: operation.path.to_string(),
+        summary: operation.summary,
+        description: operation.description,
+        href,
+        parameters: operation.parameters,
+        request,
+        request_attributes: operation.request_attributes,
+        response: DocsResponse {
+            status: operation.status,
+            body: operation.response_body.as_ref().map(pretty),
+        },
+        returns: operation.returns,
+        errors: operation.errors.iter().map(|code| (*code).to_string()).collect(),
+    }
+}
+
+fn write_request_attributes(_resource: &ResourceDef, fields: &[DocsField], patch: bool) -> Vec<DocsField> {
+    fields
+        .iter()
+        .map(|field| {
+            let mut field = field.clone();
+            if patch {
+                field.required = false;
+            }
+            field
+        })
+        .collect()
+}
+
+fn empty_returns() -> DocsReturns {
+    DocsReturns {
+        summary: "Empty body.".to_string(),
+        rows: Vec::new(),
+    }
+}
+
+fn record_returns(resource: &ResourceDef, fields: &[DocsField], singular: &str) -> DocsReturns {
+    DocsReturns {
+        summary: format!("Returns the {singular} object."),
+        rows: return_rows(resource, fields),
+    }
+}
+
+fn list_returns(resource: &ResourceDef, fields: &[DocsField], plural: &str) -> DocsReturns {
+    let mut rows = vec![
+        ReturnRow {
+            attribute: "data".to_string(),
+            kind: format!("array of {plural} objects"),
+            required: true,
+        },
+        ReturnRow {
+            attribute: "meta.limit".to_string(),
+            kind: "number".to_string(),
+            required: true,
+        },
+        ReturnRow {
+            attribute: "meta.offset".to_string(),
+            kind: "number".to_string(),
+            required: true,
+        },
+        ReturnRow {
+            attribute: "meta.total".to_string(),
+            kind: "number".to_string(),
+            required: true,
+        },
+    ];
+    rows.extend(return_rows(resource, fields).into_iter().map(|row| ReturnRow {
+        attribute: format!("data[].{}", row.attribute),
+        kind: row.kind,
+        required: row.required,
+    }));
+
+    DocsReturns {
+        summary: format!("Returns a page of {plural} under `data`, with paging under `meta`."),
+        rows,
+    }
+}
+
+fn token_returns() -> DocsReturns {
+    DocsReturns {
+        summary: "Returns the issued access token.".to_string(),
+        rows: vec![
+            ReturnRow {
+                attribute: "access_token".to_string(),
+                kind: "string".to_string(),
+                required: true,
+            },
+            ReturnRow {
+                attribute: "token_type".to_string(),
+                kind: "string (\"Bearer\")".to_string(),
+                required: true,
+            },
+            ReturnRow {
+                attribute: "expires_at".to_string(),
+                kind: "datetime".to_string(),
+                required: true,
+            },
+        ],
+    }
+}
+
+fn user_returns() -> DocsReturns {
+    DocsReturns {
+        summary: "Returns the user profile.".to_string(),
+        rows: vec![
+            ReturnRow {
+                attribute: "id".to_string(),
+                kind: "uuid".to_string(),
+                required: true,
+            },
+            ReturnRow {
+                attribute: "name".to_string(),
+                kind: "string".to_string(),
+                required: true,
+            },
+            ReturnRow {
+                attribute: "email".to_string(),
+                kind: "string".to_string(),
+                required: true,
+            },
+            ReturnRow {
+                attribute: "email_verified_at".to_string(),
+                kind: "datetime | null".to_string(),
+                required: false,
+            },
+            ReturnRow {
+                attribute: "provider".to_string(),
+                kind: "string | null".to_string(),
+                required: false,
+            },
+            ReturnRow {
+                attribute: "created_at".to_string(),
+                kind: "datetime".to_string(),
+                required: true,
+            },
+            ReturnRow {
+                attribute: "updated_at".to_string(),
+                kind: "datetime".to_string(),
+                required: true,
+            },
+            ReturnRow {
+                attribute: "roles".to_string(),
+                kind: "array of { id, name }".to_string(),
+                required: true,
+            },
+        ],
+    }
+}
+
+fn parameters(values: impl IntoIterator<Item = Value>) -> Vec<DocsParameter> {
+    values
+        .into_iter()
+        .map(|value| DocsParameter {
+            name: value.get("name").and_then(Value::as_str).unwrap_or("").to_string(),
+            description: value
+                .get("description")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string(),
+        })
+        .collect()
+}
+
+fn curl(method: &str, url: &str, bearer: bool, content_type: Option<&str>, body: Option<&str>) -> String {
+    let mut lines = Vec::with_capacity(4);
+    lines.push(format!("curl -X {method} {url}"));
+    if bearer {
+        lines.push("-H \"Authorization: Bearer {token}\"".to_string());
+    }
+    if let Some(content_type) = content_type {
+        lines.push(format!("-H \"Content-Type: {content_type}\""));
+    }
+    if let Some(body) = body {
+        lines.push(format!("-d {}", shell_single(body)));
+    }
+    lines.join(" \\\n  ")
+}
+
+fn shell_single(value: &str) -> String {
+    format!("'{}'", value.replace('\'', "'\\''"))
+}
+
+#[derive(Clone, Copy)]
+enum AttributeSet {
+    Response,
+    Write,
+    Patch,
+}
+
+fn list_document(resource: &ResourceDef) -> Value {
+    json!({
+        "data": [data_object(resource, true, AttributeSet::Response)],
+        "meta": {
+            "limit": query::DEFAULT_LIMIT,
+            "offset": 0,
+            "total": 1,
+        }
+    })
+}
+
+fn single_document(resource: &ResourceDef, with_id: bool, attributes: AttributeSet) -> Value {
+    json!({ "data": data_object(resource, with_id, attributes) })
+}
+
+fn data_object(resource: &ResourceDef, with_id: bool, attributes: AttributeSet) -> Value {
+    let mut data = Map::with_capacity(3);
+    data.insert("type".into(), json!(resource.name));
+    if with_id {
+        data.insert("id".into(), json!(openapi::EXAMPLE_UUID));
+    }
+    data.insert("attributes".into(), Value::Object(attributes_of(resource, attributes)));
+    Value::Object(data)
+}
+
+fn attributes_of(resource: &ResourceDef, set: AttributeSet) -> Map<String, Value> {
+    let mut attributes = Map::new();
+
+    match set {
+        AttributeSet::Patch => {
+            if let Some(field) = resource
+                .fields
+                .iter()
+                .find(|field| field.required)
+                .or_else(|| resource.fields.first())
+            {
+                attributes.insert(field.name.clone(), field_example(field));
+            }
+        }
+        AttributeSet::Write => {
+            for field in &resource.fields {
+                if field.required || field.default_value.is_some() {
+                    attributes.insert(field.name.clone(), stored_value(field));
+                }
+            }
+        }
+        AttributeSet::Response => {
+            for field in &resource.fields {
+                attributes.insert(field.name.clone(), stored_value(field));
+            }
+            attributes.insert("created_at".into(), json!(openapi::EXAMPLE_TIMESTAMP));
+            attributes.insert("updated_at".into(), json!(openapi::EXAMPLE_TIMESTAMP));
+        }
+    }
+
+    attributes
+}
+
+fn stored_value(field: &FieldDef) -> Value {
+    field.default_value.clone().unwrap_or_else(|| field_example(field))
+}
+
+fn field_example(field: &FieldDef) -> Value {
+    if field.to_many {
+        return json!([openapi::EXAMPLE_UUID]);
+    }
+
+    match field.kind {
+        FieldKind::Boolean => json!(true),
+        FieldKind::Datetime => json!(openapi::EXAMPLE_TIMESTAMP),
+        FieldKind::Uuid | FieldKind::Relation => json!(openapi::EXAMPLE_UUID),
+        FieldKind::Enum => field
+            .enum_values
+            .first()
+            .map_or_else(|| json!(text_example(field)), |value| json!(value)),
+        FieldKind::Number | FieldKind::Timestamp => number_example(field),
+        FieldKind::Json => json!({}),
+        FieldKind::String | FieldKind::Text | FieldKind::Other => json!(text_example(field)),
+    }
+}
+
+fn text_example(field: &FieldDef) -> String {
+    let min_length = length_bound(field, "min_length").unwrap_or(0);
+    let max_length = length_bound(field, "max_length");
+    let mut sample = readable_label(&field.name.replace('_', " "));
+    if field.validations.contains_key("uppercase") {
+        sample.make_ascii_uppercase();
+    } else if field.validations.contains_key("lowercase") {
+        sample.make_ascii_lowercase();
+    }
+    if sample.is_empty() {
+        sample.push_str(if field.validations.contains_key("uppercase") {
+            "VALUE"
+        } else {
+            "value"
+        });
+    }
+
+    let pad = if field.validations.contains_key("uppercase") {
+        'A'
+    } else {
+        'a'
+    };
+    while sample.chars().count() < min_length {
+        sample.push(pad);
+    }
+
+    if let Some(max_length) = max_length.filter(|max| *max >= min_length) {
+        let count = sample.chars().count();
+        if count > max_length {
+            sample = sample.chars().take(max_length).collect();
+        }
+    }
+
+    sample
+}
+
+fn length_bound(field: &FieldDef, rule: &str) -> Option<usize> {
+    let length = field.validations.get(rule)?.as_u64()?;
+    usize::try_from(length).ok()
+}
+
+fn number_example(field: &FieldDef) -> Value {
+    if let Some(step) = numeric(field, "multiple_of").filter(|step| *step > 0.0) {
+        return json_number(step);
+    }
+
+    let minimum = numeric(field, "min_value").or_else(|| between(field, 0));
+    let maximum = numeric(field, "max_value").or_else(|| between(field, 1));
+    let value = match (minimum, maximum) {
+        (Some(minimum), Some(maximum)) if minimum <= maximum => minimum,
+        (Some(minimum), _) => minimum,
+        (None, Some(maximum)) => maximum.min(1.0),
+        (None, None) => 1.0,
+    };
+    json_number(value)
+}
+
+fn numeric(field: &FieldDef, rule: &str) -> Option<f64> {
+    field.validations.get(rule)?.as_f64()
+}
+
+fn between(field: &FieldDef, index: usize) -> Option<f64> {
+    field.validations.get("between")?.as_array()?.get(index)?.as_f64()
+}
+
+fn json_number(value: f64) -> Value {
+    if value.is_finite() {
+        let rounded = value.round();
+        if (value - rounded).abs() < 1e-9
+            && let Ok(integer) = i64::try_from(rounded as i128)
+        {
+            return json!(integer);
+        }
+    }
+
+    serde_json::Number::from_f64(value).map_or(json!(1), Value::Number)
+}
+
+fn field_page(field: &FieldDef) -> DocsField {
+    DocsField {
+        name: field.name.clone(),
+        kind: type_name(field.kind).to_string(),
+        required: field.required,
+        description: field_docs(field),
+    }
+}
+
+fn return_rows(resource: &ResourceDef, fields: &[DocsField]) -> Vec<ReturnRow> {
+    let mut rows = Vec::with_capacity(fields.len() + 4);
+    rows.push(ReturnRow {
+        attribute: "id".to_string(),
+        kind: "uuid".to_string(),
+        required: true,
+    });
+    rows.push(ReturnRow {
+        attribute: "type".to_string(),
+        kind: format!("string (\"{}\")", resource.name),
+        required: true,
+    });
+    for field in fields {
+        rows.push(ReturnRow {
+            attribute: format!("attributes.{}", field.name),
+            kind: field.kind.clone(),
+            required: field.required,
+        });
+    }
+    rows.push(ReturnRow {
+        attribute: "attributes.created_at".to_string(),
+        kind: "datetime".to_string(),
+        required: true,
+    });
+    rows.push(ReturnRow {
+        attribute: "attributes.updated_at".to_string(),
+        kind: "datetime".to_string(),
+        required: true,
+    });
+    rows
+}
+
+fn type_name(kind: FieldKind) -> &'static str {
+    match kind {
+        FieldKind::String => "string",
+        FieldKind::Text => "text",
+        FieldKind::Number => "number",
+        FieldKind::Boolean => "boolean",
+        FieldKind::Datetime => "datetime",
+        FieldKind::Timestamp => "timestamp",
+        FieldKind::Uuid => "uuid",
+        FieldKind::Json => "json",
+        FieldKind::Enum => "enum",
+        FieldKind::Relation => "relation",
+        FieldKind::Other => "other",
+    }
+}
+
+fn field_docs(field: &FieldDef) -> Option<String> {
+    let mut parts = Vec::new();
+    if let Some(description) = openapi::field_description(field) {
+        parts.push(description);
+    }
+    if field.kind == FieldKind::Enum && !field.enum_values.is_empty() {
+        parts.push(format!("One of {}.", field.enum_values.join(", ")));
+    }
+    if let Some(relation) = &field.relation {
+        parts.push(format!(
+            "Relates to {} ({}).",
+            relation.resource,
+            relation.kind.as_str()
+        ));
+    }
+
+    if parts.is_empty() { None } else { Some(parts.join(" ")) }
+}
+
+fn pretty(value: &Value) -> String {
+    serde_json::to_string_pretty(value).expect("example documents are valid JSON")
+}

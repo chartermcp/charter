@@ -4,7 +4,6 @@ use laravel::http::Method;
 use laravel::prelude::*;
 use serde_json::Value;
 
-use crate::config::charter::Charter;
 use crate::support::api::openapi;
 use crate::support::registry::Registry;
 
@@ -28,7 +27,7 @@ pub async fn catalog(request: Request) -> laravel::Result<Response> {
     let mut response = if request.method() == Method::HEAD {
         StatusCode::OK.into_response()
     } else {
-        (StatusCode::OK, Json(openapi::catalog(&origin())))
+        (StatusCode::OK, Json(openapi::catalog(&openapi::origin())))
             .into_response()
             .with_header("content-type", "application/linkset+json")
     };
@@ -44,16 +43,5 @@ async fn specification() -> laravel::Result<Value> {
         .map(|resource| resource.as_ref())
         .collect::<Vec<_>>();
 
-    Ok(openapi::document(&resources, &origin()))
-}
-
-/// `CHARTER_BASE_URL` when it is set. Otherwise the origin of this request.
-fn origin() -> String {
-    laravel::config()
-        .section::<Charter>()
-        .base_url
-        .as_deref()
-        .map(str::trim)
-        .filter(|base| !base.is_empty())
-        .map_or_else(|| laravel::url::to("/"), |base| base.trim_end_matches('/').to_string())
+    Ok(openapi::document(&resources, &openapi::origin()))
 }

@@ -1,5 +1,5 @@
-use laravel::auth::social::{self, Provider};
 use laravel::auth::Auth;
+use laravel::auth::social::{self, Provider};
 use laravel::prelude::*;
 
 use crate::actions::users;
@@ -15,10 +15,7 @@ pub async fn redirect(Params(provider): Params<Provider>) -> laravel::Result<Red
     social::redirect(provider)
 }
 
-pub async fn callback(
-    Params(provider): Params<Provider>,
-    auth: Auth<User>,
-) -> laravel::Result<Redirect> {
+pub async fn callback(Params(provider): Params<Provider>, auth: Auth<User>) -> laravel::Result<Redirect> {
     if !auth_gates::charter().allows_sso()? {
         return Err(laravel::abort(404));
     }

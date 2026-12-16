@@ -5,7 +5,7 @@ use laravel::prelude::*;
 use crate::http::handlers::{auth, social};
 use crate::models::User;
 
-pub fn routes(route: &mut Router) {
+pub fn routes(route: &mut Router, docs_enabled: bool) {
     route.get("/", root);
 
     route.middleware(RedirectIfAuthenticated).group(|route| {
@@ -33,6 +33,10 @@ pub fn routes(route: &mut Router) {
         route.post("/api/auth/token/session", auth::tokens::store_json);
         route.post("/logout", auth::logout::destroy);
     });
+
+    if docs_enabled {
+        crate::routes::docs::routes(route);
+    }
 
     route.fallback(async || laravel::abort(404));
 }

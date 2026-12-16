@@ -1,0 +1,132 @@
+export type DocsActionLink = {
+    id: string;
+    label: string;
+    method: string;
+    path: string;
+    summary: string;
+    href: string;
+};
+
+export type DocsNavGroup = {
+    id: string;
+    label: string;
+    href: string;
+    actions: DocsActionLink[];
+};
+
+export type DocsNavResource = {
+    name: string;
+    label: string;
+    readOnly: boolean;
+    href: string;
+    actions: DocsActionLink[];
+};
+
+export type DocsNav = {
+    authentication: DocsNavGroup;
+    user: DocsNavGroup;
+    resources: DocsNavResource[];
+};
+
+export type DocsParameter = { name: string; description: string };
+
+export type DocsAction = {
+    id: string;
+    label: string;
+    method: string;
+    path: string;
+    summary: string;
+    description: string;
+    href: string;
+    parameters: DocsParameter[];
+    request: { curl: string; body: string | null } | null;
+    requestAttributes: DocsField[];
+    response: { status: number; body: string | null };
+    returns: { summary: string; rows: DocsReturnRow[] };
+    errors: string[];
+};
+
+export type DocsField = {
+    name: string;
+    type: string;
+    required: boolean;
+    description: string | null;
+};
+
+export type DocsParent = {
+    id: string;
+    index: string | null;
+    label: string;
+    href: string;
+};
+
+export type DocsOverviewSection = {
+    id: string;
+    index: string;
+    label: string;
+    intro: string;
+    href: string;
+    actions: DocsActionLink[];
+    resources: {
+        name: string;
+        label: string;
+        description: string | null;
+        readOnly: boolean;
+        href: string;
+    }[];
+};
+
+export type DocsIndexProps = {
+    nav: DocsNav;
+    description: string;
+    sections: DocsOverviewSection[];
+    spec: { json: string; yaml: string } | null;
+};
+
+export type DocsSectionProps = {
+    nav: DocsNav;
+    section: {
+        id: string;
+        index: string;
+        label: string;
+        intro: string;
+        href: string;
+    };
+    actions: DocsActionLink[];
+};
+
+export type DocsReturnRow = {
+    attribute: string;
+    type: string;
+    required: boolean;
+};
+
+export type DocsShowProps = {
+    nav: DocsNav;
+    resource: {
+        name: string;
+        label: string;
+        singular: string;
+        objectTitle: string;
+        description: string | null;
+        readOnly: boolean;
+        anonymous: boolean;
+        href: string;
+        fields: DocsField[];
+        returns: DocsReturnRow[];
+        example: string;
+    };
+    actions: DocsActionLink[];
+};
+
+export type DocsActionProps = {
+    nav: DocsNav;
+    parent: DocsParent;
+    action: DocsAction;
+};
+
+export type DocsActive = {
+    group: 'overview' | 'authentication' | 'user' | 'resource';
+    name?: string;
+    action?: string;
+};

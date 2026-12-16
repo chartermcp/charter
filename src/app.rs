@@ -28,15 +28,19 @@ pub fn configure() -> ApplicationBuilder {
             auth.session::<model::Users<User>>();
         })
         .with_routing(|routing, config| {
+            let charter = config.section::<crate::config::charter::Charter>();
+            let docs_enabled = !charter.disable_docs;
+            let openapi_enabled = !charter.disable_openapi;
+
             routing
-                .web(routes::web::routes)
+                .web(move |route| routes::web::routes(route, docs_enabled))
                 .api(routes::api::routes)
                 .routes(routes::v1::routes)
                 .routes(routes::mcp::routes)
                 .channels(routes::channels::routes)
                 .health("/up");
 
-            if !config.section::<crate::config::charter::Charter>().disable_openapi {
+            if openapi_enabled {
                 routing.routes(routes::openapi::routes);
             }
         })

@@ -1,6 +1,7 @@
-//! The REST API: error documents, list queries, SQL statements, response documents and OpenAPI.
+//! The REST API: error documents, list queries, SQL statements, response documents, OpenAPI, and docs.
 
 pub mod authorized;
+pub mod docs;
 pub mod document;
 mod error;
 pub mod openapi;

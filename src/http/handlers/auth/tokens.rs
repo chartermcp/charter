@@ -39,10 +39,7 @@ pub async fn store(
 }
 
 /// Issue a token and return it as JSON (for clients with a Web session after SSO).
-pub async fn store_json(
-    Authenticated(user): Authenticated<User>,
-    request: Request,
-) -> laravel::Result<Response> {
+pub async fn store_json(Authenticated(user): Authenticated<User>, request: Request) -> laravel::Result<Response> {
     let input: CreateToken = request.parse().unwrap_or(CreateToken {
         name: default_token_name(),
     });
@@ -64,10 +61,7 @@ pub async fn store_json(
 }
 
 /// Revoke one of the signed-in user's tokens.
-pub async fn destroy(
-    Authenticated(user): Authenticated<User>,
-    Params(id): Params<Uuid>,
-) -> laravel::Result<Redirect> {
+pub async fn destroy(Authenticated(user): Authenticated<User>, Params(id): Params<Uuid>) -> laravel::Result<Redirect> {
     let token = AccessToken::query()
         .filter(AccessToken::id.eq(id) & AccessToken::user_id.eq(user.id))
         .first()

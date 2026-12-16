@@ -55,6 +55,10 @@ pub struct Charter {
     #[env("CHARTER_DISABLE_OPENAPI", default = false)]
     pub disable_openapi: bool,
 
+    /// Hide `/docs` and `/docs/{resource}`.
+    #[env("CHARTER_DISABLE_DOCS", default = false)]
+    pub disable_docs: bool,
+
     /// Absolute origin for the OpenAPI server URL and API catalog links.
     /// Falls back to the request origin when unset.
     #[env("CHARTER_BASE_URL")]
