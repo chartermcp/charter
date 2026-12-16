@@ -27,7 +27,7 @@ Without the `charter` binary on your PATH, run the same commands with `cargo run
 | --- | --- | --- |
 | **Entry point** | `mcp:stdio` command | `/mcp` endpoint |
 | **Auth** | None. Trust comes from being able to run the process | `Authorization: Bearer <token>` |
-| **Registry tools** | Always | Only for holders of `CHARTER_MCP_ADMIN_ROLE` |
+| **Registry tools** | Always | Only for holders of `CHARTER_ADMIN_ROLE` |
 | **Record tools** | None | For the actions and resources the caller's roles are granted |
 | **Acts as** | No user. Ledger entries have source `mcp` and no actor | The token's user |
 
@@ -133,7 +133,7 @@ Over HTTP, the token's roles decide which tools are offered:
 
 | Caller | Tools |
 | --- | --- |
-| Holds the `CHARTER_MCP_ADMIN_ROLE` role (default `admin`) | Registry tools, plus record tools for their grants |
+| Holds the `CHARTER_ADMIN_ROLE` role (default `admin`) | Registry tools, plus record tools for their grants |
 | Any other authenticated user | Record tools for their grants only |
 | A user whose roles hold no permissions | No tools |
 
@@ -144,7 +144,7 @@ Calling a tool you weren't offered, such as a registry tool without the admin ro
 Registry writes made over HTTP are recorded in the ledger with source `mcp` and the admin as the actor.
 
 > [!WARNING]
-> Anyone who holds a role with this name can change resources, fields, roles, permissions and users through `/mcp`. Set `CHARTER_MCP_ADMIN_ROLE` to a role only operators hold.
+> Anyone who holds a role with this name can change resources, fields, roles, permissions and users through `/mcp`. Set `CHARTER_ADMIN_ROLE` to a role only operators hold.
 
 ## Record tools
 
@@ -210,7 +210,7 @@ Offered on stdio, and over HTTP to holders of the admin role. They call the same
 
 | Variable | Default | Effect |
 | --- | --- | --- |
-| `CHARTER_MCP_ADMIN_ROLE` | `admin` | Role whose holders also get the registry tools over `/mcp` |
+| `CHARTER_ADMIN_ROLE` | `admin` | Operator admin role: registry tools over `/mcp` today; user management later |
 | `CHARTER_TOKEN_TTL` | `2592000` (30 days) | Lifetime of newly issued access tokens, in seconds |
 | `CHARTER_TOKEN_CACHE_TTL` | `300` | How long a validated token is cached before it is checked again. Revocation and role changes clear the cache |
 | `CHARTER_TOKEN_KEY` | derived from `APP_KEY` | 32-byte hex key that signs access tokens |

@@ -1,5 +1,7 @@
 //! Boot-time migration runner gated by `CHARTER_AUTO_MIGRATE`.
 
+use std::io::{self, Write};
+
 use laravel::container::Container;
 use laravel::db::{DatabaseManager, Migrations, SchemaDumps};
 use laravel::foundation::ServiceProvider;
@@ -7,6 +9,7 @@ use laravel_database::db::migrations::Migrator;
 use tracing::Instrument;
 
 use crate::config::charter::Charter;
+use crate::console::error::{self, CliError, Code};
 
 /// Runs pending migrations when the application boots, if enabled.
 pub struct AutoMigrateServiceProvider;
@@ -17,8 +20,36 @@ impl ServiceProvider for AutoMigrateServiceProvider {
             return Ok(());
         }
 
-        run(app).instrument(tracing::info_span!("charter.auto_migrate")).await
+        match run(app).instrument(tracing::info_span!("charter.auto_migrate")).await {
+            Ok(()) => Ok(()),
+            Err(error) => {
+                // Boot failures never reach `error::exit`; the framework would print
+                // `booting AutoMigrateServiceProvider failed: …` and always exit 1.
+                // Emit the structured CLI shape here, then exit with the code's status.
+                emit_boot_failure(&error);
+            }
+        }
     }
+}
+
+fn emit_boot_failure(error: &laravel::Error) -> ! {
+    let cli = map_auto_migrate(error);
+    let json = std::env::args_os().any(|arg| arg == "--json");
+    let message = if json { cli.to_json_line() } else { cli.to_human() };
+    // Plain stderr: `Console::terminal` is framework-internal, and the documented
+    // human form has no status marker.
+    let _ = writeln!(io::stderr(), "{message}");
+    let _ = io::stderr().flush();
+    std::process::exit(i32::from(cli.exit_code()));
+}
+
+fn map_auto_migrate(error: &laravel::Error) -> CliError {
+    if let Some(cli) = error::map_db_connect(&format!("{error:#}")) {
+        return cli;
+    }
+
+    CliError::new(Code::RuntimeInternal, format!("{error:#}"))
+        .next_step("If you can reproduce it, please open an issue.")
 }
 
 async fn run(app: &Container) -> laravel::Result<()> {

@@ -31,7 +31,7 @@ pub struct Charter {
     #[env("CHARTER_BASE_URL")]
     pub base_url: Option<String>,
 
-    /// Holders of this role also get the registry tools over HTTP MCP, besides their record tools.
-    #[env("CHARTER_MCP_ADMIN_ROLE", default = "admin")]
-    pub mcp_admin_role: String,
+    /// Name of the operator admin role (registry tools, and later user management).
+    #[env("CHARTER_ADMIN_ROLE", default = "admin")]
+    pub admin_role: String,
 }

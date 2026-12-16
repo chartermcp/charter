@@ -78,7 +78,7 @@ pub async fn print_mcp_instructions(#[arg(long)] json: bool, console: &mut Conso
         console.line("Remote clients such as ChatGPT connect over HTTP instead: point them at the /mcp endpoint of");
         console.line("your Charter URL and send an access token as `Authorization: Bearer <token>`.");
         console.line("Each caller gets record tools for the resources their roles reach, and holders of the");
-        console.line("CHARTER_MCP_ADMIN_ROLE role (default `admin`) also get the registry tools.");
+        console.line("CHARTER_ADMIN_ROLE role (default `admin`) also get the registry tools.");
 
         Ok(())
     }

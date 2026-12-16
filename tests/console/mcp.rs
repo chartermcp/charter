@@ -28,7 +28,7 @@ async fn mcp_instructions_point_remote_clients_at_the_http_endpoint(app: Applica
         .assert_successful()
         .assert_output_contains("/mcp endpoint")
         .assert_output_contains("Authorization: Bearer <token>")
-        .assert_output_contains("CHARTER_MCP_ADMIN_ROLE");
+        .assert_output_contains("CHARTER_ADMIN_ROLE");
 
     Ok(())
 }

@@ -16,6 +16,7 @@ pub(crate) enum Code {
     ArgsConfirmationRequired,
     ConfigInvalidFile,
     DbConflict,
+    DbConnectFailed,
     RegistryInvalid,
     RegistryNotFound,
     RegistryBound,
@@ -40,6 +41,7 @@ impl Code {
             Self::ArgsConfirmationRequired => "args.confirmation_required",
             Self::ConfigInvalidFile => "config.invalid_file",
             Self::DbConflict => "db.conflict",
+            Self::DbConnectFailed => "db.connect_failed",
             Self::RegistryInvalid => "registry.invalid",
             Self::RegistryNotFound => "registry.not_found",
             Self::RegistryBound => "registry.bound",
@@ -62,7 +64,7 @@ impl Code {
     pub(crate) const fn exit_code(self) -> u8 {
         match self {
             Self::ArgsConfirmationRequired => 6,
-            Self::ConfigInvalidFile => 5,
+            Self::ConfigInvalidFile | Self::DbConnectFailed => 5,
             Self::DbConflict | Self::FileExists => 4,
             Self::LookupNotFound | Self::RegistryNotFound | Self::FileNotFound => 3,
             Self::PromptCancelled | Self::PromptInputEnded => 7,
@@ -84,6 +86,7 @@ impl Code {
         Self::ArgsConfirmationRequired,
         Self::ConfigInvalidFile,
         Self::DbConflict,
+        Self::DbConnectFailed,
         Self::RegistryInvalid,
         Self::RegistryNotFound,
         Self::RegistryBound,
@@ -288,7 +291,45 @@ pub(crate) fn map_error(error: &laravel::Error) -> CliError {
         return map_io(io, &error.to_string());
     }
 
-    map_message(&error.to_string())
+    let message = format!("{error:#}");
+    if let Some(cli) = map_db_connect(&message) {
+        return cli;
+    }
+
+    map_message(&message)
+}
+
+/// Connection / DSN failures from the pool or driver (including boot-time auto-migrate).
+pub(crate) fn map_db_connect(message: &str) -> Option<CliError> {
+    let lower = message.to_ascii_lowercase();
+    let connection_misconfigured = lower.contains("database connection")
+        && (lower.contains("isn't defined")
+            || lower.contains("unsupported")
+            || lower.contains("disabled driver"));
+    let pool_or_driver = lower.contains("couldn't acquire a connection")
+        || lower.contains("failed to connect")
+        || lower.contains("connection refused")
+        || (lower.contains("database") && lower.contains("invalid configuration"));
+
+    if !(pool_or_driver || connection_misconfigured) {
+        return None;
+    }
+
+    let summary = message
+        .split(": ")
+        .next()
+        .filter(|part| !part.is_empty())
+        .unwrap_or(message);
+
+    let mut cli = CliError::new(Code::DbConnectFailed, summary);
+    if message != summary {
+        cli = cli.detail(message);
+    }
+
+    Some(
+        cli.next_step("Check `DB_*` / `DATABASE_URL` in `.env` and that Postgres is reachable.")
+            .next_step("Set `CHARTER_AUTO_MIGRATE=false` if you only need commands that skip the database."),
+    )
 }
 
 fn map_prompt(prompt: &PromptError) -> CliError {
@@ -461,5 +502,15 @@ mod tests {
             .into(),
         );
         assert_eq!(invalid.code, Code::RegistryInvalid);
+    }
+
+    #[test]
+    fn pool_acquire_failures_map_to_connect_failed() {
+        let message = "couldn't acquire a connection to database `postgres`: invalid configuration";
+        let cli = map_db_connect(message).expect("classified");
+        assert_eq!(cli.code, Code::DbConnectFailed);
+        assert_eq!(cli.exit_code(), 5);
+        assert!(cli.summary.contains("couldn't acquire a connection"));
+        assert!(cli.to_human().starts_with("error[db.connect_failed]:"));
     }
 }

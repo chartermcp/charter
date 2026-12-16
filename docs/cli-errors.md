@@ -109,6 +109,30 @@ error[config.invalid_file]: schema.yaml is not supported. The config file is TOM
 
 ### `db.*`
 
+#### `db.connect_failed` — exit 5
+
+Fires when the process cannot open the default database connection. The usual case is a
+missing or invalid `.env` while `CHARTER_AUTO_MIGRATE` is still on, so even `charter help`
+fails during boot before any command handler runs.
+
+```sh
+# with DATABASE_URL / DB_* unset or unusable
+charter help
+```
+
+```
+error[db.connect_failed]: couldn't acquire a connection to database `postgres`
+  couldn't acquire a connection to database `postgres`: invalid configuration
+
+  next steps:
+    1. Check `DB_*` / `DATABASE_URL` in `.env` and that Postgres is reachable.
+    2. Set `CHARTER_AUTO_MIGRATE=false` if you only need commands that skip the database.
+```
+
+```json
+{"error":{"code":"db.connect_failed","summary":"couldn't acquire a connection to database `postgres`","detail":"couldn't acquire a connection to database `postgres`: invalid configuration","fields":[],"next_steps":["Check `DB_*` / `DATABASE_URL` in `.env` and that Postgres is reachable.","Set `CHARTER_AUTO_MIGRATE=false` if you only need commands that skip the database."],"exit_code":5}}
+```
+
 #### `db.conflict` — exit 4
 
 Fires when a unique name, email, or attachment already exists.
@@ -343,6 +367,7 @@ error[runtime.internal]: could not start the MCP server: address already in use
 | --- | --- | --- |
 | `args.confirmation_required` | 6 | `config:import --apply --prune` without `--yes` |
 | `config.invalid_file` | 5 | `--path schema.yaml` |
+| `db.connect_failed` | 5 | Missing `.env` / unreachable Postgres on boot |
 | `db.conflict` | 4 | Creating a role/field/user that already exists |
 | `registry.invalid` | 1 | Malformed email, bad slug, invalid time filter |
 | `registry.not_found` | 3 | Field not attached to the named resource |

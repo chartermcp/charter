@@ -231,7 +231,7 @@ impl ServerHandler for Charter {
 }
 
 fn admin_role() -> String {
-    laravel::config().section::<CharterConfig>().mcp_admin_role.clone()
+    laravel::config().section::<CharterConfig>().admin_role.clone()
 }
 
 /// Whether an error's message was written for the caller: a refusal with a client status, or one
