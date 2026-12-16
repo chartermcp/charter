@@ -1,13 +1,17 @@
 mod config;
 mod fields;
+mod http;
 mod ledger;
 mod permissions;
+mod records;
 mod resources;
 mod roles;
 mod users;
 
 use app::mcp::Charter;
-use rmcp::model::CallToolRequestParams;
+use app::models::User;
+use app::support::tokens;
+use rmcp::model::{CallToolRequestParams, Tool};
 use rmcp::service::RunningService;
 use rmcp::{RoleClient, ServiceExt};
 use serde_json::Value;
@@ -42,10 +46,24 @@ impl Reply {
     }
 }
 
-/// Start the server inside the running test and connect to it.
+/// Start the trusted local server inside the running test and connect to it.
 pub async fn connect() -> Client {
+    serve(Charter::new()).await
+}
+
+/// Start the server for `user`, as `/mcp` would for one of their access tokens, and connect to it.
+pub async fn connect_as(user: &User) -> Client {
+    let issued = tokens::issue(user, "mcp", 3600).await.expect("token is issued");
+    let principal = tokens::authenticate(&issued.token)
+        .await
+        .expect("token is checked")
+        .expect("token is valid");
+
+    serve(Charter::session(principal).await.expect("session starts")).await
+}
+
+async fn serve(charter: Charter) -> Client {
     let (server_io, client_io) = tokio::io::duplex(1 << 20);
-    let charter = Charter::new();
 
     tokio::spawn(async move {
         let server = charter.serve(server_io).await.expect("server starts");
@@ -84,15 +102,30 @@ impl Client {
 
     pub async fn tool_names(&self) -> Vec<String> {
         let mut names = self
-            .0
-            .list_all_tools()
+            .tools()
             .await
-            .expect("tools are listed")
             .into_iter()
             .map(|tool| tool.name.to_string())
             .collect::<Vec<_>>();
         names.sort();
         names
+    }
+
+    pub async fn tools(&self) -> Vec<Tool> {
+        self.0.list_all_tools().await.expect("tools are listed")
+    }
+
+    /// The resources a tool's `resource` argument offers.
+    pub async fn offered_resources(&self, tool: &str) -> Vec<String> {
+        let tool = self
+            .tools()
+            .await
+            .into_iter()
+            .find(|candidate| candidate.name == tool)
+            .unwrap_or_else(|| panic!("missing tool `{tool}`"));
+
+        serde_json::from_value(tool.input_schema["properties"]["resource"]["enum"].clone())
+            .expect("the resource argument lists resources")
     }
 }
 
@@ -146,6 +179,11 @@ async fn the_server_offers_a_tool_for_each_console_operation(_app: laravel::Appl
     }
 
     assert!(!names.iter().any(|name| name == "users_create"));
+    assert!(
+        !names
+            .iter()
+            .any(|name| name.ends_with("_record") || name.ends_with("_records"))
+    );
 
     Ok(())
 }

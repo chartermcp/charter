@@ -5,11 +5,11 @@ use serde_json::json;
 
 use crate::mcp::Charter;
 
-/// Serve the MCP server over stdio, so an MCP client can manage Charter as tools.
+/// Serve the registry tools over stdio, so a trusted local MCP client can manage Charter.
 ///
 /// stdout carries the protocol, so this command prints nothing there and reports its status on stderr.
-#[command("mcp:serve")]
-pub async fn serve_mcp(console: &mut Console) -> laravel::Result<()> {
+#[command("mcp:stdio")]
+pub async fn serve_stdio(console: &mut Console) -> laravel::Result<()> {
     let service = Charter::new()
         .serve(stdio())
         .await
@@ -35,7 +35,7 @@ pub async fn print_mcp_instructions(console: &mut Console) -> laravel::Result<()
 
     // The server reads its .env and config relative to the project, so clients must launch it from there.
     let script = format!(
-        "cd {} && exec {} mcp:serve",
+        "cd {} && exec {} mcp:stdio",
         shell_quote(&directory.to_string_lossy()),
         shell_quote(&executable.to_string_lossy()),
     );
@@ -43,7 +43,8 @@ pub async fn print_mcp_instructions(console: &mut Console) -> laravel::Result<()
     let vscode = json!({ "name": "charter", "command": "sh", "args": ["-c", script] });
     let servers = json!({ "mcpServers": { "charter": { "command": "sh", "args": ["-c", script] } } });
 
-    console.line("Charter serves MCP over stdio. Register it with your client:");
+    console
+        .line("Charter serves its registry tools over stdio to trusted local clients. Register it with your client:");
 
     for (client, command) in [
         ("Claude Code", format!("claude mcp add charter -- {launch}")),
@@ -66,7 +67,10 @@ pub async fn print_mcp_instructions(console: &mut Console) -> laravel::Result<()
     }
 
     console.line("");
-    console.line("ChatGPT only connects to remote MCP servers, so it needs the HTTP transport, which Charter does not offer yet.");
+    console.line("Remote clients such as ChatGPT connect over HTTP instead: point them at the /mcp endpoint of");
+    console.line("your Charter URL and send an access token as `Authorization: Bearer <token>`.");
+    console.line("Each caller gets record tools for the resources their roles reach, and holders of the");
+    console.line("CHARTER_MCP_ADMIN_ROLE role (default `admin`) also get the registry tools.");
 
     Ok(())
 }

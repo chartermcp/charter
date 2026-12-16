@@ -1,5 +1,8 @@
-//! What the authorization middleware hands to the handler: the caller, what they may do and the
-//! request already parsed and validated.
+//! Deciding what a caller may do with a resource, and what the authorization middleware hands to
+//! the handler: the caller, what they may do and the request already parsed and validated.
+//!
+//! The REST API and the MCP record tools both go through [`Grant`], so they enforce the same
+//! permissions, filters, checks and field projections.
 
 use std::sync::Arc;
 
@@ -8,10 +11,167 @@ use serde_json::{Map, Value};
 
 use laravel::prelude::Request;
 
+use super::error::{ApiError, ApiErrors};
 use super::query::{self, ListQuery};
 use super::sql::{self, Sql, Write};
-use crate::support::authz::{Claims, ResolvedPermission};
-use crate::support::registry::ResourceDef;
+use super::write::{Mode, Writer};
+use crate::support::authz::{Action, Claims, ResolvedPermission};
+use crate::support::registry::{ResourceDef, Snapshot};
+use crate::support::tokens::Principal;
+
+/// The caller as far as authorization is concerned: which roles, and the claims checks compare with.
+pub struct Caller {
+    pub role_ids: Vec<Uuid>,
+    pub claims: Claims,
+}
+
+impl Caller {
+    pub fn of(principal: &Principal) -> Self {
+        Self {
+            role_ids: principal.role_ids(),
+            claims: principal.claims(),
+        }
+    }
+
+    /// A request without credentials, which holds the `public` role when there is one.
+    pub fn anonymous(snapshot: &Snapshot) -> Self {
+        Self {
+            role_ids: snapshot.public_role().into_iter().collect(),
+            claims: Claims::default(),
+        }
+    }
+}
+
+/// What a caller may do with one action on a resource, before the request itself is read.
+pub struct Grant {
+    resource: Arc<ResourceDef>,
+    claims: Claims,
+    permission: Arc<ResolvedPermission>,
+    read: Arc<ResolvedPermission>,
+}
+
+impl Grant {
+    /// The caller's merged permission for `action`, or why they hold none. `single` only words
+    /// the refusal, for a request about one record rather than the collection.
+    pub fn check(resource: Arc<ResourceDef>, action: Action, caller: Caller, single: bool) -> Result<Self, ApiError> {
+        if action != Action::Read && resource.read_only {
+            return Err(ApiError::forbidden(format!("{} is read-only", resource.name)));
+        }
+
+        let Some(permission) = resource.grant(action, &caller.role_ids) else {
+            return Err(ApiError::forbidden(denied(&resource.name, action, single)));
+        };
+
+        let read = if action == Action::Read {
+            Arc::clone(&permission)
+        } else {
+            resource
+                .grant(Action::Read, &caller.role_ids)
+                .unwrap_or_else(|| Arc::new(no_permission()))
+        };
+
+        Ok(Self {
+            resource,
+            claims: caller.claims,
+            permission,
+            read,
+        })
+    }
+
+    /// A list, from a `GET /v1/{resource}` query string.
+    pub fn list(self, query: Option<&str>) -> Result<Authorized, ApiErrors> {
+        let list = ListQuery::parse(query, &self.resource, &self.read.fields)?;
+
+        Ok(self.plan(Plan::List(list)))
+    }
+
+    /// One record. Its query string accepts `fields` and nothing else.
+    pub fn show(self, id: Uuid, query: Option<&str>) -> Result<Authorized, ApiErrors> {
+        let fields = show_fields(query, &self.resource, &self.read.fields)?;
+
+        Ok(self.plan(Plan::Show { id, fields }))
+    }
+
+    pub fn delete(self, id: Uuid) -> Authorized {
+        self.plan(Plan::Delete { id })
+    }
+
+    /// A create, replace or update, from its JSON:API document.
+    pub async fn write(self, mode: Mode, id: Option<Uuid>, body: Option<&[u8]>) -> Result<Authorized, ApiErrors> {
+        let writer = Writer {
+            resource: &self.resource,
+            writable: &self.permission.fields,
+            checks: &self.permission.checks,
+            claims: &self.claims,
+        };
+        let attributes = writer.parse(mode, id, body).await?;
+
+        let plan = match (mode, id) {
+            (Mode::Create, _) => Plan::Create { attributes },
+            (Mode::Replace, Some(id)) => Plan::Replace { id, attributes },
+            (Mode::Patch, Some(id)) => Plan::Update { id, attributes },
+            (_, None) => return Err(ApiError::not_found("no such endpoint").into()),
+        };
+
+        Ok(self.plan(plan))
+    }
+
+    fn plan(self, plan: Plan) -> Authorized {
+        Authorized {
+            resource: self.resource,
+            claims: self.claims,
+            permission: self.permission,
+            read: self.read,
+            plan,
+        }
+    }
+}
+
+/// A record id from a path or tool argument. One that is not a UUID matches no record.
+pub fn record_id(resource: &ResourceDef, raw: &str) -> Result<Uuid, ApiError> {
+    raw.parse::<Uuid>()
+        .map_err(|_| ApiError::not_found(format!("No {} record matched that id", resource.name)))
+}
+
+/// What a caller who holds no read permission may read.
+fn no_permission() -> ResolvedPermission {
+    ResolvedPermission {
+        fields: Vec::new(),
+        filters: Vec::new(),
+        checks: Vec::new(),
+        permission_ids: Vec::new(),
+    }
+}
+
+fn denied(resource: &str, action: Action, single: bool) -> String {
+    match (action, single) {
+        (Action::Read, false) => format!("listing {resource} is not allowed for your role"),
+        (Action::Read, true) => format!("reading {resource} records is not allowed for your role"),
+        (Action::Create, _) => format!("creating {resource} records is not allowed for your role"),
+        (Action::Update, _) => format!("updating {resource} records is not allowed for your role"),
+        (Action::Delete, _) => format!("deleting {resource} records is not allowed for your role"),
+    }
+}
+
+fn show_fields(raw: Option<&str>, resource: &ResourceDef, readable: &[String]) -> Result<Vec<String>, ApiErrors> {
+    let mut errors = Vec::new();
+    let mut fields = None;
+
+    for (key, value) in form_urlencoded::parse(raw.unwrap_or_default().as_bytes()) {
+        if key == "fields" {
+            fields = Some(value.into_owned());
+        } else {
+            errors.push(ApiError::invalid_query_param(
+                &key,
+                format!("`{key}` is only supported when listing; a single record accepts `fields`"),
+            ));
+        }
+    }
+
+    let projection = query::projection(fields.as_deref(), resource, readable, &mut errors);
+
+    ApiErrors::check(errors).map(|()| projection)
+}
 
 #[derive(Clone, Debug)]
 pub enum Plan {

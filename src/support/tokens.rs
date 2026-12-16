@@ -39,6 +39,13 @@ pub struct RoleRef {
 }
 
 impl Principal {
+    /// Who the token middleware authenticated.
+    pub fn of(request: &Request) -> laravel::Result<&Self> {
+        request
+            .extension::<Self>()
+            .ok_or_else(|| laravel::Error::msg("the token middleware did not run"))
+    }
+
     pub fn claims(&self) -> authz::Claims {
         authz::Claims {
             id: Some(self.user_id.to_string()),

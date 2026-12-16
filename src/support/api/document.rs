@@ -37,7 +37,8 @@ pub fn object(resource: &ResourceDef, row: &Row) -> laravel::Result<Option<Value
     ))
 }
 
-fn list_document(resource: &ResourceDef, rows: &[Row], query: &ListQuery) -> laravel::Result<Value> {
+/// The page of a list, with its paging meta.
+pub fn page(resource: &ResourceDef, rows: &[Row], query: &ListQuery) -> laravel::Result<Value> {
     let total = rows
         .first()
         .map(|row| row.try_get::<i64>("total"))
@@ -66,53 +67,78 @@ fn list_document(resource: &ResourceDef, rows: &[Row], query: &ListQuery) -> lar
     }))
 }
 
-/// The page of a list, with its paging meta.
 pub fn collection(resource: &ResourceDef, rows: &[Row], query: &ListQuery) -> laravel::Result<Response> {
-    Ok(respond(StatusCode::OK, &list_document(resource, rows, query)?))
+    Ok(respond(StatusCode::OK, &page(resource, rows, query)?))
+}
+
+/// The document of a single record, or `None` when no row matched the id and the caller's row filters.
+pub fn found(resource: &ResourceDef, row: Option<&Row>) -> laravel::Result<Option<Value>> {
+    let data = row.map(|row| object(resource, row)).transpose()?.flatten();
+
+    Ok(data.map(|data| json!({ "data": data })))
 }
 
 /// A single record, or `404` when no row matched the id and the caller's row filters.
 pub fn record(resource: &ResourceDef, row: Option<&Row>) -> laravel::Result<Response> {
-    match row.map(|row| object(resource, row)).transpose()?.flatten() {
-        Some(data) => Ok(respond(StatusCode::OK, &json!({ "data": data }))),
+    match found(resource, row)? {
+        Some(document) => Ok(respond(StatusCode::OK, &document)),
         None => Ok(not_found(resource)),
     }
 }
 
-/// The outcome row of an insert or update: the saved record, `404` when the target was not
-/// visible, or `409` when a unique field already holds the value.
+/// The outcome row of an insert or update: the document of the saved record, or a not found
+/// error when the target was not visible, or a conflict when a unique field already holds the value.
+pub fn saved_record(
+    resource: &ResourceDef,
+    attributes: &Map<String, Value>,
+    row: Option<&Row>,
+) -> laravel::Result<Result<Value, ApiError>> {
+    let row = row.ok_or_else(|| laravel::Error::msg("a write returned no outcome"))?;
+
+    if row.try_get::<i64>("found")? == 0 {
+        return Ok(Err(missing(resource)));
+    }
+
+    if row.try_get::<i64>("conflicts")? > 0 {
+        return Ok(Err(conflict(resource, attributes)));
+    }
+
+    let data = object(resource, row)?.ok_or_else(|| laravel::Error::msg("a write saved no row"))?;
+
+    Ok(Ok(json!({ "data": data })))
+}
+
+/// The saved record of an insert or update, `404` when the target was not visible, or `409` when
+/// a unique field already holds the value.
 pub fn saved(
     resource: &ResourceDef,
     attributes: &Map<String, Value>,
     row: Option<&Row>,
     status: StatusCode,
 ) -> laravel::Result<Response> {
-    let row = row.ok_or_else(|| laravel::Error::msg("a write returned no outcome"))?;
-
-    if row.try_get::<i64>("found")? == 0 {
-        return Ok(not_found(resource));
-    }
-
-    if row.try_get::<i64>("conflicts")? > 0 {
-        return Ok(conflict(resource, attributes));
-    }
-
-    let data = object(resource, row)?.ok_or_else(|| laravel::Error::msg("a write saved no row"))?;
-    let mut response = respond(status, &json!({ "data": data }));
+    let document = match saved_record(resource, attributes, row)? {
+        Ok(document) => document,
+        Err(error) => return Ok(error.into_response()),
+    };
+    let mut response = respond(status, &document);
 
     if status == StatusCode::CREATED {
-        let location = format!("/v1/{}/{}", resource.name, data["id"].as_str().unwrap_or_default());
-        response = response.with_header("location", location);
+        let id = document["data"]["id"].as_str().unwrap_or_default();
+        response = response.with_header("location", format!("/v1/{}/{id}", resource.name));
     }
 
     Ok(response)
 }
 
 pub fn not_found(resource: &ResourceDef) -> Response {
-    ApiError::not_found(format!("No {} record matched that id", resource.name)).into_response()
+    missing(resource).into_response()
 }
 
-fn conflict(resource: &ResourceDef, attributes: &Map<String, Value>) -> Response {
+pub fn missing(resource: &ResourceDef) -> ApiError {
+    ApiError::not_found(format!("No {} record matched that id", resource.name))
+}
+
+fn conflict(resource: &ResourceDef, attributes: &Map<String, Value>) -> ApiError {
     let fields = resource
         .fields
         .iter()
@@ -125,5 +151,4 @@ fn conflict(resource: &ResourceDef, attributes: &Map<String, Value>) -> Response
         "a {} record already holds that value for unique field(s) {fields}",
         resource.name
     ))
-    .into_response()
 }

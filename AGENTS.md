@@ -19,7 +19,7 @@ This is a full-stack Laravel for Rust application with an Inertia + React + Type
 ## Commands
 
 - Run tests: `cargo test` (filter by name, e.g. `cargo test posts`)
-- Run app commands: `laravel <command>` (e.g. `laravel route:list`, `laravel list`, `laravel migrate`), or `cargo run -- <command>` if the `laravel` CLI is not installed
+- Run app commands: `charter <command>` (e.g. `charter route:list`, `charter list`, `charter migrate`), or `cargo run -- <command>` if the `charter` binary is not installed
 - Lint Rust: `cargo clippy --all-targets`
 - Format Rust: `cargo fmt`
 - Typecheck frontend: `npm run types:check`

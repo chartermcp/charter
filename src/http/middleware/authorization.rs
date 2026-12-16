@@ -1,17 +1,12 @@
-use std::sync::Arc;
-
 use laravel::http::{Next, middleware};
 use laravel::prelude::*;
-use laravel::str::Uuid;
-use serde_json::{Map, Value};
 
-use crate::support::api::authorized::{Authorized, Plan};
-use crate::support::api::query::{self, ListQuery};
-use crate::support::api::write::{Mode, Writer};
+use crate::support::api::authorized::{Authorized, Caller, Grant, record_id};
+use crate::support::api::write::Mode;
 use crate::support::api::{ApiError, ApiErrors};
-use crate::support::authz::{Action, Claims, ResolvedPermission};
-use crate::support::registry::{Registry, ResourceDef};
-use crate::support::tokens::{self, Principal};
+use crate::support::authz::Action;
+use crate::support::registry::Registry;
+use crate::support::tokens;
 
 /// Authenticates the caller, then checks role, action, fields, filters and body against the
 /// resource's permissions, so a handler only ever sees a request that is already allowed.
@@ -50,12 +45,6 @@ impl From<laravel::Error> for Failure {
     }
 }
 
-/// The caller as far as authorization is concerned: who, and which roles.
-struct Caller {
-    role_ids: Vec<Uuid>,
-    claims: Claims,
-}
-
 async fn authorize(request: &mut Request) -> Result<Authorized, Failure> {
     let (name, raw_id) = target(request.path()).ok_or_else(|| ApiError::not_found("no such endpoint"))?;
     let action = action_of(request.method().as_str());
@@ -73,87 +62,38 @@ async fn authorize(request: &mut Request) -> Result<Authorized, Failure> {
     let resource = snapshot.resource(name).filter(|resource| resource.enabled);
 
     let (resource, caller) = match (principal, resource) {
-        (Some(principal), Some(resource)) => (resource, caller_of(&principal)),
+        (Some(principal), Some(resource)) => (resource, Caller::of(&principal)),
         (Some(_), None) => return Err(ApiError::not_found("resource does not exist").into()),
-        (None, Some(resource)) if resource.allow_anonymous_access => {
-            let caller = Caller {
-                role_ids: snapshot.public_role().into_iter().collect(),
-                claims: Claims::default(),
-            };
-            (resource, caller)
-        }
+        (None, Some(resource)) if resource.allow_anonymous_access => (resource, Caller::anonymous(&snapshot)),
         (None, _) => {
             return Err(ApiError::unauthenticated("send a credential as `Authorization: Bearer <token>`").into());
         }
     };
 
-    let id = raw_id
-        .map(|raw| {
-            raw.parse::<Uuid>()
-                .map_err(|_| ApiError::not_found(format!("No {} record matched that id", resource.name)))
-        })
-        .transpose()?;
+    let id = raw_id.map(|raw| record_id(&resource, raw)).transpose()?;
+    let grant = Grant::check(resource, action, caller, id.is_some())?;
 
-    if action != Action::Read && resource.read_only {
-        return Err(ApiError::forbidden(format!("{} is read-only", resource.name)).into());
-    }
-
-    let Some(permission) = resource.grant(action, &caller.role_ids) else {
-        return Err(ApiError::forbidden(denied(&resource.name, action, id.is_some())).into());
-    };
-
-    let read = if action == Action::Read {
-        Arc::clone(&permission)
-    } else {
-        resource
-            .grant(Action::Read, &caller.role_ids)
-            .unwrap_or_else(|| Arc::new(no_permission()))
-    };
-
-    let plan = match (action, id) {
-        (Action::Read, None) => Plan::List(ListQuery::parse(request.uri().query(), &resource, &read.fields)?),
-        (Action::Read, Some(id)) => Plan::Show {
-            id,
-            fields: show_fields(request.uri().query(), &resource, &read.fields)?,
-        },
-        (Action::Delete, Some(id)) => Plan::Delete { id },
-        (Action::Create | Action::Update, id) => {
-            let attributes = parse_body(request, &resource, action, id, &permission, &caller).await?;
-
-            match (action, id, request.method().as_str()) {
-                (Action::Create, ..) => Plan::Create { attributes },
-                (_, Some(id), "PUT") => Plan::Replace { id, attributes },
-                (_, Some(id), _) => Plan::Update { id, attributes },
-                (_, None, _) => return Err(ApiError::not_found("no such endpoint").into()),
-            }
-        }
+    let authorized = match (action, id) {
+        (Action::Read, None) => grant.list(request.uri().query())?,
+        (Action::Read, Some(id)) => grant.show(id, request.uri().query())?,
+        (Action::Delete, Some(id)) => grant.delete(id),
         (Action::Delete, None) => return Err(ApiError::not_found("no such endpoint").into()),
+        (Action::Create | Action::Update, id) => {
+            load_body(request).await?;
+
+            let mode = match (action, request.method().as_str()) {
+                (Action::Create, _) => Mode::Create,
+                (_, "PUT") => Mode::Replace,
+                _ => Mode::Patch,
+            };
+
+            grant
+                .write(mode, id, request.content().map(|body| body.as_ref()))
+                .await?
+        }
     };
 
-    Ok(Authorized {
-        resource,
-        claims: caller.claims,
-        permission,
-        read,
-        plan,
-    })
-}
-
-/// What a caller who holds no read permission may read.
-fn no_permission() -> ResolvedPermission {
-    ResolvedPermission {
-        fields: Vec::new(),
-        filters: Vec::new(),
-        checks: Vec::new(),
-        permission_ids: Vec::new(),
-    }
-}
-
-fn caller_of(principal: &Principal) -> Caller {
-    Caller {
-        role_ids: principal.role_ids(),
-        claims: principal.claims(),
-    }
+    Ok(authorized)
 }
 
 /// `/v1/{resource}` or `/v1/{resource}/{id}`, borrowed from the path.
@@ -174,67 +114,10 @@ fn action_of(method: &str) -> Action {
     }
 }
 
-fn denied(resource: &str, action: Action, single: bool) -> String {
-    match (action, single) {
-        (Action::Read, false) => format!("listing {resource} is not allowed for your role"),
-        (Action::Read, true) => format!("reading {resource} records is not allowed for your role"),
-        (Action::Create, _) => format!("creating {resource} records is not allowed for your role"),
-        (Action::Update, _) => format!("updating {resource} records is not allowed for your role"),
-        (Action::Delete, _) => format!("deleting {resource} records is not allowed for your role"),
+async fn load_body(request: &mut Request) -> Result<(), Failure> {
+    match request.load_input().await {
+        Ok(_) => Ok(()),
+        Err(error) if error.status() == StatusCode::PAYLOAD_TOO_LARGE => Err(Failure::Server(error)),
+        Err(error) => Err(ApiError::invalid_json(error.to_string()).into()),
     }
-}
-
-/// A single record accepts `fields` and nothing else.
-fn show_fields(raw: Option<&str>, resource: &ResourceDef, readable: &[String]) -> Result<Vec<String>, ApiErrors> {
-    let mut errors = Vec::new();
-    let mut fields = None;
-
-    for (key, value) in form_urlencoded::parse(raw.unwrap_or_default().as_bytes()) {
-        if key == "fields" {
-            fields = Some(value.into_owned());
-        } else {
-            errors.push(ApiError::invalid_query_param(
-                &key,
-                format!("`{key}` is only supported when listing; a single record accepts `fields`"),
-            ));
-        }
-    }
-
-    let projection = query::projection(fields.as_deref(), resource, readable, &mut errors);
-
-    ApiErrors::check(errors).map(|()| projection)
-}
-
-async fn parse_body(
-    request: &mut Request,
-    resource: &ResourceDef,
-    action: Action,
-    id: Option<Uuid>,
-    permission: &ResolvedPermission,
-    caller: &Caller,
-) -> Result<Map<String, Value>, Failure> {
-    if let Err(error) = request.load_input().await {
-        return Err(if error.status() == StatusCode::PAYLOAD_TOO_LARGE {
-            Failure::Server(error)
-        } else {
-            ApiError::invalid_json(error.to_string()).into()
-        });
-    }
-
-    let mode = match (action, request.method().as_str()) {
-        (Action::Create, _) => Mode::Create,
-        (_, "PUT") => Mode::Replace,
-        _ => Mode::Patch,
-    };
-
-    let writer = Writer {
-        resource,
-        writable: &permission.fields,
-        checks: &permission.checks,
-        claims: &caller.claims,
-    };
-
-    Ok(writer
-        .parse(mode, id, request.content().map(|body| body.as_ref()))
-        .await?)
 }
