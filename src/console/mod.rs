@@ -4,6 +4,7 @@ mod fields;
 mod inspire;
 mod ledger;
 mod mcp;
+mod new;
 mod permissions;
 mod picker;
 mod resources;

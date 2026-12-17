@@ -1,6 +1,8 @@
 # Charter
 
-Charter is for teams who want a REST API without writing a controller for every resource, and for the agents that call and manage that API with them. You describe resources, fields, and rules once, and Charter serves the REST API, an OpenAPI spec, reference docs, roles, and permissions from that definition. There are no hand-written controllers.
+Charter is the API runtime built for MCP. Shape the schema over Admin MCP, and Charter serves Resource MCP over HTTP, the REST endpoints, docs, and an OpenAPI spec from that definition. Agents then call those resources under the same roles as REST.
+
+It is for teams that need a stable API and want AI to speed up the backend behind a mobile app, a frontend, or another client.
 
 > **Status: 1.0.0-alpha.6.** This is the first public alpha. The config format, the REST and MCP surfaces, and the CLI may still change before 1.0.0. Install notes: [charterapp.dev/docs/install](https://charterapp.dev/docs/install/).
 
@@ -32,37 +34,32 @@ The install script checks the download against the `SHA256SUMS` for that release
 charter --version
 ```
 
-Upgrade a script install in place with `charter upgrade`. Homebrew stays on `brew upgrade --cask charter`. Pull the container again to upgrade it. Platforms, checksums, and version pins are on the [install page](https://charterapp.dev/docs/install/).
+Homebrew stays on `brew upgrade --cask charter`. Pull the container again to upgrade it. Platforms, checksums, and version pins are on the [install page](https://charterapp.dev/docs/install/).
 
 ## Run
 
-Postgres is the database. In an empty directory, `charter setup` writes a `.env`, a `.gitignore`, and a Compose file, and `charter dev` starts Postgres when it is down:
+Postgres is the database. `charter new` asks before it writes `compose.yaml`, runs `git init`, copies `.env.example` to `.env`, and starts Postgres. Pass a path to prepare another directory; Charter creates it when it does not exist. Then serve:
 
 ```sh
-mkdir acme-api && cd acme-api
-charter setup --yes
-charter dev
+charter new
+charter
 ```
 
-`charter dev` listens on <http://127.0.0.1:3000> and prints the local URLs:
+`charter serve` starts the same server. `charter` listens on <http://127.0.0.1:8000> and prints:
 
 ```
-    ✓ REST      http://localhost:3000/v1
-    ✓ OpenAPI   http://localhost:3000/openapi.json
-    ✓ Docs      http://localhost:3000/docs
-    ✓ LLMs      http://localhost:3000/llms.txt
-    ✓ MCP       http://localhost:3000/mcp
-    ✓ MCP API   http://localhost:3000/v1/mcp
-    ✓ Worker    queues: default, imports, webhooks, mail
+Server running at `http://127.0.0.1:8000`. Press Ctrl+C to stop.
 ```
+
+REST is at `/v1`, OpenAPI at `/openapi.json`, docs at `/docs`, and MCP at `/mcp`.
 
 Import a schema. The preview writes nothing until `--apply`:
 
 ```sh
-charter import config --path ./charter.toml --apply
+charter config:import --path ./charter.toml --apply
 ```
 
-`charter serve` is the production server. `charter setup` also prints the command that registers the MCP server with an agent CLI on your `PATH`. The longer walkthrough is the [quickstart](https://charterapp.dev/docs/quickstart/).
+`charter mcp:instructions` prints the command that registers the MCP server with an agent CLI on your `PATH`. The longer walkthrough is the [quickstart](https://charterapp.dev/docs/quickstart/).
 
 ## Docs
 

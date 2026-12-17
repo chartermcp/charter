@@ -16,7 +16,8 @@ pub struct AutoMigrateServiceProvider;
 
 impl ServiceProvider for AutoMigrateServiceProvider {
     async fn boot(&self, app: &Container) -> laravel::Result<()> {
-        if !app.config().section::<Charter>().auto_migrate {
+        // `new` writes `.env` and starts Postgres, so a fresh directory has nothing to migrate yet...
+        if !app.config().section::<Charter>().auto_migrate || skips_auto_migrate() {
             return Ok(());
         }
 
@@ -50,6 +51,17 @@ fn map_auto_migrate(error: &laravel::Error) -> CliError {
 
     CliError::new(Code::RuntimeInternal, format!("{error:#}"))
         .next_step("If you can reproduce it, please open an issue.")
+}
+
+fn skips_auto_migrate() -> bool {
+    skips_auto_migrate_for(std::env::args_os())
+}
+
+fn skips_auto_migrate_for(args: impl IntoIterator<Item = impl AsRef<std::ffi::OsStr>>) -> bool {
+    args.into_iter()
+        .skip(1)
+        .find(|arg| !arg.as_ref().to_string_lossy().starts_with('-'))
+        .is_some_and(|arg| arg.as_ref() == "new")
 }
 
 async fn run(app: &Container) -> laravel::Result<()> {
@@ -86,4 +98,20 @@ async fn run(app: &Container) -> laravel::Result<()> {
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::skips_auto_migrate_for;
+
+    #[test]
+    fn new_skips_auto_migrate() {
+        assert!(skips_auto_migrate_for(["charter", "new"]));
+        assert!(skips_auto_migrate_for(["charter", "new", "/tmp/app"]));
+        assert!(skips_auto_migrate_for(["charter", "--no-interaction", "new"]));
+        assert!(skips_auto_migrate_for(["charter", "new", "-n"]));
+        assert!(!skips_auto_migrate_for(["charter"]));
+        assert!(!skips_auto_migrate_for(["charter", "serve"]));
+        assert!(!skips_auto_migrate_for(["charter", "config:import", "--path", "new"]));
+    }
 }
