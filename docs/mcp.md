@@ -205,6 +205,14 @@ Offered on stdio, and over HTTP to holders of the admin role. They call the same
 - Ledger: `ledger_list`, `ledger_view`, `ledger_history`, `ledger_summary`
 - Config: `config_export`, `config_import`
 
+Pass the pieces you already know on the create and grant tools, instead of one call per step:
+
+- `resources_create` takes `fields`. Each item is a field (`name`, `content_type`, `display_name`, `description`, `enum_values`, `relation`) plus its binding rules (`required`, `sortable`, `searchable`, `unique`, `default_value`, `validations`, `generated_from`). A new name is created and attached. An existing field is attached when `content_type`, `enum_values` and `relation` agree with it; `display_name` and `description` stay as they are. Duplicate names are refused. The result includes the resource and its fields, same as `resources_view`.
+- `fields_create` takes `resource` and `binding` to attach the new field in that call. `binding` without `resource` is refused. `fields_attach` attaches a field that already exists.
+- `permissions_grant` takes `action` as one action (`"read"`) or a list (`["create", "read", "update", "delete"]`). A list grants each action with the same fields, filters, checks and description. One action returns `permission`. A list returns `permissions`. An empty list or a repeated action is refused before anything is granted.
+- `roles_create` takes `permissions` (each like `permissions_grant`, without `role`) and `users` (ids or emails). Both are resolved before the role is written. The result includes `permissions` and `assignments` when those arguments were sent.
+- `roles_assign` and `roles_revoke` take `user` as one id or email, or a list. One user returns a message. A list returns `assignments` or `revocations`, naming who changed and who already had, or lacked, the role.
+
 `config_import` previews by default. It writes only when `apply` is set, and pruning also requires `confirm_prune`.
 
 > [!DANGER]

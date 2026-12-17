@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::CallToolResult;
 use rmcp::{tool, tool_router};
@@ -6,8 +8,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::{Charter, listing, lookup, message, to_json};
-use crate::actions::fields::{self, Binding, FieldInput};
-use crate::models::Field;
+use crate::actions::fields::{self, Binding, BoundField, FieldInput};
+use crate::models::{Field, Resource};
 use crate::support::field_validations;
 
 #[derive(Deserialize, JsonSchema)]
@@ -49,7 +51,7 @@ struct Relation {
 }
 
 #[derive(Deserialize, JsonSchema)]
-struct CreateField {
+struct FieldDefinition {
     /// Letters, digits and underscores, starting with a letter. Must be unique among fields.
     name: String,
     /// One of `string`, `text`, `number`, `boolean`, `datetime`, `timestamp`, `uuid`, `json`, `enum`
@@ -62,6 +64,38 @@ struct CreateField {
     enum_values: Option<Vec<String>>,
     /// The link to the target resource. Required for `relation` fields and only valid for them.
     relation: Option<Relation>,
+}
+
+impl FieldDefinition {
+    fn into_input(self) -> laravel::Result<FieldInput> {
+        Ok(FieldInput {
+            name: self.name,
+            content_type: self.content_type,
+            display_name: self.display_name,
+            description: self.description,
+            enum_values: self.enum_values.map(|values| json!(values)),
+            relations: self.relation.as_ref().map(to_json).transpose()?,
+        })
+    }
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct CreateField {
+    #[serde(flatten)]
+    definition: FieldDefinition,
+    /// Attach the new field to this resource, by id or name.
+    resource: Option<String>,
+    /// Rules for that attachment. Send this together with `resource`.
+    binding: Option<BindingRules>,
+}
+
+/// A field to create or reuse, with the binding rules for this resource.
+#[derive(Deserialize, JsonSchema)]
+pub(crate) struct AssignedField {
+    #[serde(flatten)]
+    definition: FieldDefinition,
+    #[serde(flatten)]
+    rules: BindingRules,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -79,7 +113,7 @@ struct UpdateField {
 }
 
 /// The rules for a field on one resource.
-#[derive(Deserialize, JsonSchema)]
+#[derive(Deserialize, JsonSchema, Default)]
 struct BindingRules {
     /// The value must be present on create. Defaults to false.
     required: Option<bool>,
@@ -168,20 +202,43 @@ impl Charter {
     }
 
     #[tool(
-        description = "Create a field. Attach it to a resource with fields_attach.",
+        description = "Create a field. Pass resource to attach it in this call; fields_attach attaches a field that already exists.",
         annotations(destructive_hint = false)
     )]
     async fn fields_create(&self, Parameters(input): Parameters<CreateField>) -> CallToolResult {
         self.run(async {
-            let field = fields::create(FieldInput {
-                name: input.name,
-                content_type: input.content_type,
-                display_name: input.display_name,
-                description: input.description,
-                enum_values: input.enum_values.map(|values| json!(values)),
-                relations: input.relation.as_ref().map(to_json).transpose()?,
-            })
-            .await?;
+            let CreateField {
+                definition,
+                resource,
+                binding,
+            } = input;
+
+            if binding.is_some() && resource.is_none() {
+                return Err(laravel::Error::msg("binding is only valid together with resource"));
+            }
+
+            let mut binding = binding.unwrap_or_default().into_binding();
+
+            if let Some(resource) = resource {
+                let resource = lookup::resource(&resource).await?;
+                let validated = fields::validate(definition.into_input()?, &[]).await?;
+                let siblings = resource
+                    .fields()
+                    .joined()
+                    .get()
+                    .await?
+                    .into_iter()
+                    .map(|field| field.name.clone())
+                    .collect::<Vec<_>>();
+                ensure_binding(&validated, &mut binding, &siblings, "binding").await?;
+
+                let field = fields::create(validated).await?;
+                fields::attach(&field, &resource, binding).await?;
+
+                return Ok(json!({ "field": to_json(&field)?, "resource": to_json(&resource)? }));
+            }
+
+            let field = fields::create(definition.into_input()?).await?;
 
             Ok(json!({ "field": to_json(&field)? }))
         })
@@ -251,7 +308,7 @@ impl Charter {
     }
 
     #[tool(
-        description = "Attach a field to a resource with the rules that apply to it there.",
+        description = "Attach an existing field to a resource with the rules that apply to it there.",
         annotations(destructive_hint = false)
     )]
     async fn fields_attach(&self, Parameters(input): Parameters<Attachment>) -> CallToolResult {
@@ -303,4 +360,211 @@ impl Charter {
         })
         .await
     }
+}
+
+enum FieldPlan {
+    Create(FieldInput),
+    Reuse(Field),
+}
+
+/// A field checked and ready to attach, in an order where generated fields follow their source.
+pub(crate) struct PreparedField {
+    plan: FieldPlan,
+    binding: Binding,
+    name: String,
+}
+
+enum FieldCheck {
+    Ready(Box<PreparedField>),
+    Problems(Vec<String>),
+}
+
+/// Check field definitions and bindings before any write. Relation targets may name `resource_name`.
+pub(crate) async fn prepare_fields(
+    resource_name: &str,
+    fields: Vec<AssignedField>,
+) -> laravel::Result<Vec<PreparedField>> {
+    let mut seen = HashSet::with_capacity(fields.len());
+
+    for field in &fields {
+        if !seen.insert(field.definition.name.as_str()) {
+            return Err(laravel::Error::msg(format!(
+                "field `{}` is listed more than once",
+                field.definition.name
+            )));
+        }
+    }
+
+    let names = fields
+        .iter()
+        .map(|field| field.definition.name.clone())
+        .collect::<Vec<_>>();
+    let mut prepared = Vec::with_capacity(fields.len());
+    let mut problems = Vec::new();
+
+    for field in fields {
+        match prepare_one(resource_name, &names, field).await? {
+            FieldCheck::Ready(item) => prepared.push(*item),
+            FieldCheck::Problems(found) => problems.extend(found),
+        }
+    }
+
+    if !problems.is_empty() {
+        return Err(laravel::Error::msg(problems.join("; ")));
+    }
+
+    in_attach_order(prepared).map_err(laravel::Error::msg)
+}
+
+/// Create any missing fields and attach each one to `resource`.
+pub(crate) async fn attach_prepared(resource: &Resource, prepared: Vec<PreparedField>) -> laravel::Result<()> {
+    for item in prepared {
+        let field = match item.plan {
+            FieldPlan::Create(input) => fields::create(input).await?,
+            FieldPlan::Reuse(field) => field,
+        };
+
+        fields::attach(&field, resource, item.binding).await?;
+    }
+
+    Ok(())
+}
+
+async fn prepare_one(resource_name: &str, names: &[String], field: AssignedField) -> laravel::Result<FieldCheck> {
+    let name = field.definition.name.clone();
+    let mut binding = field.rules.into_binding();
+    let at = format!("fields.{name}");
+
+    let existing = Field::query()
+        .filter(Field::deleted_at.is_null() & Field::name.eq(name.as_str()))
+        .first()
+        .await?;
+
+    let plan = if let Some(existing) = existing {
+        if let Err(problem) = agrees_with_existing(&existing, &field.definition) {
+            return Ok(FieldCheck::Problems(vec![problem]));
+        }
+
+        let mut problems = Vec::new();
+        fields::check_binding(&BoundField::of(&existing), &mut binding, names, &at, &mut problems).await;
+
+        if !problems.is_empty() {
+            return Ok(FieldCheck::Problems(problems));
+        }
+
+        FieldPlan::Reuse(existing)
+    } else {
+        let input = match fields::validate(field.definition.into_input()?, &[resource_name]).await {
+            Ok(input) => input,
+            Err(error) => return Ok(FieldCheck::Problems(vec![error.to_string()])),
+        };
+
+        if let Err(error) = ensure_binding(&input, &mut binding, names, &at).await {
+            return Ok(FieldCheck::Problems(vec![error.to_string()]));
+        }
+
+        FieldPlan::Create(input)
+    };
+
+    Ok(FieldCheck::Ready(Box::new(PreparedField { plan, binding, name })))
+}
+
+fn agrees_with_existing(existing: &Field, definition: &FieldDefinition) -> Result<(), String> {
+    if let Some(content_type) = &definition.content_type {
+        let parsed = fields::parse_content_type(Some(content_type.clone())).map_err(|error| error.to_string())?;
+        let expected = parsed.unwrap_or_else(|| String::from("string"));
+
+        if existing.field_type != expected {
+            return Err(format!(
+                "field `{}` already exists as `{}`, not `{expected}`",
+                existing.name, existing.field_type
+            ));
+        }
+    }
+
+    if let Some(values) = &definition.enum_values {
+        let sent = json!(values);
+
+        if existing.enum_values.as_ref() != Some(&sent) {
+            return Err(format!(
+                "field `{}` already exists with different enum values",
+                existing.name
+            ));
+        }
+    }
+
+    if let Some(relation) = &definition.relation {
+        let sent = to_json(relation).map_err(|error| error.to_string())?;
+
+        if existing.relations.as_ref() != Some(&sent) {
+            return Err(format!(
+                "field `{}` already exists with a different relation",
+                existing.name
+            ));
+        }
+    }
+
+    Ok(())
+}
+
+async fn ensure_binding(
+    input: &FieldInput,
+    binding: &mut Binding,
+    siblings: &[String],
+    at: &str,
+) -> laravel::Result<()> {
+    let field_type = input.content_type.as_deref().unwrap_or("string");
+    let bound = BoundField {
+        name: &input.name,
+        field_type,
+        enum_values: input.enum_values.as_ref(),
+    };
+    let mut errors = Vec::new();
+    fields::check_binding(&bound, binding, siblings, at, &mut errors).await;
+
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(laravel::Error::msg(errors.join("; ")))
+    }
+}
+
+fn in_attach_order(mut pending: Vec<PreparedField>) -> Result<Vec<PreparedField>, String> {
+    let names = pending
+        .iter()
+        .map(|item| item.name.clone())
+        .collect::<HashSet<String>>();
+    let mut ordered: Vec<PreparedField> = Vec::with_capacity(pending.len());
+
+    while !pending.is_empty() {
+        let ready = pending.iter().position(|item| {
+            let Some(source) = generation_source(&item.binding) else {
+                return true;
+            };
+
+            if !names.contains(source) {
+                return true;
+            }
+
+            ordered.iter().any(|done: &PreparedField| done.name == source)
+        });
+
+        let Some(ready) = ready else {
+            let stuck = pending
+                .iter()
+                .map(|item| format!("`{}`", item.name))
+                .collect::<Vec<_>>()
+                .join(", ");
+
+            return Err(format!("fields {stuck} depend on each other"));
+        };
+
+        ordered.push(pending.remove(ready));
+    }
+
+    Ok(ordered)
+}
+
+fn generation_source(binding: &Binding) -> Option<&str> {
+    binding.generated_from.as_ref()?.as_object()?.get("field")?.as_str()
 }

@@ -1,5 +1,5 @@
-use app::events::{ResourceCreated, ResourceDeleted, ResourceDisabled, ResourceEnabled};
-use app::models::Resource;
+use app::events::{FieldCreated, ResourceCreated, ResourceDeleted, ResourceDisabled, ResourceEnabled};
+use app::models::{Field, Resource};
 use laravel::event;
 use laravel::testing::prelude::*;
 use serde_json::json;
@@ -55,6 +55,135 @@ async fn creating_a_resource_with_a_bad_name_reports_the_reason(app: Application
     // Assert
     app.assert_database_count("_resources", 0).await;
     events.assert_nothing_dispatched();
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn creating_a_resource_with_fields_attaches_new_and_reused_fields(_app: Application) -> laravel::Result<()> {
+    // Arrange
+    let client = connect().await;
+    client
+        .call(
+            "fields_create",
+            json!({
+                "name": "status",
+                "content_type": "enum",
+                "enum_values": ["draft", "published"],
+                "display_name": "Status",
+            }),
+        )
+        .await
+        .assert_ok();
+    let events = event::fake();
+
+    // Act
+    let reply = client
+        .call(
+            "resources_create",
+            json!({
+                "name": "posts",
+                "fields": [
+                    { "name": "slug", "generated_from": { "transform": "slug", "field": "title" } },
+                    { "name": "title", "content_type": "string", "required": true, "searchable": true },
+                    {
+                        "name": "status",
+                        "content_type": "enum",
+                        "enum_values": ["draft", "published"],
+                        "display_name": "Ignored",
+                        "sortable": true,
+                    },
+                    {
+                        "name": "parent",
+                        "content_type": "relation",
+                        "relation": { "resource": "posts", "type": "many-to-one" },
+                    },
+                ],
+            }),
+        )
+        .await;
+    let created = reply.assert_ok();
+
+    // Assert
+    assert_eq!(created["resource"]["name"], "posts");
+    assert_eq!(created["fields"].as_array().unwrap().len(), 4);
+
+    let resource = Resource::find_live_by_name_or_fail("posts").await?;
+    let bound = resource.fields().joined().get().await?;
+    let slug = bound.iter().find(|field| field.name == "slug").unwrap();
+    let title = bound.iter().find(|field| field.name == "title").unwrap();
+    let status = bound.iter().find(|field| field.name == "status").unwrap();
+    assert!(slug.join.generated_from.is_some());
+    assert!(title.join.required);
+    assert!(title.join.searchable);
+    assert!(status.join.sortable);
+    assert_eq!(
+        Field::find_live_by_name_or_fail("status")
+            .await?
+            .display_name
+            .as_deref(),
+        Some("Status")
+    );
+    assert_eq!(
+        Field::find_live_by_name_or_fail("parent").await?.relations,
+        Some(json!({ "resource": "posts", "type": "many-to-one" }))
+    );
+
+    events.assert_dispatched_times::<ResourceCreated>(1);
+    events.assert_dispatched_times::<FieldCreated>(3);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn creating_a_resource_with_bad_fields_writes_nothing(app: Application) -> laravel::Result<()> {
+    // Arrange
+    let events = event::fake();
+    let client = connect().await;
+
+    // Act
+    client
+        .call(
+            "resources_create",
+            json!({
+                "name": "posts",
+                "fields": [
+                    { "name": "title" },
+                    { "name": "views", "content_type": "number", "validations": { "min_length": 1 } },
+                ],
+            }),
+        )
+        .await
+        .assert_error_contains("min_length");
+    client
+        .call(
+            "resources_create",
+            json!({ "name": "posts", "fields": [{ "name": "title" }, { "name": "title" }] }),
+        )
+        .await
+        .assert_error_contains("listed more than once");
+
+    // Assert
+    app.assert_database_count("_resources", 0).await;
+    app.assert_database_count("_fields", 0).await;
+    events.assert_nothing_dispatched();
+
+    // Act
+    client
+        .call("fields_create", json!({ "name": "title" }))
+        .await
+        .assert_ok();
+    client
+        .call(
+            "resources_create",
+            json!({ "name": "posts", "fields": [{ "name": "title", "content_type": "number" }] }),
+        )
+        .await
+        .assert_error_contains("already exists as `string`");
+
+    // Assert
+    app.assert_database_count("_resources", 0).await;
+    assert_eq!(Field::find_live_by_name_or_fail("title").await?.field_type, "string");
 
     Ok(())
 }

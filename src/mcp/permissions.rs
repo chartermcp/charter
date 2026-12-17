@@ -1,4 +1,6 @@
-use std::collections::HashMap;
+use std::borrow::Cow;
+use std::collections::{HashMap, HashSet};
+use std::str::FromStr;
 
 use laravel::str::Uuid;
 use rmcp::handler::server::wrapper::Parameters;
@@ -33,8 +35,8 @@ struct GrantPermission {
     role: String,
     /// The resource the permission applies to, by id or name.
     resource: String,
-    /// A role holds one permission per resource and action.
-    action: Action,
+    /// One action, or a list of actions that share these fields, filters and checks.
+    action: Actions,
     /// The field names the role may use. An empty list grants none.
     fields: Vec<String>,
     /// A JSON array of filters limiting which rows the role can reach, such as
@@ -132,27 +134,46 @@ impl Charter {
     }
 
     #[tool(
-        description = "Grant a role permission to perform an action on a resource.",
+        description = "Grant a role one action on a resource, or a list of actions that share the same fields, filters and checks.",
         annotations(destructive_hint = false)
     )]
     async fn permissions_grant(&self, Parameters(input): Parameters<GrantPermission>) -> CallToolResult {
         self.run(async {
+            let (many, actions) = input.action.into_list();
             let role = lookup::role(&input.role).await?;
             let resource = lookup::resource(&input.resource).await?;
-            let permission = permissions::grant(
-                &role,
-                &resource,
-                input.action,
-                Rules {
-                    fields: input.fields,
-                    filters: input.filters,
-                    checks: input.checks,
-                    description: input.description,
-                },
-            )
-            .await?;
+            let rules = Rules {
+                fields: input.fields,
+                filters: input.filters,
+                checks: input.checks,
+                description: input.description,
+            };
 
-            Ok(json!({ "permission": to_json(&permission)? }))
+            let fields = Value::Array(rules.fields.iter().cloned().map(Value::String).collect());
+            Permission::validate_payload(&fields, rules.filters.as_ref(), rules.checks.as_ref())
+                .map_err(|error| laravel::Error::msg(error.to_string()))?;
+
+            for action in &actions {
+                if Permission::find_for(role.id, resource.id, *action).await?.is_some() {
+                    return Err(laravel::Error::msg(format!(
+                        "permission already exists for role `{}`, resource `{}`, action `{action}`",
+                        role.name, resource.name
+                    )));
+                }
+            }
+
+            let created = grant_actions(&role, &resource, actions, rules).await?;
+
+            if many {
+                Ok(json!({ "permissions": to_json(&created)? }))
+            } else {
+                let permission = created
+                    .into_iter()
+                    .next()
+                    .expect("a single action parses as one permission");
+
+                Ok(json!({ "permission": to_json(&permission)? }))
+            }
         })
         .await
     }
@@ -195,6 +216,106 @@ impl Charter {
         })
         .await
     }
+}
+
+/// One action, or a list of them. Parsed from the action name so an unknown name stays in the error.
+///
+/// Empty lists and repeated actions are refused here, so a value of this type is grantable.
+pub(crate) struct Actions {
+    many: bool,
+    actions: Vec<Action>,
+}
+
+impl Actions {
+    pub(crate) fn into_list(self) -> (bool, Vec<Action>) {
+        (self.many, self.actions)
+    }
+}
+
+impl<'de> Deserialize<'de> for Actions {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let value = Value::deserialize(deserializer)?;
+
+        match value {
+            Value::String(raw) => Ok(Self {
+                many: false,
+                actions: vec![parse_action(&raw).map_err(serde::de::Error::custom)?],
+            }),
+            Value::Array(items) => {
+                let mut actions = Vec::with_capacity(items.len());
+                let mut seen = HashSet::with_capacity(items.len());
+
+                for item in items {
+                    let Some(raw) = item.as_str() else {
+                        return Err(serde::de::Error::custom("each action must be a string"));
+                    };
+
+                    let action = parse_action(raw).map_err(serde::de::Error::custom)?;
+
+                    if !seen.insert(action) {
+                        return Err(serde::de::Error::custom(format!(
+                            "action `{action}` is listed more than once"
+                        )));
+                    }
+
+                    actions.push(action);
+                }
+
+                if actions.is_empty() {
+                    return Err(serde::de::Error::custom("provide at least one action"));
+                }
+
+                Ok(Self { many: true, actions })
+            }
+            _ => Err(serde::de::Error::custom("action must be a string or a list of strings")),
+        }
+    }
+}
+
+impl JsonSchema for Actions {
+    fn schema_name() -> Cow<'static, str> {
+        Cow::Borrowed("Actions")
+    }
+
+    fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        let action = generator.subschema_for::<Action>().to_value();
+        let listed = json!({
+            "type": "array",
+            "items": action.clone(),
+        });
+        let schema = json!({ "oneOf": [action, listed] });
+
+        schema.try_into().expect("action schema is an object")
+    }
+}
+
+fn parse_action(raw: &str) -> Result<Action, crate::support::authz::AuthzError> {
+    Action::from_str(raw)
+}
+
+/// Grant every action with the same rules. `actions` is never empty.
+pub(crate) async fn grant_actions(
+    role: &Role,
+    resource: &Resource,
+    actions: Vec<Action>,
+    rules: Rules,
+) -> laravel::Result<Vec<Permission>> {
+    let mut actions = actions.into_iter();
+    let last = actions
+        .next_back()
+        .expect("actions come from a parsed Actions value, which is never empty");
+    let mut created = Vec::with_capacity(actions.len() + 1);
+
+    for action in actions {
+        created.push(permissions::grant(role, resource, action, rules.clone()).await?);
+    }
+
+    created.push(permissions::grant(role, resource, last, rules).await?);
+
+    Ok(created)
 }
 
 async fn find(id: &str) -> laravel::Result<Permission> {

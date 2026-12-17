@@ -73,6 +73,70 @@ async fn creating_a_field_validates_its_name_type_and_extras(_app: Application) 
 }
 
 #[laravel::test]
+async fn creating_a_field_can_attach_it_to_a_resource(_app: Application) -> laravel::Result<()> {
+    // Arrange
+    let resource = posts().await?;
+    let client = connect().await;
+
+    // Act
+    let reply = client
+        .call(
+            "fields_create",
+            json!({
+                "name": "title",
+                "resource": "posts",
+                "binding": { "required": true, "searchable": true },
+            }),
+        )
+        .await;
+    let created = reply.assert_ok();
+
+    // Assert
+    assert_eq!(created["field"]["name"], "title");
+    assert_eq!(created["resource"]["name"], "posts");
+
+    let field = Field::find_live_by_name_or_fail("title").await?;
+    let bound = resource.fields().joined().find_or_fail(field.id).await?;
+    assert!(bound.join.required);
+    assert!(bound.join.searchable);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_binding_without_a_resource_is_refused(app: Application) -> laravel::Result<()> {
+    // Arrange
+    posts().await?;
+    let client = connect().await;
+
+    // Act
+    client
+        .call(
+            "fields_create",
+            json!({ "name": "title", "binding": { "required": true } }),
+        )
+        .await
+        .assert_error_contains("binding is only valid together with resource");
+    client
+        .call(
+            "fields_create",
+            json!({
+                "name": "views",
+                "content_type": "number",
+                "resource": "posts",
+                "binding": { "validations": { "min_length": 1 } },
+            }),
+        )
+        .await
+        .assert_error_contains("min_length");
+
+    // Assert
+    app.assert_database_count("_fields", 0).await;
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn creating_enum_and_relation_fields_stores_their_settings(_app: Application) -> laravel::Result<()> {
     // Arrange
     posts().await?;

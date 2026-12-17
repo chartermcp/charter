@@ -18,7 +18,8 @@ use rmcp::model::{
 };
 use rmcp::service::RequestContext;
 use rmcp::{ErrorData, RoleServer, ServerHandler};
-use serde::Serialize;
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tracing::Instrument;
 
@@ -44,7 +45,9 @@ attribute, and a field is attached to a resource through a binding that holds it
 (required, validations, default). A role is granted permissions: one action (create, read, update, \
 delete) on one resource, limited to named fields and optionally to rows that match filters. Users hold \
 roles. Records can be addressed by id or by name (users by email). Every write is recorded in the \
-ledger. Deleting a resource drops its data table, so confirm with the person you are helping first.";
+ledger. Deleting a resource drops its data table, so confirm with the person you are helping first. \
+When you already know the rest, pass fields to resources_create, a resource to fields_create, several \
+actions to permissions_grant, and permissions and users to roles_create.";
 
 const RECORD_INSTRUCTIONS: &str = "\
 Read and write the records of Charter resources with list_records, get_record, create_record, \
@@ -52,6 +55,23 @@ update_record and delete_record. Each tool only offers the resources your role m
 your role may further limit which fields you see or write and which records you can reach.";
 
 const SERVER_ERROR: &str = "the tool failed because of a server error, which has been logged for the administrators";
+
+/// One value, or a list of them. Existing callers send the single form.
+#[derive(Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub(super) enum OneOrMany<T> {
+    One(T),
+    Many(Vec<T>),
+}
+
+impl<T> OneOrMany<T> {
+    fn into_list(self) -> (bool, Vec<T>) {
+        match self {
+            Self::One(item) => (false, vec![item]),
+            Self::Many(items) => (true, items),
+        }
+    }
+}
 
 /// The Charter MCP server.
 #[derive(Clone)]

@@ -5,6 +5,7 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::json;
 
+use super::fields::AssignedField;
 use super::{Charter, listing, lookup, message, to_json};
 use crate::actions::resources::{self, NewResource};
 use crate::models::Resource;
@@ -21,6 +22,9 @@ struct CreateResource {
     read_only: Option<bool>,
     /// Let requests without credentials reach the resource. Defaults to false.
     allow_anonymous_access: Option<bool>,
+    /// Fields to create or reuse and attach in this call, including each field's binding rules.
+    /// An existing field is attached when its type agrees.
+    fields: Option<Vec<AssignedField>>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -57,11 +61,22 @@ impl Charter {
     }
 
     #[tool(
-        description = "Create a resource. Its data table is created in the background.",
+        description = "Create a resource and, when you pass fields, create or reuse those fields and attach them with their binding rules. Its data table is created in the background.",
         annotations(destructive_hint = false)
     )]
     async fn resources_create(&self, Parameters(input): Parameters<CreateResource>) -> CallToolResult {
         self.run(async {
+            let prepared = match input.fields {
+                Some(fields) => {
+                    resources::validate_name(&input.name)
+                        .await
+                        .map_err(laravel::Error::msg)?;
+
+                    Some(super::fields::prepare_fields(&input.name, fields).await?)
+                }
+                None => None,
+            };
+
             let resource = resources::create(NewResource {
                 name: input.name,
                 enabled: input.enabled.unwrap_or(true),
@@ -70,6 +85,13 @@ impl Charter {
                 allow_anonymous_access: input.allow_anonymous_access.unwrap_or(false),
             })
             .await?;
+
+            if let Some(prepared) = prepared {
+                super::fields::attach_prepared(&resource, prepared).await?;
+                let fields = resource.fields().joined().get().await?;
+
+                return Ok(json!({ "resource": to_json(&resource)?, "fields": to_json(&fields)? }));
+            }
 
             Ok(json!({ "resource": to_json(&resource)? }))
         })

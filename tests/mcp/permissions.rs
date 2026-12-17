@@ -90,6 +90,72 @@ async fn granting_refuses_duplicates_unknown_actions_and_bad_payloads(app: Appli
 }
 
 #[laravel::test]
+async fn granting_several_actions_at_once(app: Application) -> laravel::Result<()> {
+    // Arrange
+    let (role, resource) = setup().await?;
+    let client = connect().await;
+
+    // Act
+    let reply = client
+        .call(
+            "permissions_grant",
+            json!({
+                "role": "editor",
+                "resource": "posts",
+                "action": ["read", "update"],
+                "fields": ["title"],
+            }),
+        )
+        .await;
+    let granted = reply.assert_ok();
+
+    // Assert
+    assert_eq!(granted["permissions"].as_array().unwrap().len(), 2);
+    assert!(granted.get("permission").is_none());
+    assert!(
+        Permission::find_for(role.id, resource.id, Action::Read)
+            .await?
+            .is_some()
+    );
+    assert!(
+        Permission::find_for(role.id, resource.id, Action::Update)
+            .await?
+            .is_some()
+    );
+    app.assert_database_count("_permissions", 2).await;
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn granting_duplicate_actions_writes_nothing(app: Application) -> laravel::Result<()> {
+    // Arrange
+    setup().await?;
+    let client = connect().await;
+
+    // Act
+    client
+        .call(
+            "permissions_grant",
+            json!({ "role": "editor", "resource": "posts", "action": ["read", "read"], "fields": [] }),
+        )
+        .await
+        .assert_error_contains("listed more than once");
+    client
+        .call(
+            "permissions_grant",
+            json!({ "role": "editor", "resource": "posts", "action": [], "fields": [] }),
+        )
+        .await
+        .assert_error_contains("at least one action");
+
+    // Assert
+    app.assert_database_count("_permissions", 0).await;
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn updating_a_permission_keeps_what_is_not_given_and_clears_with_an_empty_array(
     _app: Application,
 ) -> laravel::Result<()> {

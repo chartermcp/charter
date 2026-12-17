@@ -1,13 +1,18 @@
+use std::collections::HashSet;
+
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::CallToolResult;
 use rmcp::{tool, tool_router};
 use schemars::JsonSchema;
 use serde::Deserialize;
-use serde_json::json;
+use serde_json::{Map, Value, json};
 
-use super::{Charter, listing, lookup, message, to_json};
+use super::permissions::{Actions, grant_actions};
+use super::{Charter, OneOrMany, listing, lookup, message, to_json};
+use crate::actions::permissions::Rules;
 use crate::actions::roles;
-use crate::models::Role;
+use crate::models::{Permission, Resource, Role, User};
+use crate::support::authz::Action;
 
 #[derive(Deserialize, JsonSchema)]
 struct RoleRef {
@@ -20,6 +25,29 @@ struct CreateRole {
     /// Letters, digits and underscores, starting with a letter.
     name: String,
     /// What the role is for, up to 500 characters.
+    description: Option<String>,
+    /// Permissions to grant on this role. Each one has the same fields as permissions_grant, without `role`.
+    permissions: Option<Vec<RoleGrant>>,
+    /// Users to give this role to, by id or email.
+    users: Option<Vec<String>>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct RoleGrant {
+    /// The resource the permission applies to, by id or name.
+    resource: String,
+    /// One action, or a list of actions that share these fields, filters and checks.
+    action: Actions,
+    /// The field names the role may use. An empty list grants none.
+    fields: Vec<String>,
+    /// A JSON array of filters limiting which rows the role can reach, such as
+    /// `[{"field": "status", "operator": "eq", "value": "published"}]`. A filter compares to a literal
+    /// `value` or to a caller `claim` such as `id`. Omit for all rows.
+    filters: Option<Value>,
+    /// A JSON array of checks that written values must pass, such as
+    /// `[{"field": "author_id", "operator": "eq", "claim": "id"}]`. Omit for none.
+    checks: Option<Value>,
+    /// Up to 500 characters.
     description: Option<String>,
 }
 
@@ -37,8 +65,8 @@ struct UpdateRole {
 struct Membership {
     /// The role id or name.
     role: String,
-    /// The user id or email address.
-    user: String,
+    /// One user, or a list of users, by id or email.
+    user: OneOrMany<String>,
 }
 
 #[tool_router(router = roles_router, vis = "pub(super)")]
@@ -62,12 +90,47 @@ impl Charter {
         .await
     }
 
-    #[tool(description = "Create a role.", annotations(destructive_hint = false))]
+    #[tool(
+        description = "Create a role. Pass permissions to grant them and users to assign them in this call.",
+        annotations(destructive_hint = false)
+    )]
     async fn roles_create(&self, Parameters(input): Parameters<CreateRole>) -> CallToolResult {
         self.run(async {
-            let role = roles::create(&input.name, input.description).await?;
+            let users = match input.users {
+                Some(users) => Some(lookup_users(users).await?),
+                None => None,
+            };
+            let grants = match input.permissions {
+                Some(grants) => Some(prepare_grants(grants).await?),
+                None => None,
+            };
 
-            Ok(json!({ "role": to_json(&role)? }))
+            let role = roles::create(&input.name, input.description).await?;
+            let mut value = Map::new();
+            value.insert("role".into(), to_json(&role)?);
+
+            if let Some(grants) = grants {
+                let mut created = Vec::with_capacity(grants.iter().map(|grant| grant.actions.len()).sum());
+
+                for grant in grants {
+                    created.extend(grant_actions(&role, &grant.resource, grant.actions, grant.rules).await?);
+                }
+
+                value.insert("permissions".into(), to_json(&created)?);
+            }
+
+            if let Some(users) = users {
+                let mut assignments = Vec::with_capacity(users.len());
+
+                for user in &users {
+                    let assigned = roles::assign(&role, user).await?;
+                    assignments.push(json!({ "user": user.email, "assigned": assigned }));
+                }
+
+                value.insert("assignments".into(), json!(assignments));
+            }
+
+            Ok(Value::Object(value))
         })
         .await
     }
@@ -101,38 +164,138 @@ impl Charter {
     }
 
     #[tool(
-        description = "Give a role to a user.",
+        description = "Give a role to a user, or to a list of users.",
         annotations(destructive_hint = false, idempotent_hint = true)
     )]
     async fn roles_assign(&self, Parameters(Membership { role, user }): Parameters<Membership>) -> CallToolResult {
-        self.run(async {
-            let role = lookup::role(&role).await?;
-            let user = lookup::user(&user).await?;
-
-            if roles::assign(&role, &user).await? {
-                message(format!("Assigned role `{}` to {}.", role.name, user.email))
-            } else {
-                message(format!("{} already has role `{}`.", user.email, role.name))
-            }
-        })
-        .await
+        self.set_membership(role, user, MembershipChange::Assign).await
     }
 
     #[tool(
-        description = "Take a role away from a user.",
+        description = "Take a role away from a user, or from a list of users.",
         annotations(destructive_hint = true, idempotent_hint = true)
     )]
     async fn roles_revoke(&self, Parameters(Membership { role, user }): Parameters<Membership>) -> CallToolResult {
-        self.run(async {
-            let role = lookup::role(&role).await?;
-            let user = lookup::user(&user).await?;
+        self.set_membership(role, user, MembershipChange::Revoke).await
+    }
 
-            if roles::revoke(&role, &user).await? {
-                message(format!("Revoked role `{}` from {}.", role.name, user.email))
-            } else {
-                message(format!("{} does not have role `{}`.", user.email, role.name))
+    async fn set_membership(&self, role: String, user: OneOrMany<String>, change: MembershipChange) -> CallToolResult {
+        self.run(async {
+            let (many, idents) = user.into_list();
+            let role = lookup::role(&role).await?;
+            let users = lookup_users(idents).await?;
+
+            if !many {
+                let user = users.into_iter().next().expect("one user id parses as one user");
+
+                return match change {
+                    MembershipChange::Assign => {
+                        if roles::assign(&role, &user).await? {
+                            message(format!("Assigned role `{}` to {}.", role.name, user.email))
+                        } else {
+                            message(format!("{} already has role `{}`.", user.email, role.name))
+                        }
+                    }
+                    MembershipChange::Revoke => {
+                        if roles::revoke(&role, &user).await? {
+                            message(format!("Revoked role `{}` from {}.", role.name, user.email))
+                        } else {
+                            message(format!("{} does not have role `{}`.", user.email, role.name))
+                        }
+                    }
+                };
             }
+
+            let mut rows = Vec::with_capacity(users.len());
+
+            for user in &users {
+                match change {
+                    MembershipChange::Assign => {
+                        let assigned = roles::assign(&role, user).await?;
+                        rows.push(json!({ "user": user.email, "assigned": assigned }));
+                    }
+                    MembershipChange::Revoke => {
+                        let revoked = roles::revoke(&role, user).await?;
+                        rows.push(json!({ "user": user.email, "revoked": revoked }));
+                    }
+                }
+            }
+
+            let key = match change {
+                MembershipChange::Assign => "assignments",
+                MembershipChange::Revoke => "revocations",
+            };
+
+            Ok(json!({ key: rows }))
         })
         .await
     }
+}
+
+enum MembershipChange {
+    Assign,
+    Revoke,
+}
+
+struct PreparedGrant {
+    resource: Resource,
+    actions: Vec<Action>,
+    rules: Rules,
+}
+
+async fn lookup_users(idents: Vec<String>) -> laravel::Result<Vec<User>> {
+    if idents.is_empty() {
+        return Err(laravel::Error::msg("provide at least one user"));
+    }
+
+    let mut users = Vec::with_capacity(idents.len());
+    let mut seen = HashSet::with_capacity(idents.len());
+
+    for ident in &idents {
+        let user = lookup::user(ident).await?;
+
+        if !seen.insert(user.id) {
+            return Err(laravel::Error::msg(format!("{} is listed more than once", user.email)));
+        }
+
+        users.push(user);
+    }
+
+    Ok(users)
+}
+
+async fn prepare_grants(grants: Vec<RoleGrant>) -> laravel::Result<Vec<PreparedGrant>> {
+    let mut prepared = Vec::with_capacity(grants.len());
+    let mut seen = HashSet::new();
+
+    for grant in grants {
+        let resource = lookup::resource(&grant.resource).await?;
+        let (_, actions) = grant.action.into_list();
+
+        for action in &actions {
+            if !seen.insert((resource.id, *action)) {
+                return Err(laravel::Error::msg(format!(
+                    "action `{action}` on resource `{}` is listed more than once",
+                    resource.name
+                )));
+            }
+        }
+
+        let fields = Value::Array(grant.fields.iter().cloned().map(Value::String).collect());
+        Permission::validate_payload(&fields, grant.filters.as_ref(), grant.checks.as_ref())
+            .map_err(|error| laravel::Error::msg(error.to_string()))?;
+
+        prepared.push(PreparedGrant {
+            resource,
+            actions,
+            rules: Rules {
+                fields: grant.fields,
+                filters: grant.filters,
+                checks: grant.checks,
+                description: grant.description,
+            },
+        });
+    }
+
+    Ok(prepared)
 }

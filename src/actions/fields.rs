@@ -62,7 +62,7 @@ pub struct FieldInput {
 }
 
 pub async fn create(input: FieldInput) -> laravel::Result<Field> {
-    let input = checked(input, None).await?;
+    let input = checked(input, None, &[]).await?;
     let field_type = input.content_type.clone().unwrap_or_else(|| String::from("string"));
 
     let field = create!(Field {
@@ -83,7 +83,7 @@ pub async fn create(input: FieldInput) -> laravel::Result<Field> {
 
 pub async fn update(id: Uuid, input: FieldInput) -> laravel::Result<Field> {
     let mut field = Field::find_live_or_fail(id).await?;
-    let input = checked(input, Some(field.id)).await?;
+    let input = checked(input, Some(field.id), &[]).await?;
     let field_type = input.content_type.clone().unwrap_or_else(|| String::from("string"));
 
     update!(field {
@@ -113,7 +113,14 @@ pub async fn delete(id: Uuid) -> laravel::Result<Field> {
     Ok(field)
 }
 
-async fn checked(mut input: FieldInput, except: Option<Uuid>) -> laravel::Result<FieldInput> {
+/// Check a new field the way [`create`] does, without writing it.
+///
+/// `also_known` names resources that count as relation targets even though they are not stored yet.
+pub async fn validate(input: FieldInput, also_known: &[&str]) -> laravel::Result<FieldInput> {
+    checked(input, None, also_known).await
+}
+
+async fn checked(mut input: FieldInput, except: Option<Uuid>, also_known: &[&str]) -> laravel::Result<FieldInput> {
     names::validate_identifier(&input.name).map_err(laravel::Error::msg)?;
 
     let taken = Field::query()
@@ -147,7 +154,7 @@ async fn checked(mut input: FieldInput, except: Option<Uuid>) -> laravel::Result
     check_relations(
         field_type,
         input.relations.as_ref(),
-        |name| resources.contains(name),
+        |name| resources.contains(name) || also_known.contains(&name),
         &at,
         &mut errors,
     );

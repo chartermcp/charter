@@ -1,4 +1,5 @@
-use app::models::{Role, User};
+use app::models::{Permission, Resource, Role, User};
+use app::support::authz::Action;
 use laravel::testing::prelude::*;
 use serde_json::json;
 
@@ -121,6 +122,138 @@ async fn deleting_a_role_hides_it(_app: Application) -> laravel::Result<()> {
         .call("roles_view", json!({ "role": "editor" }))
         .await
         .assert_error_contains("no role `editor`");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn creating_a_role_can_grant_permissions_and_assign_users(_app: Application) -> laravel::Result<()> {
+    // Arrange
+    let resource = Resource::factory()
+        .state(|resource, _| resource.name("posts"))
+        .create()
+        .await?;
+    let user = User::factory()
+        .state(|user, _| user.email("ada@example.com"))
+        .create()
+        .await?;
+    let client = connect().await;
+
+    // Act
+    client
+        .call(
+            "roles_create",
+            json!({
+                "name": "editor",
+                "permissions": [{ "resource": "ghosts", "action": "read", "fields": [] }],
+            }),
+        )
+        .await
+        .assert_error_contains("no resource `ghosts`");
+    assert!(Role::find_live_by_name("editor").await?.is_none());
+
+    let reply = client
+        .call(
+            "roles_create",
+            json!({
+                "name": "editor",
+                "users": ["ada@example.com"],
+                "permissions": [{
+                    "resource": "posts",
+                    "action": ["read", "update"],
+                    "fields": ["title"],
+                }],
+            }),
+        )
+        .await;
+    let created = reply.assert_ok();
+
+    // Assert
+    assert_eq!(created["role"]["name"], "editor");
+    assert_eq!(created["permissions"].as_array().unwrap().len(), 2);
+    assert_eq!(created["assignments"][0]["user"], "ada@example.com");
+    assert_eq!(created["assignments"][0]["assigned"], true);
+    assert!(user.has_role("editor").await?);
+
+    let role = Role::find_live_by_name("editor").await?.unwrap();
+    assert!(
+        Permission::find_for(role.id, resource.id, Action::Read)
+            .await?
+            .is_some()
+    );
+    assert!(
+        Permission::find_for(role.id, resource.id, Action::Update)
+            .await?
+            .is_some()
+    );
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn assigning_and_revoking_a_role_for_several_users(_app: Application) -> laravel::Result<()> {
+    // Arrange
+    Role::factory().state(|role, _| role.name("editor")).create().await?;
+    let ada = User::factory()
+        .state(|user, _| user.email("ada@example.com"))
+        .create()
+        .await?;
+    let bea = User::factory()
+        .state(|user, _| user.email("bea@example.com"))
+        .create()
+        .await?;
+    let client = connect().await;
+
+    // Act
+    client
+        .call(
+            "roles_assign",
+            json!({ "role": "editor", "user": ["ada@example.com", "ghost@example.com"] }),
+        )
+        .await
+        .assert_error_contains("no user `ghost@example.com`");
+    assert!(!ada.has_role("editor").await?);
+
+    let assigned = client
+        .call(
+            "roles_assign",
+            json!({ "role": "editor", "user": ["ada@example.com", "bea@example.com"] }),
+        )
+        .await;
+    let assigned = assigned.assert_ok();
+
+    // Assert
+    assert_eq!(assigned["assignments"].as_array().unwrap().len(), 2);
+    assert!(ada.has_role("editor").await?);
+    assert!(bea.has_role("editor").await?);
+
+    // Act
+    let again = client
+        .call(
+            "roles_assign",
+            json!({ "role": "editor", "user": ["ada@example.com", "bea@example.com"] }),
+        )
+        .await;
+    assert_eq!(again.assert_ok()["assignments"][0]["assigned"], false);
+
+    let revoked = client
+        .call(
+            "roles_revoke",
+            json!({ "role": "editor", "user": ["ada@example.com", "bea@example.com"] }),
+        )
+        .await;
+    let revoked = revoked.assert_ok();
+
+    // Assert
+    assert_eq!(revoked["revocations"][0]["revoked"], true);
+    assert_eq!(revoked["revocations"][1]["revoked"], true);
+    assert!(!ada.has_role("editor").await?);
+    assert!(!bea.has_role("editor").await?);
+
+    let missing = client
+        .call("roles_revoke", json!({ "role": "editor", "user": ["ada@example.com"] }))
+        .await;
+    assert_eq!(missing.assert_ok()["revocations"][0]["revoked"], false);
 
     Ok(())
 }
