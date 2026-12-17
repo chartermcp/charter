@@ -247,7 +247,7 @@ impl Charter {
 
     #[tool(description = "Change a field. Properties you leave out keep their current values.")]
     async fn fields_update(&self, Parameters(input): Parameters<UpdateField>) -> CallToolResult {
-        self.run(async {
+        self.run(Box::pin(async {
             let field = lookup::field(&input.field).await?;
 
             let content_type = match input.content_type {
@@ -289,7 +289,7 @@ impl Charter {
             .await?;
 
             Ok(json!({ "field": to_json(&updated)? }))
-        })
+        }))
         .await
     }
 

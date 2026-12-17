@@ -228,7 +228,7 @@ pub(super) async fn show(mut options: ListOptions, console: &mut Console) -> lar
 
     print_entries(console, &entries);
 
-    if (entries.len() as u64) < total {
+    if u64::try_from(entries.len()).is_ok_and(|shown| shown < total) {
         console.line("More entries match: narrow with --since, --action, --actor or --search, or raise --limit.");
     }
 

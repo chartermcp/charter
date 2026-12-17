@@ -99,7 +99,9 @@ pub async fn store(request: Request) -> laravel::Result<Response> {
         return Ok(ApiErrors::from(errors).into_response());
     }
 
-    let (name, email, password) = (name.unwrap(), email.unwrap(), password.unwrap());
+    let (Some(name), Some(email), Some(password)) = (name, email, password) else {
+        return Ok(ApiErrors::from(errors).into_response());
+    };
 
     if let Err(error) = User::ensure_email_available(&email, None).await {
         return Ok(ApiError::conflict(error.to_string()).into_response());
@@ -244,10 +246,14 @@ pub async fn update_password(request: Request) -> laravel::Result<Response> {
         return Ok(ApiErrors::from(errors).into_response());
     }
 
+    let (Some(current), Some(password)) = (current, password) else {
+        return Ok(ApiErrors::from(errors).into_response());
+    };
+
     ledger::source(Source::Api);
     ledger::acting_as(&user).await?;
 
-    match users::change_password(&mut user, current.unwrap(), password.unwrap()).await {
+    match users::change_password(&mut user, current, password).await {
         Ok(()) => Ok(StatusCode::NO_CONTENT.into_response()),
         Err(error) => {
             let message = error.to_string();

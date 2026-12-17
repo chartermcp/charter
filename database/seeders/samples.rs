@@ -196,10 +196,12 @@ fn fit(mut text: String, rules: &Map<String, Value>) -> String {
     }
 
     if let Some(max) = rules.get("max_length").and_then(Value::as_u64) {
-        text = text.chars().take(max as usize).collect();
+        let max = usize::try_from(max).unwrap_or(usize::MAX);
+        text = text.chars().take(max).collect();
     }
     if let Some(min) = rules.get("min_length").and_then(Value::as_u64) {
-        let missing = (min as usize).saturating_sub(text.chars().count());
+        let min = usize::try_from(min).unwrap_or(usize::MAX);
+        let missing = min.saturating_sub(text.chars().count());
         text.extend(std::iter::repeat_n('x', missing));
     }
 
@@ -242,7 +244,9 @@ fn number(field: &FieldDef, rng: &mut Rng) -> Value {
         return json!((amount * 100.0).round() / 100.0);
     }
 
-    json!(rng.i64(low.ceil() as i64..=high.floor() as i64))
+    let low_i = low.ceil() as i64;
+    let high_i = (high.floor() as i64).max(low_i);
+    json!(rng.i64(low_i..=high_i))
 }
 
 fn datetime(field: &FieldDef, rng: &mut Rng) -> Value {

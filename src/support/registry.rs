@@ -396,20 +396,21 @@ impl BoundFieldRow {
 }
 
 async fn load() -> laravel::Result<Snapshot> {
-    let resources = Resource::all_live().await?;
-    let roles = Role::all_live().await?;
+    let (resources, roles, rows, permission_rows) = tokio::try_join!(
+        Resource::all_live(),
+        Role::all_live(),
+        db::query!(
+            "SELECT rf.resource_id, f.name, f.field_type, f.display_name, f.description, \
+             f.enum_values, f.relations, \
+             rf.required, rf.sortable, rf.searchable, rf.\"unique\", rf.default_value, rf.validations \
+             FROM _resource_field rf JOIN _fields f ON f.id = rf.field_id \
+             WHERE f.deleted_at IS NULL ORDER BY f.name"
+        )
+        .select_as::<BoundFieldRow>(),
+        Permission::query().get(),
+    )?;
 
     let mut fields: HashMap<Uuid, Vec<Arc<FieldDef>>> = HashMap::new();
-
-    let rows = db::query!(
-        "SELECT rf.resource_id, f.name, f.field_type, f.display_name, f.description, \
-         f.enum_values, f.relations, \
-         rf.required, rf.sortable, rf.searchable, rf.\"unique\", rf.default_value, rf.validations \
-         FROM _resource_field rf JOIN _fields f ON f.id = rf.field_id \
-         WHERE f.deleted_at IS NULL ORDER BY f.name"
-    )
-    .select_as::<BoundFieldRow>()
-    .await?;
 
     for (resource_id, field) in rows.into_iter().map(BoundFieldRow::into_def) {
         fields.entry(resource_id).or_default().push(field);
@@ -418,7 +419,7 @@ async fn load() -> laravel::Result<Snapshot> {
     let live_roles = roles.iter().map(|role| role.id).collect::<HashSet<_>>();
     let mut permissions: HashMap<Uuid, HashMap<Action, Vec<ParsedPermission>>> = HashMap::new();
 
-    for permission in Permission::query().get().await? {
+    for permission in permission_rows {
         if !live_roles.contains(&permission.role_id) {
             continue;
         }

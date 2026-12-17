@@ -150,14 +150,14 @@ async fn search_permissions(query: String) -> laravel::Result<Vec<Choice<Uuid>>>
     let mut permissions = Permission::query();
 
     if !query.is_empty() {
-        let role_ids = Role::query()
-            .filter(Role::deleted_at.is_null() & Role::name.contains(&query))
-            .pluck(Role::id)
-            .await?;
-        let resource_ids = Resource::query()
-            .filter(Resource::deleted_at.is_null() & Resource::name.contains(&query))
-            .pluck(Resource::id)
-            .await?;
+        let (role_ids, resource_ids) = tokio::try_join!(
+            Role::query()
+                .filter(Role::deleted_at.is_null() & Role::name.contains(&query))
+                .pluck(Role::id),
+            Resource::query()
+                .filter(Resource::deleted_at.is_null() & Resource::name.contains(&query))
+                .pluck(Resource::id),
+        )?;
         let mut matches = Permission::description.contains(&query);
 
         if !role_ids.is_empty() {
@@ -195,17 +195,13 @@ async fn search_permissions(query: String) -> laravel::Result<Vec<Choice<Uuid>>>
         resource_ids.push(permission.resource_id);
     }
 
-    let role_names: HashMap<Uuid, String> = Role::query()
-        .filter(Role::id.is_in(&role_ids))
-        .get()
-        .await?
-        .into_iter()
-        .map(|role| (role.id, role.name))
-        .collect();
-    let resource_names: HashMap<Uuid, String> = Resource::query()
-        .filter(Resource::id.is_in(&resource_ids))
-        .get()
-        .await?
+    let (roles, resources) = tokio::try_join!(
+        Role::query().filter(Role::id.is_in(&role_ids)).get(),
+        Resource::query().filter(Resource::id.is_in(&resource_ids)).get(),
+    )?;
+
+    let role_names: HashMap<Uuid, String> = roles.into_iter().map(|role| (role.id, role.name)).collect();
+    let resource_names: HashMap<Uuid, String> = resources
         .into_iter()
         .map(|resource| (resource.id, resource.name))
         .collect();

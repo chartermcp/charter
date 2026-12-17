@@ -27,35 +27,35 @@ pub async fn new(
     console: &mut Console,
 ) -> laravel::Result<u8> {
     let result = async {
-        let directory = target_directory(path)?;
+        let directory = target_directory(path).await?;
         if directory.created {
             console.success(format!("Created {}.", directory.path.display()));
         }
         let directory = directory.path;
         let compose = directory.join("compose.yaml");
 
-        if compose.is_file() {
+        if is_file(&compose).await {
             console.info("compose.yaml already exists.");
         } else if console.confirm(COMPOSE_QUESTION).default(true).await? {
             write_file(&compose, COMPOSE).await?;
             console.success("Created compose.yaml.");
         }
 
-        if directory.join(".git").exists() {
+        if path_exists(&directory.join(".git")).await {
             console.info("This directory is already a git repository.");
         } else if console.confirm(GIT_QUESTION).default(true).await? {
             run(&directory, &["git", "init"], 30.seconds()).await?;
             console.success("Initialized a git repository.");
         }
 
-        if directory.join(".env").is_file() {
+        if is_file(&directory.join(".env")).await {
             console.info(".env already exists.");
         } else if console.confirm(ENV_QUESTION).default(true).await? {
             copy_env(&directory).await?;
             console.success("Copied .env.example to .env.");
         }
 
-        if !compose.is_file() {
+        if !is_file(&compose).await {
             console.info("No compose.yaml, so the database was not started.");
         } else if console.confirm(DATABASE_QUESTION).default(true).await? {
             start_database(&directory).await?;
@@ -75,7 +75,7 @@ struct TargetDirectory {
     created: bool,
 }
 
-fn target_directory(directory: Option<String>) -> laravel::Result<TargetDirectory> {
+async fn target_directory(directory: Option<String>) -> laravel::Result<TargetDirectory> {
     let Some(path) = directory else {
         let path = std::env::current_dir().map_err(|error| {
             laravel::Error::from(CliError::new(
@@ -87,15 +87,15 @@ fn target_directory(directory: Option<String>) -> laravel::Result<TargetDirector
     };
 
     let path = PathBuf::from(path);
-    if path.is_file() {
+    if is_file(&path).await {
         return Err(CliError::new(Code::FileExists, format!("{} is a file", path.display()))
             .next_step("Pass a directory path.")
             .into());
     }
 
-    let created = !path.is_dir();
+    let created = !is_dir(&path).await;
     if created {
-        std::fs::create_dir_all(&path).map_err(|error| {
+        tokio::fs::create_dir_all(&path).await.map_err(|error| {
             laravel::Error::from(CliError::new(
                 Code::FileUnwritable,
                 format!("could not create {}: {error}", path.display()),
@@ -103,7 +103,7 @@ fn target_directory(directory: Option<String>) -> laravel::Result<TargetDirector
         })?;
     }
 
-    let path = path.canonicalize().map_err(|error| {
+    let path = tokio::fs::canonicalize(&path).await.map_err(|error| {
         laravel::Error::from(CliError::new(
             Code::FileUnreadable,
             format!("could not read {}: {error}", path.display()),
@@ -113,9 +113,21 @@ fn target_directory(directory: Option<String>) -> laravel::Result<TargetDirector
     Ok(TargetDirectory { path, created })
 }
 
+async fn is_file(path: &Path) -> bool {
+    tokio::fs::metadata(path).await.is_ok_and(|meta| meta.is_file())
+}
+
+async fn is_dir(path: &Path) -> bool {
+    tokio::fs::metadata(path).await.is_ok_and(|meta| meta.is_dir())
+}
+
+async fn path_exists(path: &Path) -> bool {
+    tokio::fs::try_exists(path).await.unwrap_or(false)
+}
+
 async fn copy_env(directory: &Path) -> laravel::Result<()> {
     let example = directory.join(".env.example");
-    if !example.is_file() {
+    if !is_file(&example).await {
         write_file(&example, ENV_EXAMPLE).await?;
     }
 

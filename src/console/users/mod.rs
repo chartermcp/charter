@@ -117,7 +117,7 @@ fn validate_available_email(email: &str, taken: &HashSet<String>) -> Result<(), 
     validate_user_email(email)?;
 
     if taken.contains(email) {
-        return Err(format!("The email `{email}` is already taken"));
+        return Err(format!("the email `{email}` is already taken"));
     }
 
     Ok(())
@@ -139,7 +139,7 @@ async fn ask_password(console: &mut Console) -> laravel::Result<String> {
                 if *confirmation == password {
                     Ok(())
                 } else {
-                    Err(String::from("Passwords do not match"))
+                    Err(String::from("passwords do not match"))
                 }
             }
         })

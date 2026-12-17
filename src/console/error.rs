@@ -1,5 +1,6 @@
 //! Structured CLI failures: dotted codes, exit status, human and `--json` shapes.
 
+use std::fmt::Write as _;
 use std::io::ErrorKind;
 
 use laravel::console::{Console, PromptError};
@@ -177,8 +178,7 @@ impl CliError {
         if !self.next_steps.is_empty() {
             out.push_str("\n\n  next steps:");
             for (index, step) in self.next_steps.iter().enumerate() {
-                out.push('\n');
-                out.push_str(&format!("    {}. {step}", index + 1));
+                let _ = write!(out, "\n    {}. {step}", index + 1);
             }
         }
 
@@ -477,7 +477,7 @@ mod tests {
     fn typed_cli_error_round_trips_through_exit_mapping() {
         let error = CliError::new(Code::ArgsConfirmationRequired, "pass --yes to confirm")
             .next_step("Re-run with `--yes` once you have read what it removes.");
-        let mapped = map_error(&error.clone().into());
+        let mapped = map_error(&error.into());
         assert_eq!(mapped.code, Code::ArgsConfirmationRequired);
         assert_eq!(mapped.exit_code(), 6);
     }

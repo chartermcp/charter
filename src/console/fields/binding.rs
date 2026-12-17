@@ -104,7 +104,7 @@ async fn ask_rule_args(console: &mut Console, spec: &RuleSpec) -> laravel::Resul
                 .required(true)
                 .validate(|value| parse_number(value))
                 .await?;
-            Ok(number_value(&raw)?)
+            number_value(&raw)
         }
         ArgKind::Between => {
             let min = console
@@ -144,7 +144,7 @@ async fn ask_rule_args(console: &mut Console, spec: &RuleSpec) -> laravel::Resul
                     Ok(())
                 })
                 .await?;
-            Ok(number_value(&raw)?)
+            number_value(&raw)
         }
         ArgKind::Regex => {
             let pattern = console

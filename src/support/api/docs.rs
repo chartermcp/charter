@@ -748,7 +748,6 @@ fn resource_actions(resource: &ResourceDef, names: &Names, base: &str) -> Vec<Do
             description: openapi::list_description(resource),
             parameters: parameters(openapi::list_parameters(resource)),
             body: None,
-            content_type: None,
             status: 200,
             response_body: Some(list_document(resource)),
             request_attributes: Vec::new(),
@@ -771,7 +770,6 @@ fn resource_actions(resource: &ResourceDef, names: &Names, base: &str) -> Vec<Do
             ),
             parameters: parameters([openapi::fields_parameter(resource)]),
             body: None,
-            content_type: None,
             status: 200,
             response_body: Some(single_document(resource, true, AttributeSet::Response)),
             request_attributes: Vec::new(),
@@ -798,8 +796,10 @@ fn resource_actions(resource: &ResourceDef, names: &Names, base: &str) -> Vec<Do
                 resource.name
             ),
             parameters: Vec::new(),
-            body: Some(single_document(resource, false, AttributeSet::Write)),
-            content_type: Some(JSON_API),
+            body: Some(RequestBody::new(
+                JSON_API,
+                single_document(resource, false, AttributeSet::Write),
+            )),
             status: 201,
             response_body: Some(single_document(resource, true, AttributeSet::Response)),
             request_attributes: write_attributes.clone(),
@@ -818,8 +818,10 @@ fn resource_actions(resource: &ResourceDef, names: &Names, base: &str) -> Vec<Do
             summary: format!("Replace {phrase}"),
             description: "Replaces the record. Omitted fields without a default are cleared. The record id is the `{id}` path segment.".to_string(),
             parameters: Vec::new(),
-            body: Some(single_document(resource, true, AttributeSet::Write)),
-            content_type: Some(JSON_API),
+            body: Some(RequestBody::new(
+                JSON_API,
+                single_document(resource, true, AttributeSet::Write),
+            )),
             status: 200,
             response_body: Some(single_document(resource, true, AttributeSet::Response)),
             request_attributes: write_attributes,
@@ -838,8 +840,10 @@ fn resource_actions(resource: &ResourceDef, names: &Names, base: &str) -> Vec<Do
             summary: format!("Update {phrase}"),
             description: "Merges the attributes sent. At least one attribute is required. The record id is the `{id}` path segment.".to_string(),
             parameters: Vec::new(),
-            body: Some(single_document(resource, true, AttributeSet::Patch)),
-            content_type: Some(JSON_API),
+            body: Some(RequestBody::new(
+                JSON_API,
+                single_document(resource, true, AttributeSet::Patch),
+            )),
             status: 200,
             response_body: Some(single_document(resource, true, AttributeSet::Response)),
             request_attributes: patch_attributes,
@@ -859,7 +863,6 @@ fn resource_actions(resource: &ResourceDef, names: &Names, base: &str) -> Vec<Do
             description: format!("Deletes {phrase}. The record id is the `{{id}}` path segment."),
             parameters: Vec::new(),
             body: None,
-            content_type: None,
             status: 204,
             response_body: None,
             request_attributes: Vec::new(),
@@ -891,12 +894,14 @@ fn auth_actions(base: &str, options: &openapi::AuthOptions) -> Vec<DocsAction> {
                 summary: "Issue an access token with email and password".to_string(),
                 description: "Exchange an email and password for a bearer token.".to_string(),
                 parameters: Vec::new(),
-                body: Some(json!({
-                    "email": "ada@example.com",
-                    "password": "password",
-                    "name": "api",
-                })),
-                content_type: Some(JSON),
+                body: Some(RequestBody::new(
+                    JSON,
+                    json!({
+                        "email": "ada@example.com",
+                        "password": "password",
+                        "name": "api",
+                    }),
+                )),
                 status: 201,
                 response_body: Some(token_document()),
                 request_attributes: Vec::new(),
@@ -918,7 +923,6 @@ fn auth_actions(base: &str, options: &openapi::AuthOptions) -> Vec<DocsAction> {
             description: "Revokes the access token sent as the bearer credential.".to_string(),
             parameters: Vec::new(),
             body: None,
-            content_type: None,
             status: 204,
             response_body: None,
             request_attributes: Vec::new(),
@@ -939,8 +943,7 @@ fn auth_actions(base: &str, options: &openapi::AuthOptions) -> Vec<DocsAction> {
                 summary: "Issue an access token for the current web session (after SSO)".to_string(),
                 description: "Requires a web session cookie from the SSO/login UI. CSRF applies.".to_string(),
                 parameters: Vec::new(),
-                body: Some(json!({ "name": "api" })),
-                content_type: Some(JSON),
+                body: Some(RequestBody::new(JSON, json!({ "name": "api" }))),
                 status: 201,
                 response_body: Some(token_document()),
                 request_attributes: Vec::new(),
@@ -972,12 +975,14 @@ fn user_actions(base: &str, options: &openapi::AuthOptions) -> Vec<DocsAction> {
                 summary: "Create a user account".to_string(),
                 description: "Creates a user account when `CHARTER_ALLOW_SIGNUP` is enabled.".to_string(),
                 parameters: Vec::new(),
-                body: Some(json!({
-                    "name": "Ada Lovelace",
-                    "email": "ada@example.com",
-                    "password": "password",
-                })),
-                content_type: Some(JSON),
+                body: Some(RequestBody::new(
+                    JSON,
+                    json!({
+                        "name": "Ada Lovelace",
+                        "email": "ada@example.com",
+                        "password": "password",
+                    }),
+                )),
                 status: 201,
                 response_body: Some(user_document()),
                 request_attributes: Vec::new(),
@@ -999,7 +1004,6 @@ fn user_actions(base: &str, options: &openapi::AuthOptions) -> Vec<DocsAction> {
             description: "Returns the authenticated user's profile and roles.".to_string(),
             parameters: Vec::new(),
             body: None,
-            content_type: None,
             status: 200,
             response_body: Some(user_document()),
             request_attributes: Vec::new(),
@@ -1018,11 +1022,13 @@ fn user_actions(base: &str, options: &openapi::AuthOptions) -> Vec<DocsAction> {
             summary: "Update the authenticated user's name and/or email".to_string(),
             description: "Updates the authenticated user's name and/or email.".to_string(),
             parameters: Vec::new(),
-            body: Some(json!({
-                "name": "Ada Lovelace",
-                "email": "ada@example.com",
-            })),
-            content_type: Some(JSON),
+            body: Some(RequestBody::new(
+                JSON,
+                json!({
+                    "name": "Ada Lovelace",
+                    "email": "ada@example.com",
+                }),
+            )),
             status: 200,
             response_body: Some(user_document()),
             request_attributes: Vec::new(),
@@ -1043,11 +1049,13 @@ fn user_actions(base: &str, options: &openapi::AuthOptions) -> Vec<DocsAction> {
                 summary: "Change the authenticated user's password".to_string(),
                 description: "Changes the authenticated user's password.".to_string(),
                 parameters: Vec::new(),
-                body: Some(json!({
-                    "current_password": "password",
-                    "password": "new-password",
-                })),
-                content_type: Some(JSON),
+                body: Some(RequestBody::new(
+                    JSON,
+                    json!({
+                        "current_password": "password",
+                        "password": "new-password",
+                    }),
+                )),
                 status: 204,
                 response_body: None,
                 request_attributes: Vec::new(),
@@ -1174,6 +1182,17 @@ fn user_document() -> Value {
     })
 }
 
+struct RequestBody<'a> {
+    content_type: &'a str,
+    value: Value,
+}
+
+impl<'a> RequestBody<'a> {
+    fn new(content_type: &'a str, value: Value) -> Self {
+        Self { content_type, value }
+    }
+}
+
 struct Operation<'a> {
     id: DocsActionKind,
     method: &'a str,
@@ -1181,8 +1200,7 @@ struct Operation<'a> {
     summary: String,
     description: String,
     parameters: Vec<DocsParameter>,
-    body: Option<Value>,
-    content_type: Option<&'a str>,
+    body: Option<RequestBody<'a>>,
     status: u16,
     response_body: Option<Value>,
     request_attributes: Vec<DocsField>,
@@ -1193,15 +1211,14 @@ struct Operation<'a> {
 
 fn operation(base: &str, href: String, operation: Operation<'_>) -> DocsAction {
     let url = format!("{base}{}", operation.path);
-    let request = operation.body.as_ref().map(|body| {
-        let content_type = operation.content_type.expect("a request body has a content type");
-        let body = pretty(body);
+    let request = operation.body.as_ref().map(|request_body| {
+        let body = pretty(&request_body.value);
         DocsRequest {
             curl: curl(
                 operation.method,
                 &url,
                 operation.bearer,
-                Some(content_type),
+                Some(request_body.content_type),
                 Some(&body),
             ),
             body: Some(body),
@@ -1550,10 +1567,9 @@ fn between(field: &FieldDef, index: usize) -> Option<f64> {
 fn json_number(value: f64) -> Value {
     if value.is_finite() {
         let rounded = value.round();
-        if (value - rounded).abs() < 1e-9
-            && let Ok(integer) = i64::try_from(rounded as i128)
-        {
-            return json!(integer);
+        // `i64::MAX as f64` rounds up to 2^63, so `<` excludes overflow while `i64::MIN as f64` (-2^63) is exact.
+        if (value - rounded).abs() < 1e-9 && (i64::MIN as f64..i64::MAX as f64).contains(&rounded) {
+            return json!(rounded as i64);
         }
     }
 

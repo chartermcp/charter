@@ -50,10 +50,31 @@ jobs:
                   cache-on-failure: true
 
             - name: Lint
-              run: cargo clippy --all-targets -- -D warnings
+              env:
+                  CARGO_BUILD_WARNINGS: deny
+              run: cargo clippy --all-targets
 
             - name: Test
               run: cargo test
+
+    msrv:
+        name: MSRV
+        runs-on: ubuntu-latest
+        env:
+            CARGO_TERM_COLOR: always
+            CARGO_INCREMENTAL: 0
+            CARGO_BUILD_BUILD_DIR: '{workspace-root}/target'
+        steps:
+            - uses: actions/checkout@v7
+
+            - uses: dtolnay/rust-toolchain@1.99
+
+            - uses: Swatinem/rust-cache@v2
+              with:
+                  cache-on-failure: true
+
+            - name: Check MSRV
+              run: cargo check --all-targets --locked
 
     frontend:
         name: Frontend

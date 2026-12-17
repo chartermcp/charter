@@ -170,7 +170,7 @@ impl Charter {
                 let permission = created
                     .into_iter()
                     .next()
-                    .expect("a single action parses as one permission");
+                    .expect("BUG: a single action parses as one permission");
 
                 Ok(json!({ "permission": to_json(&permission)? }))
             }
@@ -180,7 +180,7 @@ impl Charter {
 
     #[tool(description = "Change a permission's fields, filters, checks or description.")]
     async fn permissions_update(&self, Parameters(input): Parameters<UpdatePermission>) -> CallToolResult {
-        self.run(async {
+        self.run(Box::pin(async {
             let permission = find(&input.id).await?;
 
             let fields = match input.fields {
@@ -202,7 +202,7 @@ impl Charter {
             .await?;
 
             Ok(json!({ "permission": to_json(&permission)? }))
-        })
+        }))
         .await
     }
 
@@ -284,11 +284,11 @@ impl JsonSchema for Actions {
         let action = generator.subschema_for::<Action>().to_value();
         let listed = json!({
             "type": "array",
-            "items": action.clone(),
+            "items": &action,
         });
         let schema = json!({ "oneOf": [action, listed] });
 
-        schema.try_into().expect("action schema is an object")
+        schema.try_into().expect("BUG: action schema is an object")
     }
 }
 
@@ -306,7 +306,7 @@ pub(crate) async fn grant_actions(
     let mut actions = actions.into_iter();
     let last = actions
         .next_back()
-        .expect("actions come from a parsed Actions value, which is never empty");
+        .expect("BUG: actions come from a parsed Actions value, which is never empty");
     let mut created = Vec::with_capacity(actions.len() + 1);
 
     for action in actions {

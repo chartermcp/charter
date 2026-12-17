@@ -186,7 +186,7 @@ impl Charter {
             let users = lookup_users(idents).await?;
 
             if !many {
-                let user = users.into_iter().next().expect("one user id parses as one user");
+                let user = users.into_iter().next().expect("BUG: one user id parses as one user");
 
                 return match change {
                     MembershipChange::Assign => {

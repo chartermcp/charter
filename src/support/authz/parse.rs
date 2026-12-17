@@ -208,23 +208,15 @@ fn parse_check(value: &Value) -> Result<Check, AuthzError> {
 }
 
 fn parse_expected(object: &serde_json::Map<String, Value>) -> Result<Expected, AuthzError> {
-    let has_claim = object.contains_key("claim");
-    let has_value = object.contains_key("value");
-
-    match (has_claim, has_value) {
-        (true, false) => {
-            let claim = object
-                .get("claim")
-                .and_then(Value::as_str)
-                .ok_or(AuthzError::ClaimNotString)?;
+    match (object.get("claim"), object.get("value")) {
+        (Some(claim), None) => {
+            let claim = claim.as_str().ok_or(AuthzError::ClaimNotString)?;
             validate_claim(claim)?;
             Ok(Expected::Claim(claim.to_string()))
         }
-        (false, true) => Ok(Expected::Literal(
-            object.get("value").cloned().expect("value key present"),
-        )),
-        (true, true) => Err(AuthzError::ClaimAndValue),
-        (false, false) => Err(AuthzError::MissingClaimOrValue),
+        (None, Some(value)) => Ok(Expected::Literal(value.clone())),
+        (Some(_), Some(_)) => Err(AuthzError::ClaimAndValue),
+        (None, None) => Err(AuthzError::MissingClaimOrValue),
     }
 }
 

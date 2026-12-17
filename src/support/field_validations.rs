@@ -203,7 +203,7 @@ pub fn rule_spec(field_type: &str, name: &str) -> Option<&'static RuleSpec> {
 pub fn parse_validations(field_type: &str, value: &Value) -> Result<Map<String, Value>, String> {
     let object = value
         .as_object()
-        .ok_or_else(|| String::from("Validations must be a JSON object"))?;
+        .ok_or_else(|| String::from("validations must be a JSON object"))?;
 
     let mut parsed = Map::new();
 
@@ -215,7 +215,7 @@ pub fn parse_validations(field_type: &str, value: &Value) -> Result<Map<String, 
         }
 
         let Some(spec) = rule_spec(field_type, name) else {
-            return Err(format!("Rule `{name}` is not allowed for field type `{field_type}`"));
+            return Err(format!("rule `{name}` is not allowed for field type `{field_type}`"));
         };
 
         parsed.insert(name.clone(), normalize_args(spec, args)?);
@@ -230,23 +230,23 @@ fn normalize_args(spec: &RuleSpec, args: &Value) -> Result<Value, String> {
             if args.is_null() || args.as_bool() == Some(true) {
                 Ok(Value::Bool(true))
             } else {
-                Err(format!("Rule `{}` does not take arguments", spec.name))
+                Err(format!("rule `{}` does not take arguments", spec.name))
             }
         }
         ArgKind::Usize | ArgKind::DecimalPlaces => {
             let value = args
                 .as_u64()
-                .ok_or_else(|| format!("Rule `{}` expects a non-negative integer", spec.name))?;
+                .ok_or_else(|| format!("rule `{}` expects a non-negative integer", spec.name))?;
             Ok(Value::Number(Number::from(value)))
         }
-        ArgKind::Number => json_number(args).ok_or_else(|| format!("Rule `{}` expects a number", spec.name)),
+        ArgKind::Number => json_number(args).ok_or_else(|| format!("rule `{}` expects a number", spec.name)),
         ArgKind::MultipleOf => {
-            let number = json_number(args).ok_or_else(|| format!("Rule `{}` expects a number", spec.name))?;
+            let number = json_number(args).ok_or_else(|| format!("rule `{}` expects a number", spec.name))?;
             let value = number
                 .as_f64()
-                .ok_or_else(|| format!("Rule `{}` expects a number", spec.name))?;
+                .ok_or_else(|| format!("rule `{}` expects a number", spec.name))?;
             if value == 0.0 {
-                return Err(format!("Rule `{}` divisor cannot be zero", spec.name));
+                return Err(format!("rule `{}` divisor cannot be zero", spec.name));
             }
             Ok(number)
         }
@@ -254,18 +254,18 @@ fn normalize_args(spec: &RuleSpec, args: &Value) -> Result<Value, String> {
             let pair = args
                 .as_array()
                 .filter(|values| values.len() == 2)
-                .ok_or_else(|| format!("Rule `{}` expects [min, max]", spec.name))?;
-            let min = json_number(&pair[0]).ok_or_else(|| format!("Rule `{}` min must be a number", spec.name))?;
-            let max = json_number(&pair[1]).ok_or_else(|| format!("Rule `{}` max must be a number", spec.name))?;
+                .ok_or_else(|| format!("rule `{}` expects [min, max]", spec.name))?;
+            let min = json_number(&pair[0]).ok_or_else(|| format!("rule `{}` min must be a number", spec.name))?;
+            let max = json_number(&pair[1]).ok_or_else(|| format!("rule `{}` max must be a number", spec.name))?;
             let min_n = min
                 .as_f64()
-                .ok_or_else(|| format!("Rule `{}` min must be a number", spec.name))?;
+                .ok_or_else(|| format!("rule `{}` min must be a number", spec.name))?;
             let max_n = max
                 .as_f64()
-                .ok_or_else(|| format!("Rule `{}` max must be a number", spec.name))?;
+                .ok_or_else(|| format!("rule `{}` max must be a number", spec.name))?;
             if min_n > max_n {
                 return Err(format!(
-                    "Rule `{}` min ({min_n}) cannot be greater than max ({max_n})",
+                    "rule `{}` min ({min_n}) cannot be greater than max ({max_n})",
                     spec.name
                 ));
             }
@@ -274,7 +274,7 @@ fn normalize_args(spec: &RuleSpec, args: &Value) -> Result<Value, String> {
         ArgKind::Regex => {
             let pattern = args
                 .as_str()
-                .ok_or_else(|| format!("Rule `{}` expects a string pattern", spec.name))?;
+                .ok_or_else(|| format!("rule `{}` expects a string pattern", spec.name))?;
             validate_regex_pattern(pattern)?;
             Ok(Value::String(pattern.to_string()))
         }
@@ -284,12 +284,12 @@ fn normalize_args(spec: &RuleSpec, args: &Value) -> Result<Value, String> {
 /// Compile a regex pattern the same way Laravel's `Rule::regex` does.
 pub fn validate_regex_pattern(pattern: &str) -> Result<(), String> {
     if pattern.is_empty() {
-        return Err(String::from("Regex pattern cannot be empty"));
+        return Err(String::from("regex pattern cannot be empty"));
     }
 
     Rule::regex(pattern)
         .map(|_| ())
-        .map_err(|error| format!("Invalid regex pattern: {error}"))
+        .map_err(|error| format!("invalid regex pattern: {error}"))
 }
 
 fn json_number(value: &Value) -> Option<Value> {
@@ -327,7 +327,7 @@ fn to_laravel_rule(name: &str, args: &Value) -> Result<Rule, String> {
         "regex" => {
             let pattern = args
                 .as_str()
-                .ok_or_else(|| String::from("Rule `regex` expects a string pattern"))?;
+                .ok_or_else(|| String::from("rule `regex` expects a string pattern"))?;
             Rule::regex(pattern).map_err(|error| error.to_string())
         }
         "lowercase" => Ok(Rule::lowercase()),
@@ -338,7 +338,7 @@ fn to_laravel_rule(name: &str, args: &Value) -> Result<Rule, String> {
             let pair = args
                 .as_array()
                 .filter(|values| values.len() == 2)
-                .ok_or_else(|| String::from("Rule `between` expects [min, max]"))?;
+                .ok_or_else(|| String::from("rule `between` expects [min, max]"))?;
             Ok(Rule::between(as_f64(&pair[0], name)?, as_f64(&pair[1], name)?))
         }
         "decimal" => Ok(Rule::decimal(as_usize(args, name)?)),
@@ -353,37 +353,37 @@ fn to_laravel_rule(name: &str, args: &Value) -> Result<Rule, String> {
         "one_of" => {
             let values = args
                 .as_array()
-                .ok_or_else(|| String::from("Rule `one_of` expects an array of strings"))?
+                .ok_or_else(|| String::from("rule `one_of` expects an array of strings"))?
                 .iter()
                 .map(|value| {
                     value
                         .as_str()
                         .map(str::to_string)
-                        .ok_or_else(|| String::from("Rule `one_of` values must be strings"))
+                        .ok_or_else(|| String::from("rule `one_of` values must be strings"))
                 })
                 .collect::<Result<Vec<_>, _>>()?;
             Ok(Rule::one_of(values))
         }
-        other => Err(format!("Unknown validation rule `{other}`")),
+        other => Err(format!("unknown validation rule `{other}`")),
     }
 }
 
 fn as_usize(value: &Value, name: &str) -> Result<usize, String> {
     value
         .as_u64()
-        .map(|n| n as usize)
-        .ok_or_else(|| format!("Rule `{name}` expects a non-negative integer"))
+        .and_then(|n| usize::try_from(n).ok())
+        .ok_or_else(|| format!("rule `{name}` expects a non-negative integer"))
 }
 
 fn as_f64(value: &Value, name: &str) -> Result<f64, String> {
-    value.as_f64().ok_or_else(|| format!("Rule `{name}` expects a number"))
+    value.as_f64().ok_or_else(|| format!("rule `{name}` expects a number"))
 }
 
 /// Coerce a raw console string into a JSON value for the field type.
 pub fn coerce_default_value(field_type: &str, raw: &str) -> Result<Value, String> {
     let raw = raw.trim();
     if raw.is_empty() {
-        return Err(String::from("Default value cannot be empty"));
+        return Err(String::from("default value cannot be empty"));
     }
 
     match field_type {
@@ -394,18 +394,18 @@ pub fn coerce_default_value(field_type: &str, raw: &str) -> Result<Value, String
             } else if let Ok(n) = raw.parse::<f64>() {
                 Number::from_f64(n)
                     .map(Value::Number)
-                    .ok_or_else(|| String::from("Default value must be a finite number"))
+                    .ok_or_else(|| String::from("default value must be a finite number"))
             } else {
-                Err(String::from("Default value must be a number"))
+                Err(String::from("default value must be a number"))
             }
         }
         "boolean" => match raw.to_ascii_lowercase().as_str() {
             "true" | "1" | "yes" | "on" => Ok(Value::Bool(true)),
             "false" | "0" | "no" | "off" => Ok(Value::Bool(false)),
-            _ => Err(String::from("Default value must be true or false")),
+            _ => Err(String::from("default value must be true or false")),
         },
-        "json" => serde_json::from_str(raw).map_err(|error| format!("Default value must be valid JSON: {error}")),
-        other => Err(format!("Unsupported field type `{other}` for default values")),
+        "json" => serde_json::from_str(raw).map_err(|error| format!("default value must be valid JSON: {error}")),
+        other => Err(format!("unsupported field type `{other}` for default values")),
     }
 }
 
@@ -429,7 +429,7 @@ pub async fn validate_value(field_name: &str, value: &Value, validations: &Map<S
                 .collect::<Vec<_>>()
                 .join("; ");
             Err(if messages.is_empty() {
-                String::from("Default value failed validation")
+                String::from("default value failed validation")
             } else {
                 messages
             })
@@ -451,6 +451,6 @@ pub fn type_check_default(field_type: &str, value: &Value) -> Result<(), String>
     if ok {
         Ok(())
     } else {
-        Err(format!("Default value is not valid for field type `{field_type}`"))
+        Err(format!("default value is not valid for field type `{field_type}`"))
     }
 }

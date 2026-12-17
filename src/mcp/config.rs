@@ -36,7 +36,7 @@ impl Charter {
         annotations(destructive_hint = true)
     )]
     async fn config_import(&self, Parameters(input): Parameters<ImportConfig>) -> CallToolResult {
-        self.run(async {
+        self.run(Box::pin(async {
             let apply = input.apply.unwrap_or(false);
             let prune = input.prune.unwrap_or(false);
 
@@ -73,7 +73,7 @@ impl Charter {
                 "unchanged": import.plan.unchanged,
                 "restart_needed": applied && deletes,
             }))
-        })
+        }))
         .await
     }
 }

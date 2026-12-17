@@ -665,13 +665,14 @@ fn insert_example(schema: &mut Map<String, Value>, example: &str) {
     if schema.contains_key("pattern") {
         return;
     }
+    let len = u64::try_from(example.len()).unwrap_or(u64::MAX);
     if let Some(min) = schema.get("minLength").and_then(Value::as_u64)
-        && (example.len() as u64) < min
+        && len < min
     {
         return;
     }
     if let Some(max) = schema.get("maxLength").and_then(Value::as_u64)
-        && (example.len() as u64) > max
+        && len > max
     {
         return;
     }
