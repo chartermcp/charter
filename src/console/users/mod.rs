@@ -5,7 +5,6 @@ use std::collections::HashSet;
 use laravel::console::{Choice, Console, command};
 use laravel::str::Uuid;
 
-use crate::console::picker::{Entry, pick};
 use crate::models::{Role, User, normalize_email, validate_user_email, validate_user_name, validate_user_password};
 
 use crate::console::error;
@@ -55,19 +54,26 @@ pub async fn users(
 }
 
 pub(super) async fn pick_user_id(console: &mut Console, prompt: &str) -> laravel::Result<Uuid> {
-    let users = User::query().order_by(User::email).get().await?;
-
-    if users.is_empty() {
+    if !User::query().exists().await? {
         return Err(laravel::Error::msg("no users found"));
     }
 
-    pick(
-        console,
-        prompt,
-        "user",
-        users.into_iter().map(|user| Entry::identified(user.id, user.email)),
-    )
-    .await
+    Ok(console
+        .search(prompt, |query: String| async move {
+            let mut users = User::query();
+
+            if !query.is_empty() {
+                users = users.filter(User::email.contains(&query) | User::name.contains(&query));
+            }
+
+            let users = users.order_by(User::email).limit(15).get().await?;
+
+            Ok(users
+                .into_iter()
+                .map(|user| Choice::new(user.id, user.email).hint(user.name)))
+        })
+        .placeholder("Search by email or name")
+        .await?)
 }
 
 async fn ask_name(console: &mut Console, default: Option<&str>) -> laravel::Result<String> {

@@ -53,12 +53,11 @@ async fn updating_a_field_via_prompt_persists_changes(app: Application) -> larav
         .state(|field, _| field.name("title").display_name("Title").content_type("string"))
         .create()
         .await?;
-    let label = format!("{} - {}", field.name, field.id);
     let events = event::fake();
 
     // Act
     app.command("fields:update")
-        .expects_question("Which field would you like to update?", &label)
+        .expects_search("Which field would you like to update?", "title", field.id)
         .expects_question("Name of the field", "title")
         .expects_choice("Content type (optional)", Some("string"))
         .expects_question("Display name", "Post Title")

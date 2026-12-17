@@ -44,12 +44,11 @@ async fn viewing_a_field_via_prompt_prints_its_details(app: Application) -> lara
         })
         .create()
         .await?;
-    let label = format!("{} - {}", field.name, field.id);
 
     // Act
     let result = app
         .command("fields:view")
-        .expects_question("Which field would you like to view?", &label)
+        .expects_search("Which field would you like to view?", "body", field.id)
         .await;
 
     // Assert

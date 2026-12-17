@@ -1,9 +1,10 @@
 //! Console commands for managing permissions.
 
+use std::collections::HashMap;
+
 use laravel::console::{Choice, Console, command};
 use laravel::str::Uuid;
 
-use crate::console::picker::{Entry, pick};
 use crate::console::{resources, roles};
 use crate::models::{Field, Permission, Resource, Role};
 use crate::support::authz::{self, Action};
@@ -138,24 +139,84 @@ async fn ask_fields(console: &mut Console, resource: &Resource, current: &[Strin
     Ok(selected)
 }
 
-async fn pick_permission_id(
-    console: &mut Console,
-    prompt: &str,
-    permissions: Vec<Permission>,
-) -> laravel::Result<Uuid> {
-    pick(
-        console,
-        prompt,
-        "permission",
-        permissions.into_iter().map(|permission| {
-            Entry::labeled(
-                permission.id,
-                format!(
-                    "{} / {} / {} - {}",
-                    permission.role_id, permission.resource_id, permission.action, permission.id
-                ),
-            )
-        }),
-    )
-    .await
+async fn pick_permission_id(console: &mut Console, prompt: &str) -> laravel::Result<Uuid> {
+    Ok(console
+        .search(prompt, search_permissions)
+        .placeholder("Search by role, resource, or action")
+        .await?)
+}
+
+async fn search_permissions(query: String) -> laravel::Result<Vec<Choice<Uuid>>> {
+    let mut permissions = Permission::query();
+
+    if !query.is_empty() {
+        let role_ids = Role::query()
+            .filter(Role::deleted_at.is_null() & Role::name.contains(&query))
+            .pluck(Role::id)
+            .await?;
+        let resource_ids = Resource::query()
+            .filter(Resource::deleted_at.is_null() & Resource::name.contains(&query))
+            .pluck(Resource::id)
+            .await?;
+        let mut matches = Permission::description.contains(&query);
+
+        if !role_ids.is_empty() {
+            matches |= Permission::role_id.is_in(&role_ids);
+        }
+
+        if !resource_ids.is_empty() {
+            matches |= Permission::resource_id.is_in(&resource_ids);
+        }
+
+        if let Ok(action) = query.to_lowercase().parse::<Action>() {
+            matches |= Permission::action.eq(action);
+        }
+
+        permissions = permissions.filter(matches);
+    }
+
+    let permissions = permissions
+        .order_by(Permission::role_id)
+        .order_by(Permission::resource_id)
+        .order_by(Permission::action)
+        .limit(15)
+        .get()
+        .await?;
+
+    if permissions.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let mut role_ids = Vec::with_capacity(permissions.len());
+    let mut resource_ids = Vec::with_capacity(permissions.len());
+
+    for permission in &permissions {
+        role_ids.push(permission.role_id);
+        resource_ids.push(permission.resource_id);
+    }
+
+    let role_names: HashMap<Uuid, String> = Role::query()
+        .filter(Role::id.is_in(&role_ids))
+        .get()
+        .await?
+        .into_iter()
+        .map(|role| (role.id, role.name))
+        .collect();
+    let resource_names: HashMap<Uuid, String> = Resource::query()
+        .filter(Resource::id.is_in(&resource_ids))
+        .get()
+        .await?
+        .into_iter()
+        .map(|resource| (resource.id, resource.name))
+        .collect();
+
+    Ok(permissions
+        .into_iter()
+        .map(|permission| {
+            let role = role_names.get(&permission.role_id).map_or("?", String::as_str);
+            let resource = resource_names.get(&permission.resource_id).map_or("?", String::as_str);
+
+            Choice::new(permission.id, format!("{role} / {resource} / {}", permission.action))
+        })
+        .collect())
 }

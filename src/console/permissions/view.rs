@@ -22,14 +22,12 @@ pub async fn view_permission(
         let id = match id {
             Some(id) => id,
             None => {
-                let permissions = Permission::query().get().await?;
-
-                if permissions.is_empty() {
+                if !Permission::query().exists().await? {
                     console.error("No permissions found.");
                     return Ok(());
                 }
 
-                pick_permission_id(console, "Which permission would you like to view?", permissions).await?
+                pick_permission_id(console, "Which permission would you like to view?").await?
             }
         };
 

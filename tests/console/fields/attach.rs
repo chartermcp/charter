@@ -12,11 +12,10 @@ async fn attaching_a_field_via_prompts_persists_binding_rules(app: Application) 
         .state(|field, _| field.name("title").field_type("string").content_type("string"))
         .create()
         .await?;
-    let field_label = format!("{} - {}", field.name, field.id);
     let resource_label = format!("{} - {}", resource.name, resource.id);
 
     app.command("fields:attach")
-        .expects_question("Which field should be attached?", &field_label)
+        .expects_search("Which field should be attached?", "title", field.id)
         .expects_question("Which resource should this field be attached to?", &resource_label)
         .expects_confirmation("Required on create?", true)
         .expects_confirmation("Sortable?", true)

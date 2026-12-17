@@ -20,14 +20,12 @@ async fn accepting_the_empty_assign_prompt_creates_a_role_and_assigns_it(app: Ap
         .state(|user, _| user.email("ada@example.com"))
         .create()
         .await?;
-    let label = format!("{} - {}", user.email, user.id);
-
     app.command("roles:assign")
         .expects_confirmation("Create a new role?", true)
         .expects_question("Name of the role", "editor")
         .expects_question("Description of the role", "")
         .expects_confirmation("Create role `editor`?", true)
-        .expects_question("Which user should receive this role?", &label)
+        .expects_search("Which user should receive this role?", "ada", user.id)
         .expects_confirmation(
             format!("Assign role `editor` to user {} ({})?", user.email, user.id),
             true,

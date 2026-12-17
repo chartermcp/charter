@@ -23,14 +23,12 @@ pub async fn attach_field(
         let field = match field_id {
             Some(id) => Field::find_live_or_fail(id).await?,
             None => {
-                let fields = Field::all_live().await?;
-
-                if fields.is_empty() {
+                if !Field::query().filter(Field::deleted_at.is_null()).exists().await? {
                     console.error("No fields found.");
                     return Ok(());
                 }
 
-                let id = pick_field_id(console, "Which field should be attached?", fields).await?;
+                let id = pick_field_id(console, "Which field should be attached?").await?;
                 Field::find_live_or_fail(id).await?
             }
         };

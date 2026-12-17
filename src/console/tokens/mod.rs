@@ -3,7 +3,6 @@
 use laravel::console::{Choice, Console, command};
 use laravel::str::Uuid;
 
-use crate::console::picker::{Entry, pick};
 use crate::models::AccessToken;
 
 use crate::console::error;
@@ -50,24 +49,27 @@ pub async fn tokens(
 }
 
 async fn pick_token_id(console: &mut Console, prompt: &str) -> laravel::Result<Uuid> {
-    let tokens = AccessToken::query()
-        .filter(AccessToken::revoked_at.is_null())
-        .order_by(AccessToken::created_at)
-        .get()
-        .await?
-        .into_iter()
-        .filter(AccessToken::is_live)
-        .collect::<Vec<_>>();
-
-    if tokens.is_empty() {
+    if !AccessToken::query().filter(live_token()).exists().await? {
         return Err(laravel::Error::msg("no active tokens found"));
     }
 
-    pick(
-        console,
-        prompt,
-        "token",
-        tokens.into_iter().map(|token| Entry::identified(token.id, token.name)),
-    )
-    .await
+    Ok(console
+        .search(prompt, |query: String| async move {
+            let mut tokens = AccessToken::query().filter(live_token());
+
+            if !query.is_empty() {
+                tokens = tokens.filter(AccessToken::name.contains(&query));
+            }
+
+            let tokens = tokens.order_by(AccessToken::name).limit(15).get().await?;
+
+            Ok(tokens.into_iter().map(|token| Choice::new(token.id, token.name)))
+        })
+        .placeholder("Search by name")
+        .await?)
+}
+
+/// Not revoked, and not expired as of this call.
+fn live_token() -> laravel::db::Condition {
+    AccessToken::revoked_at.is_null() & !AccessToken::expires_at.is_past()
 }

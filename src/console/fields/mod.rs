@@ -3,7 +3,6 @@
 use laravel::console::{Choice, Console, command};
 use laravel::str::Uuid;
 
-use crate::console::picker::{Entry, pick};
 use crate::models::Field;
 
 use crate::console::error;
@@ -64,12 +63,19 @@ fn yes_no(value: bool) -> &'static str {
     if value { "Yes" } else { "No" }
 }
 
-async fn pick_field_id(console: &mut Console, prompt: &str, fields: Vec<Field>) -> laravel::Result<Uuid> {
-    pick(
-        console,
-        prompt,
-        "field",
-        fields.into_iter().map(|field| Entry::identified(field.id, field.name)),
-    )
-    .await
+async fn pick_field_id(console: &mut Console, prompt: &str) -> laravel::Result<Uuid> {
+    Ok(console
+        .search(prompt, |query: String| async move {
+            let mut fields = Field::query().filter(Field::deleted_at.is_null());
+
+            if !query.is_empty() {
+                fields = fields.filter(Field::name.contains(&query));
+            }
+
+            let fields = fields.order_by(Field::name).limit(15).get().await?;
+
+            Ok(fields.into_iter().map(|field| Choice::new(field.id, field.name)))
+        })
+        .placeholder("Search by name")
+        .await?)
 }

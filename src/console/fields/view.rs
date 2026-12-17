@@ -22,14 +22,12 @@ pub async fn view_field(
         let id = match id {
             Some(id) => id,
             None => {
-                let fields = Field::all_live().await?;
-
-                if fields.is_empty() {
+                if !Field::query().filter(Field::deleted_at.is_null()).exists().await? {
                     console.error("No fields found.");
                     return Ok(());
                 }
 
-                pick_field_id(console, "Which field would you like to view?", fields).await?
+                pick_field_id(console, "Which field would you like to view?").await?
             }
         };
 

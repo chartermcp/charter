@@ -31,12 +31,11 @@ async fn deleting_a_field_by_id_removes_it_and_dispatches_an_event(app: Applicat
 async fn deleting_a_field_via_prompt_removes_it_and_dispatches_an_event(app: Application) -> laravel::Result<()> {
     // Arrange
     let field = Field::factory().state(|field, _| field.name("title")).create().await?;
-    let label = format!("{} - {}", field.name, field.id);
     let events = event::fake();
 
     // Act
     app.command("fields:delete")
-        .expects_question("Which field would you like to delete?", &label)
+        .expects_search("Which field would you like to delete?", "title", field.id)
         .expects_confirmation(format!("Delete field {} - {}?", field.name, field.id), true)
         .await
         .assert_successful()
