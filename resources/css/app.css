@@ -22,6 +22,9 @@
     --color-soft: var(--text-soft);
     --color-faint: var(--text-faint);
     --color-danger: var(--danger);
+    --color-field-line: var(--field-line);
+    --color-badge-post: var(--badge-post);
+    --color-badge-danger: var(--badge-danger);
 }
 
 :root {
@@ -39,6 +42,9 @@
     --text-soft: #3d3648;
     --text-faint: #6f6880;
     --danger: #c93a2e;
+    --field-line: #6f6880;
+    --badge-post: #1e40af;
+    --badge-danger: #9f2d24;
     --ink: #fafafa;
     --btn-primary-hover: #09090b;
 }
@@ -58,6 +64,9 @@
         --text-soft: #d4d4d8;
         --text-faint: #82828c;
         --danger: #f0625a;
+        --field-line: #8a8498;
+        --badge-post: #93c5fd;
+        --badge-danger: #ff8a82;
         --ink: #09090b;
         --btn-primary-hover: #fff;
     }
@@ -74,5 +83,12 @@
 
     ::selection {
         background: color-mix(in srgb, var(--accent) 35%, transparent);
+    }
+}
+
+@layer components {
+    .focus-ring:focus-visible {
+        outline: 2px solid var(--accent-text);
+        outline-offset: 2px;
     }
 }

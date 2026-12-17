@@ -3,7 +3,7 @@ import { Link } from '@inertiajs/react';
 import { MethodLabel } from './MethodLabel';
 import type { DocsActionLink } from './types';
 
-const focusRing = 'outline-none focus-visible:shadow-[0_0_0_3px_var(--glow)]';
+const focusRing = 'focus-ring';
 
 export function ActionList({
     actions,
@@ -24,16 +24,16 @@ export function ActionList({
                     <li key={action.id}>
                         <Link
                             href={action.href}
-                            className={`flex min-w-0 items-baseline gap-3 py-3.5 ${focusRing} ${
+                            className={`flex min-w-0 items-start gap-3 py-3.5 ${focusRing} ${
                                 active ? 'text-accent-text' : 'text-foreground hover:text-accent-text'
                             }`}
                             aria-current={active ? 'page' : undefined}
                         >
                             <MethodLabel method={action.method} />
-                            <span className="min-w-0 flex-1 truncate text-sm font-medium">{action.summary}</span>
-                            <code className="hidden shrink-0 font-mono text-[12px] text-faint sm:inline">
-                                {action.path}
-                            </code>
+                            <span className="flex min-w-0 flex-1 flex-col gap-0.5 sm:flex-row sm:items-baseline sm:gap-3">
+                                <span className="min-w-0 flex-1 text-sm font-medium">{action.summary}</span>
+                                <code className="font-mono text-[12px] text-faint sm:shrink-0">{action.path}</code>
+                            </span>
                         </Link>
                     </li>
                 );

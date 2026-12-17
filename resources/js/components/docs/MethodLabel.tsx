@@ -1,9 +1,9 @@
 const tone: Record<string, string> = {
     GET: 'bg-foreground/8 text-foreground',
-    POST: 'bg-accent/12 text-accent-text',
+    POST: 'bg-badge-post/12 text-badge-post',
     PUT: 'bg-foreground/8 text-soft',
     PATCH: 'bg-foreground/8 text-soft',
-    DELETE: 'bg-danger/12 text-danger',
+    DELETE: 'bg-badge-danger/12 text-badge-danger',
 };
 
 export function MethodLabel({ method }: { method: string }) {

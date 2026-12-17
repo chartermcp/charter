@@ -85,10 +85,10 @@ async fn the_index_lists_enabled_resources(app: Application) -> laravel::Result<
         .find(|resource| resource["name"] == "posts")
         .expect("posts");
     assert_eq!(action(&posts["actions"], "list")["href"], "/docs/posts/list");
-    assert_eq!(action(&posts["actions"], "list")["label"], "Index");
+    assert_eq!(action(&posts["actions"], "list")["label"], "List");
     assert_eq!(action(&posts["actions"], "get")["label"], "Show");
-    assert_eq!(action(&posts["actions"], "create")["label"], "Store");
-    assert_eq!(action(&posts["actions"], "delete")["label"], "Destroy");
+    assert_eq!(action(&posts["actions"], "create")["label"], "Create");
+    assert_eq!(action(&posts["actions"], "delete")["label"], "Delete");
     assert_eq!(action(user, "get")["label"], "Show");
     assert_eq!(action(auth, "issue-token")["label"], "Issue token");
 

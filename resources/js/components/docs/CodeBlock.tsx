@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react';
 
-const focusRing = 'outline-none focus-visible:shadow-[0_0_0_3px_var(--glow)]';
+const focusRing = 'focus-ring';
 
 const wellClass = 'w-full min-w-0 overflow-hidden rounded-[10px] bg-[#0f0a16] text-[#d4d4d8] dark:bg-[#09090b]';
 const quietClass = 'text-xs font-medium text-[#a1a1aa]';
@@ -106,7 +106,7 @@ export function RequestBlock({ curl, body }: { curl: string; body: string | null
             }
             copy={{ text, label: showingJson ? 'Copy request body' : 'Copy request' }}
         >
-            <pre className={codeClass}>
+            <pre tabIndex={0} aria-label="Request sample" className={`focus-ring ${codeClass}`}>
                 <code>{text}</code>
             </pre>
         </Well>
@@ -123,7 +123,7 @@ export function ResponseBlock({ status, body }: { status: number; body: string |
             {body === null ? (
                 <p className="px-4 pb-4 text-[13px] text-[#a1a1aa]">Empty body</p>
             ) : (
-                <pre className={codeClass}>
+                <pre tabIndex={0} aria-label="Response sample" className={`focus-ring ${codeClass}`}>
                     <code>{body}</code>
                 </pre>
             )}

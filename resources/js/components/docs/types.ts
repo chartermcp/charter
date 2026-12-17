@@ -27,6 +27,7 @@ export type DocsNav = {
     authentication: DocsNavGroup;
     user: DocsNavGroup;
     resources: DocsNavResource[];
+    spec: { json: string; yaml: string } | null;
 };
 
 export type DocsParameter = { name: string; description: string };

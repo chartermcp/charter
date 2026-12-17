@@ -90,6 +90,7 @@ struct DocsNav {
     authentication: NavGroup,
     user: NavGroup,
     resources: Vec<NavResource>,
+    spec: Option<SpecLinks>,
 }
 
 #[derive(Debug, Serialize)]
@@ -157,15 +158,15 @@ impl DocsActionKind {
         }
     }
 
-    /// Sidebar / breadcrumb label (Laravel resource verbs where they apply).
+    /// Sidebar / breadcrumb label.
     const fn label(self) -> &'static str {
         match self {
-            Self::List => "Index",
+            Self::List => "List",
             Self::Get => "Show",
-            Self::Create => "Store",
+            Self::Create => "Create",
             Self::Replace => "Replace",
             Self::Update => "Update",
-            Self::Delete => "Destroy",
+            Self::Delete => "Delete",
             Self::IssueToken => "Issue token",
             Self::RevokeToken => "Revoke token",
             Self::IssueTokenFromSession => "Issue from session",
@@ -663,6 +664,7 @@ fn build_nav(catalog: &Catalog, base: &str, auth: &[DocsAction], user: &[DocsAct
                 }
             })
             .collect(),
+        spec: spec_links(),
     }
 }
 
@@ -1620,7 +1622,8 @@ fn field_docs(field: &FieldDef) -> Option<String> {
     if let Some(description) = openapi::field_description(field) {
         parts.push(description);
     }
-    if field.kind == FieldKind::Enum && !field.enum_values.is_empty() {
+    let listed = parts.iter().any(|part| part.contains("One of "));
+    if field.kind == FieldKind::Enum && !field.enum_values.is_empty() && !listed {
         parts.push(format!("One of {}.", field.enum_values.join(", ")));
     }
     if let Some(relation) = &field.relation {
@@ -1631,7 +1634,7 @@ fn field_docs(field: &FieldDef) -> Option<String> {
         ));
     }
 
-    if parts.is_empty() { None } else { Some(parts.join(" ")) }
+    if parts.is_empty() { None } else { Some(parts.join("\n")) }
 }
 
 fn error_field(name: &str, kind: &str, required: bool, description: &str) -> DocsField {

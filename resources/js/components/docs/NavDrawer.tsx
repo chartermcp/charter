@@ -1,18 +1,22 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, type RefObject } from 'react';
 
 import { DocsNav } from './DocsNav';
 import type { DocsActive, DocsNav as DocsNavData } from './types';
+
+const FOCUSABLE = 'a[href], button:not([disabled]), input, textarea, select, [tabindex]:not([tabindex="-1"])';
 
 export function NavDrawer({
     open,
     onClose,
     nav,
     active,
+    menuButtonRef,
 }: {
     open: boolean;
     onClose: () => void;
     nav: DocsNavData;
     active: DocsActive;
+    menuButtonRef: RefObject<HTMLButtonElement | null>;
 }) {
     const panelRef = useRef<HTMLDivElement>(null);
 
@@ -24,10 +28,35 @@ export function NavDrawer({
         panelRef.current?.querySelector<HTMLElement>('a')?.focus();
         document.body.style.overflow = 'hidden';
 
+        const cycle = () => {
+            const menu = menuButtonRef.current;
+            const panel = panelRef.current;
+            if (!panel) return menu ? [menu] : [];
+            const inside = [...panel.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((element) => element.tabIndex !== -1);
+            return menu ? [menu, ...inside] : inside;
+        };
+
         const onKey = (event: KeyboardEvent) => {
-            if (event.key !== 'Escape') return;
-            event.preventDefault();
-            onClose();
+            if (event.key === 'Escape') {
+                event.preventDefault();
+                onClose();
+                return;
+            }
+            if (event.key !== 'Tab') return;
+
+            const items = cycle();
+            if (items.length === 0) return;
+            const first = items[0];
+            const last = items[items.length - 1];
+            const activeElement = document.activeElement;
+
+            if (event.shiftKey && activeElement === first) {
+                event.preventDefault();
+                last?.focus();
+            } else if (!event.shiftKey && activeElement === last) {
+                event.preventDefault();
+                first?.focus();
+            }
         };
         const desktop = window.matchMedia('(min-width: 1024px)');
         const onDesktop = () => {
@@ -42,7 +71,7 @@ export function NavDrawer({
             document.body.style.overflow = previousOverflow;
             if (previousFocus instanceof HTMLElement) previousFocus.focus();
         };
-    }, [open, onClose]);
+    }, [open, onClose, menuButtonRef]);
 
     if (!open) return null;
 

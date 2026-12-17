@@ -4,7 +4,7 @@ import { ActionSection } from '../../components/docs/ActionSection';
 import { DocsLayout } from '../../components/docs/DocsLayout';
 import type { DocsActionProps } from '../../components/docs/types';
 
-const focusRing = 'outline-none focus-visible:shadow-[0_0_0_3px_var(--glow)]';
+const focusRing = 'focus-ring';
 
 export default function Action({ nav, parent, action }: DocsActionProps) {
     const active =
@@ -13,7 +13,7 @@ export default function Action({ nav, parent, action }: DocsActionProps) {
             : { group: 'resource' as const, name: parent.id, action: action.id };
 
     return (
-        <DocsLayout nav={nav} active={active}>
+        <DocsLayout title={action.summary} nav={nav} active={active}>
             <p className="mb-6 max-w-[48rem] text-sm text-muted">
                 <Link href={parent.href} className={`underline decoration-line-strong underline-offset-4 ${focusRing}`}>
                     {parent.label}

@@ -1,34 +1,37 @@
-import { useCallback, useState, type ReactNode } from 'react';
+import { useCallback, useRef, useState, type ReactNode } from 'react';
+import { Head } from '@inertiajs/react';
 
 import { BrandMark } from '../ui';
 import { DocsNav } from './DocsNav';
 import { NavDrawer } from './NavDrawer';
-import type { DocsActive, DocsIndexProps, DocsNav as DocsNavData } from './types';
-
-const focusRing = 'outline-none focus-visible:shadow-[0_0_0_3px_var(--glow)]';
+import type { DocsActive, DocsNav as DocsNavData } from './types';
 
 export function DocsLayout({
+    title,
     nav,
     active,
-    spec = null,
     children,
 }: {
+    title: string;
     nav: DocsNavData;
     active: DocsActive;
-    spec?: DocsIndexProps['spec'];
     children: ReactNode;
 }) {
     const [open, setOpen] = useState(false);
     const close = useCallback(() => setOpen(false), []);
+    const menuRef = useRef<HTMLButtonElement>(null);
+    const spec = nav.spec;
 
     return (
         <div className="min-h-svh overflow-x-clip bg-bg text-foreground">
+            <Head title={`${title} — Charter docs`} />
             <div className="px-4 py-2 sm:px-6 lg:px-8">
                 <div className="mx-auto w-full max-w-[1320px]">
                     <header className="sticky top-0 z-30 flex h-14 items-center gap-3 bg-bg">
                         <button
+                            ref={menuRef}
                             type="button"
-                            className={`inline-flex size-11 shrink-0 items-center justify-center rounded-[10px] hover:bg-surface lg:hidden ${focusRing}`}
+                            className="focus-ring inline-flex size-11 shrink-0 items-center justify-center rounded-[10px] hover:bg-surface lg:hidden"
                             aria-expanded={open}
                             aria-controls="docs-nav"
                             aria-label={open ? 'Close navigation' : 'Open navigation'}
@@ -36,29 +39,34 @@ export function DocsLayout({
                         >
                             <MenuIcon open={open} />
                         </button>
-                        <div className="flex min-w-0 items-center gap-2.5">
-                            <BrandMark className="size-8" />
-                            <span className="text-[15px] font-semibold tracking-[-0.2px]">Docs</span>
-                        </div>
-                        {spec && (
-                            <div className="ml-auto flex shrink-0 items-center gap-4">
-                                <a
-                                    href={spec.json}
-                                    className={`text-sm whitespace-nowrap text-muted underline decoration-line-strong underline-offset-4 hover:text-foreground hover:decoration-foreground ${focusRing}`}
-                                >
-                                    openapi.json
-                                </a>
-                                <a
-                                    href={spec.yaml}
-                                    className={`text-sm whitespace-nowrap text-muted underline decoration-line-strong underline-offset-4 hover:text-foreground hover:decoration-foreground ${focusRing}`}
-                                >
-                                    yaml
-                                </a>
+                        <div className="flex min-w-0 flex-1 items-center gap-3" inert={open}>
+                            <div className="flex min-w-0 items-center gap-2.5">
+                                <BrandMark className="size-8" />
+                                <span className="text-[15px] font-semibold tracking-[-0.2px]">Docs</span>
                             </div>
-                        )}
+                            {spec && (
+                                <div className="ml-auto flex shrink-0 items-center gap-4">
+                                    <a
+                                        href={spec.json}
+                                        className="focus-ring text-sm whitespace-nowrap text-muted underline decoration-line-strong underline-offset-4 hover:text-foreground hover:decoration-foreground"
+                                    >
+                                        openapi.json
+                                    </a>
+                                    <a
+                                        href={spec.yaml}
+                                        className="focus-ring text-sm whitespace-nowrap text-muted underline decoration-line-strong underline-offset-4 hover:text-foreground hover:decoration-foreground"
+                                    >
+                                        openapi.yaml
+                                    </a>
+                                </div>
+                            )}
+                        </div>
                     </header>
 
-                    <div className="lg:mt-2 lg:grid lg:grid-cols-[fit-content(14rem)_minmax(0,1fr)] lg:items-start lg:gap-10">
+                    <div
+                        className="lg:mt-2 lg:grid lg:grid-cols-[fit-content(14rem)_minmax(0,1fr)] lg:items-start lg:gap-10"
+                        inert={open}
+                    >
                         <aside className="sticky top-14 hidden h-[calc(100svh-3.5rem)] self-start overflow-y-auto lg:block">
                             <DocsNav nav={nav} active={active} />
                         </aside>
@@ -67,7 +75,7 @@ export function DocsLayout({
                 </div>
             </div>
 
-            <NavDrawer open={open} onClose={close} nav={nav} active={active} />
+            <NavDrawer open={open} onClose={close} nav={nav} active={active} menuButtonRef={menuRef} />
         </div>
     );
 }

@@ -730,6 +730,22 @@ pub(crate) fn field_description(field: &FieldDef) -> Option<String> {
     }
 }
 
+fn one_of_sentence(args: &Value) -> String {
+    let list = match args {
+        Value::Array(items) => items
+            .iter()
+            .map(|item| match item {
+                Value::String(text) => text.clone(),
+                other => other.to_string(),
+            })
+            .collect::<Vec<_>>()
+            .join(", "),
+        Value::String(text) => text.clone(),
+        other => other.to_string(),
+    };
+    format!("One of {list}.")
+}
+
 fn rule_note(name: &str, args: &Value) -> Option<Cow<'static, str>> {
     Some(match name {
         "email" => Cow::Borrowed("Must be an email address."),
@@ -747,7 +763,7 @@ fn rule_note(name: &str, args: &Value) -> Option<Cow<'static, str>> {
         "today_or_before" => Cow::Borrowed("Today or an earlier date."),
         "uuid" => Cow::Borrowed("Must be a canonical UUID."),
         "json" => Cow::Borrowed("Must be valid JSON text."),
-        "one_of" => Cow::Owned(format!("One of {args}.")),
+        "one_of" => Cow::Owned(one_of_sentence(args)),
         _ => return None,
     })
 }

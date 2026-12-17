@@ -1,16 +1,17 @@
 import { DocsLayout } from '../../components/docs/DocsLayout';
+import { Code, InlineCode } from '../../components/docs/InlineCode';
 import { ResponseBlock } from '../../components/docs/CodeBlock';
 import { SpecTable } from '../../components/docs/FieldList';
 import type { DocsErrorsProps } from '../../components/docs/types';
 
 export default function Errors({ nav, fields, statuses }: DocsErrorsProps) {
     return (
-        <DocsLayout nav={nav} active={{ group: 'errors' }}>
+        <DocsLayout title="Errors" nav={nav} active={{ group: 'errors' }}>
             <header className="max-w-[48rem]">
                 <h1 className="text-[26px] font-semibold tracking-[-0.3px] text-foreground">Errors</h1>
                 <p className="mt-4 text-[15px] leading-7 text-soft">
                     A failed request returns a JSON:API error document with{' '}
-                    <code className="font-mono text-[13px]">Content-Type: application/vnd.api+json</code>. The HTTP
+                    <Code>Content-Type: application/vnd.api+json</Code>. The HTTP
                     status is the status of the first error. One response can list several errors.
                 </p>
             </header>
@@ -36,7 +37,9 @@ export default function Errors({ nav, fields, statuses }: DocsErrorsProps) {
                                 <h2 className="text-[17px] font-semibold tracking-[-0.2px] text-foreground">
                                     <span className="font-mono">{status.code}</span> {status.title}
                                 </h2>
-                                <p className="mt-3 text-[15px] leading-7 text-soft">{status.summary}</p>
+                                <p className="mt-3 text-[15px] leading-7 text-soft">
+                                    <InlineCode text={status.summary} />
+                                </p>
                             </div>
                             <ResponseBlock status={Number(status.code)} body={status.example} />
                         </div>

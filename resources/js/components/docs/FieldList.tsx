@@ -1,5 +1,6 @@
 import { Link } from '@inertiajs/react';
 
+import { InlineCode } from './InlineCode';
 import type { DocsField } from './types';
 
 export type SpecRow = {
@@ -11,7 +12,7 @@ export type SpecRow = {
     anchorId?: string;
 };
 
-const focusRing = 'rounded-sm outline-none focus-visible:shadow-[0_0_0_3px_var(--glow)]';
+const focusRing = 'rounded-sm focus-ring';
 
 /** Map a returns/request attribute path to an object-page field anchor, or null. */
 export function objectAttributeHref(objectHref: string, attribute: string): string | null {
@@ -41,7 +42,7 @@ function returnsAnchorId(attribute: string): string | undefined {
 
 function RequiredMark({ required }: { required: boolean }) {
     return required ? (
-        <span className="inline-flex items-center rounded px-1.5 py-0.5 text-[10px] font-semibold tracking-[0.06em] text-accent-text uppercase bg-accent/10">
+        <span className="inline-flex items-center rounded bg-badge-danger/12 px-1.5 py-0.5 text-[10px] font-semibold tracking-[0.06em] text-badge-danger uppercase">
             Required
         </span>
     ) : (
@@ -87,7 +88,11 @@ export function SpecTable({
     return (
         <section className="mt-10">
             <h2 className="text-[17px] font-semibold tracking-[-0.2px] text-foreground">{title}</h2>
-            {summary && <p className="mt-2 text-sm leading-6 text-muted">{summary}</p>}
+            {summary && (
+                <p className="mt-2 text-sm leading-6 text-muted">
+                    <InlineCode text={summary} />
+                </p>
+            )}
             {rows.length === 0 ? (
                 empty && <p className="mt-4 text-sm text-muted">{empty}</p>
             ) : (
@@ -127,7 +132,7 @@ export function SpecTable({
                                         id={row.anchorId}
                                         className={`border-b border-line last:border-b-0 ${row.anchorId ? 'scroll-mt-20' : ''}`}
                                     >
-                                        <td className="px-4 py-3.5 align-top">
+                                        <td className="w-full px-4 py-3.5 align-top">
                                             <div className="min-w-0 space-y-1">
                                                 <div className="flex flex-wrap items-center gap-2">
                                                     <AttributeName attribute={row.attribute} href={href} />
@@ -136,14 +141,14 @@ export function SpecTable({
                                                     </span>
                                                 </div>
                                                 {row.description?.trim() && (
-                                                    <p className="text-[13px] leading-5 break-words text-muted">
-                                                        {row.description}
+                                                    <p className="text-[13px] leading-5 break-words whitespace-pre-line text-muted">
+                                                        <InlineCode text={row.description} />
                                                     </p>
                                                 )}
                                             </div>
                                         </td>
                                         <td className="px-4 py-3.5 align-top">
-                                            <code className="font-mono text-[12px] break-all text-soft">{row.type}</code>
+                                            <code className="font-mono text-[12px] whitespace-nowrap text-soft">{row.type}</code>
                                         </td>
                                         <td className="hidden px-4 py-3.5 align-top sm:table-cell">
                                             <RequiredMark required={row.required} />

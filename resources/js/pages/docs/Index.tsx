@@ -1,15 +1,16 @@
 import { Link } from '@inertiajs/react';
 
 import { ActionList } from '../../components/docs/ActionList';
+import { InlineCode } from '../../components/docs/InlineCode';
 import { DocsLayout } from '../../components/docs/DocsLayout';
 import { ReadOnlyBadge } from '../../components/docs/ReadOnlyBadge';
 import type { DocsIndexProps } from '../../components/docs/types';
 
-const focusRing = 'outline-none focus-visible:shadow-[0_0_0_3px_var(--glow)]';
+const focusRing = 'focus-ring';
 
-export default function Index({ nav, description, sections, spec }: DocsIndexProps) {
+export default function Index({ nav, description, sections }: DocsIndexProps) {
     return (
-        <DocsLayout nav={nav} active={{ group: 'overview' }} spec={spec}>
+        <DocsLayout title="Overview" nav={nav} active={{ group: 'overview' }}>
             <header className="max-w-[48rem]">
                 <h1 className="text-[26px] font-semibold tracking-[-0.3px] text-foreground">Overview</h1>
                 <div className="mt-4 space-y-4">
@@ -18,7 +19,7 @@ export default function Index({ nav, description, sections, spec }: DocsIndexPro
                             key={`${index}:${paragraph.slice(0, 24)}`}
                             className="text-[15px] leading-7 break-words whitespace-pre-line text-soft"
                         >
-                            {paragraph}
+                            <InlineCode text={paragraph} />
                         </p>
                     ))}
                 </div>
@@ -31,12 +32,17 @@ export default function Index({ nav, description, sections, spec }: DocsIndexPro
                             {section.id === 'resources' ? (
                                 section.label
                             ) : (
-                                <Link href={section.href} className={`rounded-sm ${focusRing}`}>
+                                <Link
+                                    href={section.href}
+                                    className={`rounded-sm underline decoration-foreground underline-offset-4 ${focusRing}`}
+                                >
                                     {section.label}
                                 </Link>
                             )}
                         </h2>
-                        <p className="mt-2 text-[15px] leading-7 text-soft">{section.intro}</p>
+                        <p className="mt-2 text-[15px] leading-7 text-soft">
+                            <InlineCode text={section.intro} />
+                        </p>
 
                         {section.actions.length > 0 && (
                             <div className="mt-6">
@@ -58,7 +64,7 @@ export default function Index({ nav, description, sections, spec }: DocsIndexPro
                                             </span>
                                             {resource.description?.trim() && (
                                                 <span className="mt-2 text-sm leading-6 text-muted">
-                                                    {resource.description}
+                                                    <InlineCode text={resource.description} />
                                                 </span>
                                             )}
                                         </Link>

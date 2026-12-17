@@ -1,7 +1,7 @@
 import { Form, router, usePage } from '@inertiajs/react';
 import { useState } from 'react';
 
-import { BrandMark, Field, Panel, PrimaryButton, StatusBanner } from '../../components/ui';
+import { BrandMark, Field, Panel, PrimaryButton, Scenic, StatusBanner } from '../../components/ui';
 
 interface AccountUser {
     id: string;
@@ -29,21 +29,18 @@ interface Props {
 }
 
 export default function Show({ user, authMode, issuedToken, tokens }: Props) {
-    const { name, status } = usePage().props as { name?: string; status?: string };
+    const { status } = usePage().props as { status?: string };
     const [copied, setCopied] = useState(false);
 
     return (
-        <div className="min-h-svh px-4 py-10">
+        <Scenic className="px-4 py-10">
             <div className="mx-auto w-full max-w-xl space-y-6">
-                <header className="flex items-start justify-between gap-4">
-                    <div className="flex items-center gap-2.5">
-                        <BrandMark className="size-9" />
-                        <p className="text-[23px] font-semibold tracking-[-0.4px] text-foreground">{name ?? 'Charter'}</p>
-                    </div>
+                <header className="flex items-center justify-between gap-4">
+                    <BrandMark className="size-9" />
                     <button
                         type="button"
                         onClick={() => router.post('/logout')}
-                        className="text-sm text-muted underline decoration-line-strong underline-offset-4 hover:text-foreground hover:decoration-foreground"
+                        className="text-sm text-muted underline decoration-line-strong underline-offset-4 [text-shadow:0_0_12px_var(--bg),0_1px_2px_var(--bg)] hover:text-foreground hover:decoration-foreground"
                     >
                         Sign out
                     </button>
@@ -183,7 +180,7 @@ export default function Show({ user, authMode, issuedToken, tokens }: Props) {
                     )}
                 </Panel>
             </div>
-        </div>
+        </Scenic>
     );
 }
 

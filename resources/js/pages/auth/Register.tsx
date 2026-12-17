@@ -1,13 +1,12 @@
-import { Form, Link, usePage } from '@inertiajs/react';
+import { Form, Head, Link } from '@inertiajs/react';
 
 import { Brand, Field, Panel, PrimaryButton, Shell } from '../../components/ui';
 
 export default function Register() {
-    const { name } = usePage().props as { name?: string };
-
     return (
         <Shell>
-            <Brand title={name ?? 'Charter'} />
+            <Head title="Sign up — Charter" />
+            <Brand />
 
             <Panel>
                 <Form action="/register" method="post" className="space-y-5">
@@ -21,6 +20,7 @@ export default function Register() {
                                 type="password"
                                 required
                                 autoComplete="new-password"
+                                hint="At least 8 characters"
                                 error={errors.password}
                             />
                             <PrimaryButton type="submit" disabled={processing}>

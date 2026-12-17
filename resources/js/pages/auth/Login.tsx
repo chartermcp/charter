@@ -1,6 +1,8 @@
-import { Form, Link, usePage } from '@inertiajs/react';
+import { Form, Head, Link, usePage } from '@inertiajs/react';
 
 import { Brand, Field, Panel, PrimaryButton, Shell, StatusBanner } from '../../components/ui';
+
+const CREDENTIALS = 'These credentials do not match our records.';
 
 interface Props {
     authMode: 'password' | 'sso';
@@ -9,53 +11,68 @@ interface Props {
 }
 
 export default function Login({ authMode, allowSignup, ssoProviders }: Props) {
-    const { name, status } = usePage().props as { name?: string; status?: string };
+    const { status } = usePage().props as { status?: string };
 
     return (
         <Shell>
-            <Brand title={name ?? 'Charter'} />
+            <Head title="Sign in — Charter" />
+            <Brand />
 
             {status && <StatusBanner>{status}</StatusBanner>}
 
             <Panel>
                 {authMode === 'password' ? (
                     <Form action="/login" method="post" className="space-y-5">
-                        {({ errors, processing }) => (
-                            <>
-                                <Field label="Email" name="email" type="email" required autoComplete="email" error={errors.email} />
-                                <Field
-                                    label="Password"
-                                    name="password"
-                                    type="password"
-                                    required
-                                    autoComplete="current-password"
-                                    error={errors.password}
-                                />
-                                <label className="flex items-center gap-2 text-sm text-muted">
-                                    <input
-                                        type="checkbox"
-                                        name="remember"
-                                        value="true"
-                                        className="size-4 rounded border-line accent-[var(--accent)]"
+                        {({ errors, processing }) => {
+                            const credentials = errors.email === CREDENTIALS ? errors.email : undefined;
+
+                            return (
+                                <>
+                                    {credentials && <StatusBanner>{credentials}</StatusBanner>}
+                                    <Field
+                                        label="Email"
+                                        name="email"
+                                        type="email"
+                                        required
+                                        autoComplete="email"
+                                        invalid={Boolean(credentials)}
+                                        error={credentials ? undefined : errors.email}
                                     />
-                                    Remember me
-                                </label>
-                                <PrimaryButton type="submit" disabled={processing}>
-                                    Sign in
-                                </PrimaryButton>
-                                {allowSignup && (
-                                    <p className="text-center text-sm text-muted">
-                                        No account?{' '}
-                                        <Link
-                                            href="/register"
-                                            className="text-foreground underline decoration-line-strong underline-offset-4 hover:decoration-foreground"
-                                        >
-                                            Sign up
-                                        </Link>
-                                    </p>
-                                )}
-                            </>
-                        )}
+                                    <Field
+                                        label="Password"
+                                        name="password"
+                                        type="password"
+                                        required
+                                        autoComplete="current-password"
+                                        invalid={Boolean(credentials)}
+                                        error={errors.password}
+                                    />
+                                    <label className="flex items-center gap-2 text-sm text-muted">
+                                        <input
+                                            type="checkbox"
+                                            name="remember"
+                                            value="true"
+                                            className="size-4 rounded border-line accent-[var(--accent)]"
+                                        />
+                                        Remember me
+                                    </label>
+                                    <PrimaryButton type="submit" disabled={processing}>
+                                        Sign in
+                                    </PrimaryButton>
+                                    {allowSignup && (
+                                        <p className="text-center text-sm text-muted">
+                                            No account?{' '}
+                                            <Link
+                                                href="/register"
+                                                className="text-foreground underline decoration-line-strong underline-offset-4 hover:decoration-foreground"
+                                            >
+                                                Sign up
+                                            </Link>
+                                        </p>
+                                    )}
+                                </>
+                            );
+                        }}
                     </Form>
                 ) : (
                     <div className="space-y-3">
