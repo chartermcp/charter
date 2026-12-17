@@ -33,11 +33,13 @@ This is a full-stack Laravel for Rust application with an Inertia + React + Type
 - Keep handlers lean and resource-oriented, using standard CRUD actions (`index`, `show`, `create`, `store`, `edit`, `update`, `destroy`). When an operation doesn't fit those verbs, create a focused sub-resource handler module rather than adding custom verb functions to an existing resource.
 - Write expressive, direct, idiomatic Rust. Favor clear domain names, short cohesive functions, and shallow structure over layers of indirection (no speculative repositories or abstract wrappers). Use comments sparingly—only for a non-obvious *why*, never to narrate what the code does.
 - Keep tests straightforward and focused on app behavior. Write HTTP feature tests (`app.get`, `app.post`, etc.) with subsystem fakes (`queue::fake`, `mail::fake`, etc.), and test jobs, listeners, and scheduled logic directly in their own test files. Verify changes with real tests rather than throwaway scripts, and do not test framework behavior itself.
+- Before finishing any task that creates or modifies `.rs` files or `Cargo.toml`, run a final `rust-skills` review pass (`.agents/skills/rust-skills/SKILL.md`) over the changed files, fix any findings, and verify with `cargo clippy --all-targets` and `cargo test`.
 
 ## Skills
 
 Load the relevant skill under `.agents/skills/` when working on these areas:
 
+- `rust-skills` — Idiomatic, safe, and fast Rust rules; automatically run as a final review pass after any `.rs` or `Cargo.toml` changes.
 - `writing-laravel-rust-apps` — Locating version-matched framework docs, application structure, resource handlers, action functions, and Rust style.
 - `database-and-models` — Models, typed queries, relationships, forward-only migrations, schema builder, and factories.
 - `validation-and-input` — Typed request bodies (`Valid<T>`), query structs (`Query<T>`), authorization hooks, and custom rules.

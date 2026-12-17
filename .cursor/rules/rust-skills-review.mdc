@@ -1,0 +1,12 @@
+---
+description: Automatically apply and review Rust changes against the rust-skills ruleset
+globs: **/*.rs, Cargo.toml
+alwaysApply: false
+---
+
+# Rust Skills Review
+
+When creating or modifying `.rs` files or `Cargo.toml`:
+
+- Follow `.agents/skills/rust-skills/SKILL.md` and open the relevant `rules/<id>.md` files for the categories touched.
+- Before finishing any task that edits Rust code or `Cargo.toml`, run a `rust-skills` pass over your changed files, fix any issues found (citing rule IDs), and verify with `cargo clippy --all-targets` and `cargo test`.

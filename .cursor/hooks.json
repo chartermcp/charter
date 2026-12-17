@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "hooks": {
+    "afterFileEdit": [
+      {
+        "command": ".cursor/hooks/track-rust-edits.sh"
+      }
+    ],
+    "stop": [
+      {
+        "command": ".cursor/hooks/rust-skills-review.sh",
+        "loop_limit": 1,
+        "timeout": 15
+      }
+    ]
+  }
+}
