@@ -1,6 +1,5 @@
 import inertia from '@inertiajs/vite';
 import tailwindcss from '@tailwindcss/vite';
-import { wgslVitePlugin } from '@vgpu/wgsl/loader-vite';
 import react from '@vitejs/plugin-react';
 import laravel from 'laravel-vite-plugin';
 import { defineConfig, lazyPlugins } from 'vite-plus';
@@ -14,7 +13,19 @@ export default defineConfig({
         printWidth: 120,
         tabWidth: 4,
         singleQuote: true,
-        ignorePatterns: ['**/*.md', 'resources/views/**'],
+        ignorePatterns: [
+            '**/*.md',
+            '**/*.toml',
+            '**/*.yaml',
+            '**/*.yml',
+            '.agents/**',
+            '.cursor/**',
+            'database/**',
+            'resources/views/**',
+            'skills-lock.json',
+            'src/**',
+            'tests/**',
+        ],
     },
     plugins: lazyPlugins(() => [
         laravel({
@@ -26,7 +37,6 @@ export default defineConfig({
         inertia(),
         react(),
         tailwindcss(),
-        wgslVitePlugin(),
     ]),
     server: {
         host: 'localhost',
