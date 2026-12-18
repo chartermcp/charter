@@ -3,6 +3,7 @@ name = "charter"
 version = "1.0.0-beta.7"
 edition = "2024"
 rust-version = "1.99"
+license-file = "LICENSE.md"
 publish = false
 
 # Keep `app` as the library name when renaming the package.

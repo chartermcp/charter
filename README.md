@@ -92,4 +92,4 @@ npm run build
 
 ## License
 
-MIT. See [LICENSE.md](LICENSE.md).
+Proprietary. See [LICENSE.md](LICENSE.md).
