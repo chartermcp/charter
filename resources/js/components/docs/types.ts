@@ -21,6 +21,7 @@ export type DocsNavResource = {
     readOnly: boolean;
     href: string;
     actions: DocsActionLink[];
+    fields: string[];
 };
 
 export type DocsNav = {
@@ -30,7 +31,11 @@ export type DocsNav = {
     spec: { json: string; yaml: string } | null;
 };
 
-export type DocsParameter = { name: string; description: string };
+export type DocsParameter = {
+    name: string;
+    description: string;
+    schema?: string;
+};
 
 export type DocsAction = {
     id: string;
@@ -80,6 +85,7 @@ export type DocsOverviewSection = {
 
 export type DocsIndexProps = {
     nav: DocsNav;
+    baseUrl: string;
     description: string;
     sections: DocsOverviewSection[];
     spec: { json: string; yaml: string } | null;

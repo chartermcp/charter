@@ -1,5 +1,5 @@
 use laravel::foundation::ApplicationBuilder;
-use laravel::head::{Head, Robots};
+use laravel::head::{Head, Icon, ImageType, Robots};
 use laravel::http::middleware::TokenMismatch;
 use laravel::prelude::*;
 use laravel::{Application, inertia, model};
@@ -55,6 +55,12 @@ pub fn configure() -> ApplicationBuilder {
             });
         })
         .with_head(|head, _| {
+            head.defaults(
+                Head::new()
+                    .icon(Icon::new("/favicon.ico").sizes("32x32"))
+                    .icon(Icon::new("/favicon.svg").mime(ImageType::Svg))
+                    .apple_touch_icon(Icon::new("/apple-touch-icon.png").sizes("180x180")),
+            );
             head.errors(Head::new().robots([Robots::NoIndex, Robots::Follow]));
         })
         .with_errors(|errors, _| {

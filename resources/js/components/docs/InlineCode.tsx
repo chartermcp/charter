@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 
-const codeClass = 'rounded bg-line px-1 py-px font-mono text-[0.92em] break-words text-foreground';
+const codeClass =
+    'rounded-[5px] border border-line bg-surface px-1.5 py-px font-mono text-[0.88em] font-medium break-words text-foreground';
 
 export function Code({ children }: { children: ReactNode }) {
     return <code className={codeClass}>{children}</code>;
