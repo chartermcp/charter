@@ -1,0 +1,41 @@
+{% extends "errors.layout" %}
+
+{% block content %}
+    <div class="meta">
+        <span class="badge badge-danger">{{ status }}</span>
+        <span class="error-code">
+            {%- if status == 503 -%}error[runtime.unavailable]
+            {%- else -%}error[runtime.internal]
+            {%- endif -%}
+        </span>
+    </div>
+
+    <h1>
+        {%- if status == 503 -%}
+            Charter is temporarily unable to handle this request.
+        {%- else -%}
+            Something went wrong while handling your request.
+        {%- endif -%}
+    </h1>
+
+    <p class="detail">HTTP {{ status }} — {{ message }}</p>
+
+    <section class="steps" aria-labelledby="error-next-steps">
+        <h2 id="error-next-steps">next steps</h2>
+        <ol>
+            {% if status == 503 %}
+                <li><span class="step-num">1.</span><span>Wait a few moments and reload the page.</span></li>
+                <li><span class="step-num">2.</span><span>If you run this instance, check <code>/up</code> and verify Postgres is reachable.</span></li>
+            {% else %}
+                <li><span class="step-num">1.</span><span>Reload the page to see if the failure was transient.</span></li>
+                <li><span class="step-num">2.</span><span>If you manage this server, inspect the application logs for the error trace.</span></li>
+                <li><span class="step-num">3.</span><span>If you can reproduce it, report the path and time of failure.</span></li>
+            {% endif %}
+        </ol>
+    </section>
+
+    <div class="actions">
+        <a class="btn btn-primary" href="">Reload page</a>
+        <a class="btn btn-secondary" href="/">Return home</a>
+    </div>
+{% endblock %}

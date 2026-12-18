@@ -32,7 +32,9 @@ export function NavDrawer({
             const menu = menuButtonRef.current;
             const panel = panelRef.current;
             if (!panel) return menu ? [menu] : [];
-            const inside = [...panel.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((element) => element.tabIndex !== -1);
+            const inside = [...panel.querySelectorAll<HTMLElement>(FOCUSABLE)].filter(
+                (element) => element.tabIndex !== -1,
+            );
             return menu ? [menu, ...inside] : inside;
         };
 
@@ -75,8 +77,10 @@ export function NavDrawer({
 
     if (!open) return null;
 
+    const spec = nav.spec;
+
     return (
-        <div className="fixed inset-x-0 top-14 bottom-0 z-40 lg:hidden">
+        <div className="fixed inset-x-0 top-[60px] bottom-0 z-40 lg:hidden">
             <div className="absolute inset-0 bg-black/40" onClick={onClose} />
             <div
                 ref={panelRef}
@@ -84,9 +88,37 @@ export function NavDrawer({
                 role="dialog"
                 aria-modal="true"
                 aria-label="Documentation"
-                className="relative z-10 flex h-full w-[min(100%,20rem)] flex-col overflow-y-auto bg-bg"
+                className="relative z-10 flex h-full w-[min(100%,20rem)] flex-col border-r border-line bg-bg"
             >
-                <DocsNav nav={nav} active={active} onNavigate={onClose} />
+                <div className="flex-1 overflow-y-auto px-4 py-5">
+                    <DocsNav nav={nav} active={active} onNavigate={onClose} inDrawer />
+                </div>
+
+                <div className="shrink-0 space-y-2 border-t border-line px-4 py-4">
+                    {spec && (
+                        <div className="flex flex-wrap gap-2">
+                            <a
+                                href={spec.json}
+                                className="focus-ring inline-flex min-h-11 flex-1 items-center justify-center rounded-[8px] border border-line bg-surface px-3 font-mono text-[12px] font-medium text-muted transition-colors hover:border-line-strong hover:text-foreground"
+                            >
+                                openapi.json
+                            </a>
+                            <a
+                                href={spec.yaml}
+                                className="focus-ring inline-flex min-h-11 flex-1 items-center justify-center rounded-[8px] border border-line bg-surface px-3 font-mono text-[12px] font-medium text-muted transition-colors hover:border-line-strong hover:text-foreground"
+                            >
+                                openapi.yaml
+                            </a>
+                        </div>
+                    )}
+                    <a
+                        href="/console"
+                        className="focus-ring flex min-h-11 items-center justify-between rounded-[8px] px-2.5 text-[13px] font-medium text-muted transition-colors hover:bg-surface hover:text-foreground"
+                    >
+                        <span>Charter Console</span>
+                        <span aria-hidden="true">↗</span>
+                    </a>
+                </div>
             </div>
         </div>
     );

@@ -60,5 +60,13 @@ pub async fn store(auth: Auth<User>, login: ValidRequest<Login>) -> laravel::Res
 
     rate_limit::clear(&key).await?;
 
+    let charter = auth_gates::charter();
+    if !charter.disable_console
+        && let Some(user) = auth.user().await?
+        && user.has_role(&charter.admin_role).await?
+    {
+        return Ok(Redirect::intended(crate::http::handlers::console::index, ()));
+    }
+
     Ok(Redirect::intended(home::show, ()))
 }

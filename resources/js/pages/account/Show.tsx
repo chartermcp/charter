@@ -51,7 +51,9 @@ export default function Show({ user, authMode, issuedToken, tokens }: Props) {
                 {issuedToken && (
                     <div className="space-y-3 rounded-[14px] border border-accent/30 bg-[color-mix(in_srgb,var(--accent)_8%,var(--surface))] p-5">
                         <p className="text-sm font-medium text-accent-text">New access token</p>
-                        <code className="block break-all font-mono text-xs leading-relaxed text-soft">{issuedToken}</code>
+                        <code className="block break-all font-mono text-xs leading-relaxed text-soft">
+                            {issuedToken}
+                        </code>
                         <button
                             type="button"
                             className="text-sm font-medium text-accent-text underline decoration-accent/40 underline-offset-4 hover:decoration-accent"
@@ -143,7 +145,10 @@ export default function Show({ user, authMode, issuedToken, tokens }: Props) {
                     ) : (
                         <ul className="divide-y divide-line">
                             {tokens.map((token) => (
-                                <li key={token.id} className="flex items-start justify-between gap-4 py-4 first:pt-0 last:pb-0">
+                                <li
+                                    key={token.id}
+                                    className="flex items-start justify-between gap-4 py-4 first:pt-0 last:pb-0"
+                                >
                                     <div className="min-w-0 space-y-1">
                                         <div className="flex flex-wrap items-center gap-2">
                                             <p className="truncate text-sm font-medium text-foreground">{token.name}</p>
@@ -164,7 +169,11 @@ export default function Show({ user, authMode, issuedToken, tokens }: Props) {
                                                     disabled={processing}
                                                     className="shrink-0 text-sm font-medium text-danger underline decoration-danger/30 underline-offset-4 hover:decoration-danger disabled:opacity-50"
                                                     onClick={(event) => {
-                                                        if (!confirm(`Revoke token “${token.name}”? Clients using it will stop working immediately.`)) {
+                                                        if (
+                                                            !confirm(
+                                                                `Revoke token “${token.name}”? Clients using it will stop working immediately.`,
+                                                            )
+                                                        ) {
                                                             event.preventDefault();
                                                         }
                                                     }}

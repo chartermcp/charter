@@ -1,0 +1,20 @@
+mod access;
+mod dashboard;
+mod permissions;
+mod profile;
+mod records;
+mod resources;
+mod system;
+mod users_tokens;
+
+use app::models::{Role, User};
+
+pub async fn create_admin() -> laravel::Result<(User, Role)> {
+    let role = match Role::find_live_by_name("admin").await? {
+        Some(role) => role,
+        None => Role::factory().state(|role, _| role.name("admin")).create().await?,
+    };
+    let user = User::factory().create().await?;
+    user.assign_role(&role).await?;
+    Ok((user, role))
+}

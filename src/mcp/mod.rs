@@ -42,7 +42,7 @@ mod users;
 const REGISTRY_INSTRUCTIONS: &str = "\
 Manage a Charter registry. A resource is a data collection exposed by the API, a field is a typed \
 attribute, and a field is attached to a resource through a binding that holds its per-resource rules \
-(required, validations, default). A role is granted permissions: one action (create, read, update, \
+(required, validations, default, and optional editor layout via section and position). A role is granted permissions: one action (create, read, update, \
 delete) on one resource, limited to named fields and optionally to rows that match filters. Users hold \
 roles. Records can be addressed by id or by name (users by email). Every write is recorded in the \
 ledger. Deleting a resource drops its data table, so confirm with the person you are helping first. \

@@ -59,6 +59,10 @@ pub struct Charter {
     #[env("CHARTER_DISABLE_DOCS", default = false)]
     pub disable_docs: bool,
 
+    /// Hide `/console` and all admin control panel routes.
+    #[env("CHARTER_DISABLE_CONSOLE", default = false)]
+    pub disable_console: bool,
+
     /// Absolute origin for the OpenAPI server URL and API catalog links.
     /// Falls back to the request origin when unset.
     #[env("CHARTER_BASE_URL")]
@@ -100,20 +104,30 @@ impl Charter {
         self.allow_signup
     }
 
-    /// Role names that should be attached when a user is created without an explicit role list.
-    pub async fn resolve_default_roles(&self) -> laravel::Result<Vec<crate::models::Role>> {
-        let Some(name) = self
-            .default_role
+    /// Trimmed `CHARTER_DEFAULT_ROLE` name, or `None` when unset or blank.
+    pub fn default_role_name(&self) -> Option<&str> {
+        self.default_role
             .as_deref()
             .map(str::trim)
             .filter(|name| !name.is_empty())
-        else {
+    }
+
+    /// Roles that should be attached when a user is created without an explicit role list.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if `CHARTER_DEFAULT_ROLE` names a role that does not exist or the
+    /// database lookup fails.
+    pub async fn resolve_default_roles(&self) -> laravel::Result<Vec<crate::models::Role>> {
+        let Some(raw) = self.default_role_name() else {
             return Ok(Vec::new());
         };
 
-        let Some(role) = crate::models::Role::find_live_by_name(name).await? else {
+        let name = crate::support::names::normalize_identifier(raw);
+
+        let Some(role) = crate::models::Role::find_live_by_name(&name).await? else {
             return Err(laravel::Error::msg(format!(
-                "default role `{name}` does not exist; create it or unset CHARTER_DEFAULT_ROLE"
+                "default role `{raw}` does not exist; create it or unset CHARTER_DEFAULT_ROLE"
             )));
         };
 

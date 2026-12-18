@@ -372,3 +372,107 @@ async fn deleting_a_field_detaches_it_and_dispatches_an_event(_app: Application)
 
     Ok(())
 }
+
+#[laravel::test]
+async fn binding_layout_section_and_position_round_trip_through_mcp(_app: Application) -> laravel::Result<()> {
+    // Arrange
+    posts().await?;
+    let client = connect().await;
+
+    // Act: create + attach fields with section and position
+    client
+        .call(
+            "fields_create",
+            json!({
+                "name": "body",
+                "content_type": "text",
+                "resource": "posts",
+                "binding": { "required": true, "section": "Content", "position": 1 },
+            }),
+        )
+        .await
+        .assert_ok();
+
+    client
+        .call(
+            "fields_create",
+            json!({
+                "name": "headline",
+                "content_type": "string",
+                "resource": "posts",
+                "binding": { "required": true, "section": "Content", "position": 0 },
+            }),
+        )
+        .await
+        .assert_ok();
+
+    Field::factory()
+        .state(|field, _| field.name("published_at").field_type("datetime"))
+        .create()
+        .await?;
+
+    client
+        .call(
+            "fields_attach",
+            json!({
+                "field": "published_at",
+                "resource": "posts",
+                "section": "Metadata",
+                "position": 2,
+            }),
+        )
+        .await
+        .assert_ok();
+
+    client
+        .call(
+            "fields_update_binding",
+            json!({
+                "field": "published_at",
+                "resource": "posts",
+                "section": "Schedule",
+                "position": 3,
+            }),
+        )
+        .await
+        .assert_ok();
+
+    // Assert: resources_view returns fields in position order with section & position exposed
+    let reply = client.call("resources_view", json!({ "resource": "posts" })).await;
+    let viewed = reply.assert_ok();
+    let fields = viewed["fields"].as_array().expect("fields array");
+    let summary: Vec<(&str, Option<&str>, Option<i64>)> = fields
+        .iter()
+        .map(|entry| {
+            (
+                entry["name"].as_str().unwrap(),
+                entry["join"]["section"].as_str(),
+                entry["join"]["position"].as_i64(),
+            )
+        })
+        .collect();
+
+    assert_eq!(
+        summary,
+        vec![
+            ("headline", Some("Content"), Some(0)),
+            ("body", Some("Content"), Some(1)),
+            ("published_at", Some("Schedule"), Some(3)),
+        ]
+    );
+
+    // Invalid layout values are rejected
+    client
+        .call(
+            "fields_update_binding",
+            json!({
+                "field": "published_at",
+                "resource": "posts",
+                "position": -1,
+            }),
+        )
+        .await
+        .assert_error_contains("position must be 0 or greater");
+
+    Ok(())
+}

@@ -1,6 +1,8 @@
 use app::models::{Role, User};
 use laravel::testing::prelude::*;
 
+use crate::support;
+
 fn with_signup() -> Application {
     app::testing::configure()
         .with_env("CHARTER_ALLOW_SIGNUP", "true")
@@ -16,6 +18,7 @@ fn with_signup_and_default_role() -> Application {
     app::testing::configure()
         .with_env("CHARTER_ALLOW_SIGNUP", "true")
         .with_env("CHARTER_DEFAULT_ROLE", "member")
+        .seed_once(support::member_default_role)
         .create()
 }
 
@@ -58,8 +61,6 @@ async fn users_can_sign_up_when_enabled(app: Application) -> laravel::Result<()>
 
 #[laravel::test(app = with_signup_and_default_role)]
 async fn signup_assigns_the_default_role(app: Application) -> laravel::Result<()> {
-    Role::factory().state(|role, _| role.name("member")).create().await?;
-
     app.post("/api/users")
         .json(json!({
             "name": "Ada",
@@ -74,6 +75,58 @@ async fn signup_assigns_the_default_role(app: Application) -> laravel::Result<()
         .first_or_fail()
         .await?;
     assert!(user.has_role("member").await?);
+
+    Ok(())
+}
+
+#[laravel::test(app = with_signup_and_default_role)]
+async fn default_role_migration_creates_configured_role_for_first_signup(app: Application) -> laravel::Result<()> {
+    // Re-run the default-role migration from a clean slate inside this test's transaction.
+    laravel::db::query!("DELETE FROM _roles WHERE name = 'member'")
+        .statement()
+        .await?;
+    laravel::db::query!("DELETE FROM migrations WHERE migration = '2026_12_18_124500_create_default_role'")
+        .statement()
+        .await?;
+
+    assert_eq!(laravel::db::migrate().await?, 1);
+    let created = Role::find_live_by_name("member").await?;
+    assert!(created.is_some());
+
+    // Running it again when the role already exists is a no-op.
+    laravel::db::query!("DELETE FROM migrations WHERE migration = '2026_12_18_124500_create_default_role'")
+        .statement()
+        .await?;
+    assert_eq!(laravel::db::migrate().await?, 1);
+    assert_eq!(Role::query().filter(Role::name.eq("member")).count().await?, 1);
+
+    app.post("/register")
+        .form([
+            ("name", "Ada"),
+            ("email", "first@example.com"),
+            ("password", "correct-horse"),
+        ])
+        .await
+        .assert_redirect_to("/account");
+
+    let user = User::query()
+        .filter(User::email.eq("first@example.com"))
+        .first_or_fail()
+        .await?;
+    assert!(user.has_role("member").await?);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn default_role_migration_is_a_noop_when_unset(_app: Application) -> laravel::Result<()> {
+    let before = Role::all_live().await?.len();
+    laravel::db::query!("DELETE FROM migrations WHERE migration = '2026_12_18_124500_create_default_role'")
+        .statement()
+        .await?;
+
+    assert_eq!(laravel::db::migrate().await?, 1);
+    assert_eq!(Role::all_live().await?.len(), before);
 
     Ok(())
 }

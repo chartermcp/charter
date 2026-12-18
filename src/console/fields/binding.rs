@@ -27,6 +27,8 @@ pub async fn ask(console: &mut Console, field: &Field, resource: &Resource) -> l
         default_value,
         validations,
         generated_from,
+        section: None,
+        position: None,
     })
 }
 

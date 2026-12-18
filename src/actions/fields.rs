@@ -174,6 +174,8 @@ pub struct Binding {
     pub default_value: Option<Value>,
     pub validations: Option<Value>,
     pub generated_from: Option<Value>,
+    pub section: Option<String>,
+    pub position: Option<i32>,
 }
 
 impl Binding {
@@ -193,6 +195,8 @@ impl Binding {
             default_value: self.default_value,
             validations: self.validations,
             generated_from: self.generated_from,
+            section: self.section,
+            position: self.position,
         })
     }
 }
@@ -410,6 +414,24 @@ pub async fn check_binding(
 
     if let Some(generated) = &binding.generated_from {
         check_generated_from(generated, field.name, siblings, at, errors);
+    }
+
+    binding.section = binding
+        .section
+        .take()
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty());
+
+    if let Some(section) = &binding.section
+        && section.chars().count() > 64
+    {
+        errors.push(format!("{at}: section cannot exceed 64 characters"));
+    }
+
+    if let Some(position) = binding.position
+        && position < 0
+    {
+        errors.push(format!("{at}: position must be 0 or greater"));
     }
 }
 

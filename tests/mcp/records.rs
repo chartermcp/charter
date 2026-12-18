@@ -51,6 +51,8 @@ pub async fn resources(app: &Application, names: &[(&'static str, bool)]) -> lar
                         default_value: None,
                         validations: None,
                         generated_from: None,
+                        section: None,
+                        position: None,
                     }),
                 ))
                 .await?;

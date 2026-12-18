@@ -1,6 +1,6 @@
 //! Human-readable docs for auth, account, and enabled resources.
 
-use std::fmt;
+use std::fmt::{self, Write as _};
 use std::str::FromStr;
 use std::sync::Arc;
 
@@ -28,6 +28,7 @@ pub(crate) const USER_SECTION: &str = "user";
 #[serde(rename_all = "camelCase")]
 pub(crate) struct IndexPage {
     nav: DocsNav,
+    base_url: String,
     description: String,
     sections: Vec<OverviewSection>,
     spec: Option<SpecLinks>,
@@ -111,6 +112,7 @@ struct NavResource {
     read_only: bool,
     href: String,
     actions: Vec<ActionLink>,
+    fields: Vec<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -314,6 +316,8 @@ struct DocsReturns {
 struct DocsParameter {
     name: String,
     description: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    schema: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -357,6 +361,7 @@ pub(crate) async fn index() -> laravel::Result<IndexPage> {
 
     Ok(IndexPage {
         nav,
+        base_url: base,
         description: openapi::info_description(),
         sections: vec![
             OverviewSection {
@@ -661,6 +666,7 @@ fn build_nav(catalog: &Catalog, base: &str, auth: &[DocsAction], user: &[DocsAct
                     read_only: resource.read_only,
                     href: resource_href(&resource.name),
                     actions: action_links(&actions),
+                    fields: resource.fields.iter().map(|field| field.name.clone()).collect(),
                 }
             })
             .collect(),
@@ -1381,15 +1387,41 @@ fn user_returns() -> DocsReturns {
 fn parameters(values: impl IntoIterator<Item = Value>) -> Vec<DocsParameter> {
     values
         .into_iter()
-        .map(|value| DocsParameter {
-            name: value.get("name").and_then(Value::as_str).unwrap_or("").to_string(),
-            description: value
-                .get("description")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_string(),
+        .map(|value| {
+            let schema = parameter_schema(&value);
+            DocsParameter {
+                name: value.get("name").and_then(Value::as_str).unwrap_or("").to_string(),
+                description: value
+                    .get("description")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string(),
+                schema,
+            }
         })
         .collect()
+}
+
+fn parameter_schema(value: &Value) -> Option<String> {
+    let schema = value.get("schema")?;
+    let mut out = String::new();
+    if let Some(kind) = schema.get("type").and_then(Value::as_str) {
+        out.push_str(kind);
+    }
+    for (label, key) in [("default", "default"), ("min", "minimum"), ("max", "maximum")] {
+        if let Some(scalar) = schema.get(key) {
+            if !out.is_empty() {
+                out.push_str(" · ");
+            }
+            out.push_str(label);
+            out.push(' ');
+            match scalar {
+                Value::String(text) => out.push_str(text),
+                other => write!(out, "{other}").expect("BUG: fmt::Write for String is infallible"),
+            }
+        }
+    }
+    (!out.is_empty()).then_some(out)
 }
 
 fn curl(method: &str, url: &str, bearer: bool, content_type: Option<&str>, body: Option<&str>) -> String {

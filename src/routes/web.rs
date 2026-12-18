@@ -5,7 +5,7 @@ use laravel::prelude::*;
 use crate::http::handlers::{auth, social};
 use crate::models::User;
 
-pub fn routes(route: &mut Router, docs_enabled: bool) {
+pub fn routes(route: &mut Router, docs_enabled: bool, console_enabled: bool) {
     route.get("/", root);
 
     route.middleware(RedirectIfAuthenticated).group(|route| {
@@ -34,6 +34,10 @@ pub fn routes(route: &mut Router, docs_enabled: bool) {
         route.post("/logout", auth::logout::destroy);
     });
 
+    if console_enabled {
+        crate::routes::console::routes(route);
+    }
+
     if docs_enabled {
         crate::routes::docs::routes(route);
     }
@@ -42,7 +46,11 @@ pub fn routes(route: &mut Router, docs_enabled: bool) {
 }
 
 async fn root(auth: Auth<User>) -> laravel::Result<Redirect> {
-    if auth.check().await? {
+    if let Some(user) = auth.user().await? {
+        let charter = crate::support::auth_gates::charter();
+        if !charter.disable_console && user.has_role(&charter.admin_role).await? {
+            return Ok(redirect!(crate::http::handlers::console::index));
+        }
         Ok(redirect!(auth::home::show))
     } else {
         Ok(redirect!(auth::login::show))
