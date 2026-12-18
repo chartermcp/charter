@@ -190,8 +190,8 @@ enabled = true
 readOnly = false
 allowAnonymousAccess = false
 fields = [
-  # flags, length rules, no default
-  { field = "title", required = true, sortable = true, searchable = true, unique = false, validations = { min_length = 3, max_length = 200 } },
+  # flags, layout, length rules, no default
+  { field = "title", required = true, sortable = true, searchable = true, unique = false, section = "Content", position = 0, validations = { min_length = 3, max_length = 200 } },
   # string rules plus every generatedFrom transform
   { field = "slug", sortable = true, unique = true, validations = { alpha_dash = true, regex = '^[a-z0-9-]+$' }, generatedFrom = { transform = "slug", field = "title" } },
   { field = "title_lower", generatedFrom = { transform = "lowercase", field = "title" } },
@@ -223,7 +223,7 @@ fields = [
   { field = "settings", defaultValue = { theme = "dark", retries = 3, ratio = 2.0, tags = ["a", "b"], nested = { enabled = true } } },
   { field = "payload", validations = { json = true } },
   # enums
-  { field = "status", required = true, sortable = true, defaultValue = "draft", validations = { one_of = ["draft", "review", "published"] } },
+  { field = "status", required = true, sortable = true, section = "Publishing", position = 1, defaultValue = "draft", validations = { one_of = ["draft", "review", "published"] } },
   { field = "priority", defaultValue = "low" },
   # relations
   { field = "author_id", required = true, validations = { uuid = true } },

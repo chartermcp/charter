@@ -368,6 +368,8 @@ async fn attach(
                 default_value: None,
                 validations: validations,
                 generated_from: None,
+                section: None,
+                position: None,
             }),
         ))
         .await?;

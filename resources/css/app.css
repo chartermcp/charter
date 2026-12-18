@@ -11,7 +11,11 @@
     --font-mono: 'Geist Mono', ui-monospace, monospace;
 
     --color-bg: var(--bg);
+    --color-sidebar: var(--sidebar);
     --color-surface: var(--surface);
+    --color-surface-subtle: var(--surface-subtle);
+    --color-code-bg: var(--code-bg);
+    --color-input-bg: var(--input-bg);
     --color-line: var(--line);
     --color-line-strong: var(--line-strong);
     --color-accent: var(--accent);
@@ -25,12 +29,18 @@
     --color-field-line: var(--field-line);
     --color-badge-post: var(--badge-post);
     --color-badge-danger: var(--badge-danger);
+    --color-success: var(--success);
+    --color-warning: var(--warning);
 }
 
 :root {
     color-scheme: light dark;
     --bg: #f6f2f9;
-    --surface: #fff;
+    --sidebar: #f3eef8;
+    --surface: #ffffff;
+    --surface-subtle: #faf8fc;
+    --code-bg: #faf8fc;
+    --input-bg: #ffffff;
     --line: #e5dded;
     --line-strong: #c9bed8;
     --accent: #e5483b;
@@ -45,30 +55,38 @@
     --field-line: #6f6880;
     --badge-post: #1e40af;
     --badge-danger: #9f2d24;
+    --success: #15803d;
+    --warning: #b45309;
     --ink: #fafafa;
     --btn-primary-hover: #09090b;
 }
 
 @media (prefers-color-scheme: dark) {
     :root {
-        --bg: #0f0a16;
-        --surface: #1c1529;
-        --line: #2e243c;
-        --line-strong: #433556;
+        --bg: #0b0b0e;
+        --sidebar: #101014;
+        --surface: #16161b;
+        --surface-subtle: #121217;
+        --code-bg: #101016;
+        --input-bg: #0f0f14;
+        --line: #26262e;
+        --line-strong: #353542;
         --accent: #e5483b;
-        --accent-text: #e5483b;
+        --accent-text: #f0625a;
         --glow: #e5483b26;
         --glow-soft: #e5483b12;
         --text: #fafafa;
         --text-muted: #a1a1aa;
         --text-soft: #d4d4d8;
-        --text-faint: #82828c;
+        --text-faint: #8e8e9c;
         --danger: #f0625a;
-        --field-line: #8a8498;
+        --field-line: #8e8e9c;
         --badge-post: #93c5fd;
         --badge-danger: #ff8a82;
+        --success: #4ade80;
+        --warning: #fbbf24;
         --ink: #09090b;
-        --btn-primary-hover: #fff;
+        --btn-primary-hover: #ffffff;
     }
 }
 

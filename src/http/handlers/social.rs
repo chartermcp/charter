@@ -37,5 +37,10 @@ pub async fn callback(Params(provider): Params<Provider>, auth: Auth<User>) -> l
 
     auth.login(&user).remember(true).await?;
 
+    let charter = auth_gates::charter();
+    if !charter.disable_console && user.has_role(&charter.admin_role).await? {
+        return Ok(Redirect::intended(crate::http::handlers::console::index, ()));
+    }
+
     Ok(Redirect::intended(home::show, ()))
 }

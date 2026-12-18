@@ -1,0 +1,75 @@
+use laravel::auth::Authenticate;
+use laravel::prelude::*;
+
+use crate::http::handlers::console;
+use crate::http::middleware::require_console_admin;
+
+pub fn routes(route: &mut Router) {
+    route
+        .middleware(Authenticate)
+        .middleware(require_console_admin)
+        .group(|route| {
+            route.get("/console", console::dashboard::index);
+
+            // Resources & schema
+            route.get("/console/resources", console::resources::index);
+            route.post("/console/resources", console::resources::store);
+            route.get("/console/resources/{name}", console::resources::show);
+            route.get("/console/resources/{name}/settings", console::resources::settings);
+            route.patch("/console/resources/{name}", console::resources::update);
+            route.delete("/console/resources/{name}", console::resources::destroy);
+
+            // Field bindings on a resource
+            route.post("/console/resources/{name}/fields", console::bindings::store);
+            route.patch("/console/resources/{name}/fields/{field}", console::bindings::update);
+            route.delete("/console/resources/{name}/fields/{field}", console::bindings::destroy);
+            route.patch("/console/resources/{name}/layout", console::bindings::reorder);
+
+            // Fields
+            route.get("/console/fields", console::fields::index);
+            route.post("/console/fields", console::fields::store);
+            route.patch("/console/fields/{id}", console::fields::update);
+            route.delete("/console/fields/{id}", console::fields::destroy);
+
+            // Records
+            route.get("/console/resources/{name}/records", console::records::index);
+            route.get("/console/resources/{name}/records/create", console::records::create);
+            route.post("/console/resources/{name}/records", console::records::store);
+            route.get("/console/resources/{name}/records/{id}", console::records::edit);
+            route.patch("/console/resources/{name}/records/{id}", console::records::update);
+            route.delete("/console/resources/{name}/records/{id}", console::records::destroy);
+
+            // Roles & permissions
+            route.get("/console/permissions", console::permissions::index);
+            route.post("/console/permissions", console::permissions::store);
+            route.patch("/console/permissions/{id}", console::permissions::update);
+            route.delete("/console/permissions/{id}", console::permissions::destroy);
+            route.post("/console/roles", console::roles::store);
+            route.patch("/console/roles/{id}", console::roles::update);
+            route.delete("/console/roles/{id}", console::roles::destroy);
+
+            // Users & API tokens
+            route.get("/console/users", console::users::index);
+            route.post("/console/users", console::users::store);
+            route.post("/console/users/bulk", console::users::bulk);
+            route.patch("/console/users/{id}", console::users::update);
+
+            route.get("/console/tokens", console::tokens::index);
+            route.post("/console/tokens", console::tokens::store);
+            route.delete("/console/tokens/{id}", console::tokens::destroy);
+
+            // Profile
+            route.get("/console/profile", console::profile::show);
+            route.patch("/console/profile", console::profile::update);
+            route.put("/console/profile/password", console::profile::update_password);
+            route.post("/console/profile/tokens", console::profile::store_token);
+            route.delete("/console/profile/tokens/{id}", console::profile::destroy_token);
+
+            // System: audit ledger & charter.toml
+            route.get("/console/ledger", console::ledger::index);
+            route.get("/console/config", console::config::show);
+            route.get("/console/config/export", console::config::export);
+            route.post("/console/config/validate", console::config::validate);
+            route.post("/console/config/import", console::config::import);
+        });
+}

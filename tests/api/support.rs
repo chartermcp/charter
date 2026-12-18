@@ -48,6 +48,8 @@ pub async fn posts(app: &Application, grants: &[(Action, &[&str])]) -> laravel::
                     default_value: None,
                     validations: None,
                     generated_from: None,
+                    section: None,
+                    position: None,
                 }),
             ))
             .await?;

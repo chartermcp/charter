@@ -168,6 +168,8 @@ async fn check_binding(
         validations: binding.validations.take(),
         default_value: binding.default_value.take(),
         generated_from: binding.generated_from.take(),
+        section: binding.section.take(),
+        position: binding.position,
         ..Binding::default()
     };
 
@@ -182,6 +184,8 @@ async fn check_binding(
     binding.validations = checked.validations;
     binding.default_value = checked.default_value;
     binding.generated_from = checked.generated_from;
+    binding.section = checked.section;
+    binding.position = checked.position;
 }
 
 fn check_permission(permission: &PermissionEntry, known: &Known, errors: &mut Vec<String>) {

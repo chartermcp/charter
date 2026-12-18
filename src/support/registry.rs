@@ -222,6 +222,8 @@ pub struct FieldDef {
     pub unique: bool,
     pub default_value: Option<Value>,
     pub validations: Map<String, Value>,
+    pub section: Option<String>,
+    pub position: Option<i32>,
 }
 
 #[derive(Debug, Default)]
@@ -352,6 +354,8 @@ struct BoundFieldRow {
     default_value: Option<Value>,
     #[db(json)]
     validations: Option<Value>,
+    section: Option<String>,
+    position: Option<i32>,
 }
 
 impl BoundFieldRow {
@@ -389,6 +393,8 @@ impl BoundFieldRow {
                 Some(Value::Object(rules)) => rules,
                 _ => Map::new(),
             },
+            section: self.section.filter(|section| !section.is_empty()),
+            position: self.position,
         };
 
         (self.resource_id, Arc::new(field))
@@ -402,9 +408,10 @@ async fn load() -> laravel::Result<Snapshot> {
         db::query!(
             "SELECT rf.resource_id, f.name, f.field_type, f.display_name, f.description, \
              f.enum_values, f.relations, \
-             rf.required, rf.sortable, rf.searchable, rf.\"unique\", rf.default_value, rf.validations \
+             rf.required, rf.sortable, rf.searchable, rf.\"unique\", rf.default_value, rf.validations, \
+             rf.section, rf.position \
              FROM _resource_field rf JOIN _fields f ON f.id = rf.field_id \
-             WHERE f.deleted_at IS NULL ORDER BY f.name"
+             WHERE f.deleted_at IS NULL ORDER BY rf.position ASC NULLS LAST, f.name ASC"
         )
         .select_as::<BoundFieldRow>(),
         Permission::query().get(),

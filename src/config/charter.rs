@@ -59,6 +59,10 @@ pub struct Charter {
     #[env("CHARTER_DISABLE_DOCS", default = false)]
     pub disable_docs: bool,
 
+    /// Hide `/console` and all admin control panel routes.
+    #[env("CHARTER_DISABLE_CONSOLE", default = false)]
+    pub disable_console: bool,
+
     /// Absolute origin for the OpenAPI server URL and API catalog links.
     /// Falls back to the request origin when unset.
     #[env("CHARTER_BASE_URL")]

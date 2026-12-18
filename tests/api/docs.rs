@@ -603,6 +603,8 @@ async fn attach(resource: &Resource, field: &Field, binding: Binding) -> laravel
                 default_value: binding.default_value,
                 validations: binding.validations,
                 generated_from: None,
+                section: None,
+                position: None,
             }),
         ))
         .await?;

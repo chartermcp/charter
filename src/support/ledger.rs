@@ -41,6 +41,7 @@ pub enum Source {
     Cli,
     Api,
     Mcp,
+    Console,
 }
 
 /// A pivot-row change that has no model event of its own.

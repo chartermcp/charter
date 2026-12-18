@@ -62,6 +62,10 @@ pub struct BindingEntry {
     pub validations: Option<Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub generated_from: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub section: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub position: Option<i32>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -158,10 +162,14 @@ impl ConfigFile {
                     default_value: bound.join.default_value.clone(),
                     validations: bound.join.validations.clone(),
                     generated_from: bound.join.generated_from.clone(),
+                    section: bound.join.section.clone(),
+                    position: bound.join.position,
                 });
             }
 
-            bindings.sort_by(|a, b| a.field.cmp(&b.field));
+            bindings.sort_by(|a, b| {
+                (a.position.is_none(), a.position, &a.field).cmp(&(b.position.is_none(), b.position, &b.field))
+            });
 
             config.resources.push(ResourceEntry {
                 name: resource.name.clone(),
@@ -218,6 +226,11 @@ impl ConfigFile {
                 binding.default_value = strip_nulls(binding.default_value.take());
                 binding.validations = strip_nulls(binding.validations.take());
                 binding.generated_from = strip_nulls(binding.generated_from.take());
+                binding.section = binding
+                    .section
+                    .take()
+                    .map(|value| value.trim().to_string())
+                    .filter(|value| !value.is_empty());
             }
         }
 

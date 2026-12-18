@@ -410,6 +410,8 @@ async fn upsert_binding(resource: &str, binding: &BindingEntry, op: Op) -> larav
         default_value: binding.default_value.clone(),
         validations: binding.validations.clone(),
         generated_from: binding.generated_from.clone(),
+        section: binding.section.clone(),
+        position: binding.position,
     });
 
     if op == Op::Create {

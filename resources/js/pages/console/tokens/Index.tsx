@@ -1,0 +1,326 @@
+import { router, useForm, usePage } from '@inertiajs/react';
+import { useMemo, useState } from 'react';
+
+import { ConfirmDialog } from '../../../components/console/ConfirmDialog';
+import { ConsoleButton } from '../../../components/console/ConsoleButton';
+import { FilterInput } from '../../../components/console/FilterInput';
+import { PageHeader } from '../../../components/console/PageHeader';
+import { SegmentedControl } from '../../../components/console/SegmentedControl';
+import { SegmentedTab } from '../../../components/console/SegmentedTab';
+import { SlideOverDrawer } from '../../../components/console/SlideOverDrawer';
+import { StatusPill } from '../../../components/console/StatusPill';
+import { CheckIcon, CopyIcon, PlusIcon } from '../../../components/console/icons';
+import { ConsoleLayout } from '../../../layouts/ConsoleLayout';
+import type { SharedPageProps, TokenDto } from '../../../types/console';
+
+interface UserOption {
+    id: string;
+    name: string;
+    email: string;
+}
+
+interface Props {
+    tokens: TokenDto[];
+    users: UserOption[];
+    defaultTtl: number;
+}
+
+const TTL_PRESETS = [
+    { label: '7 days', seconds: 7 * 86_400 },
+    { label: '30 days', seconds: 30 * 86_400 },
+    { label: '90 days', seconds: 90 * 86_400 },
+    { label: '1 year', seconds: 365 * 86_400 },
+];
+
+export default function TokensIndex({ tokens, users, defaultTtl }: Props) {
+    const page = usePage<SharedPageProps>();
+    const flash = page.flash as { issuedToken?: unknown } | undefined;
+    const issuedToken = typeof flash?.issuedToken === 'string' ? flash.issuedToken : null;
+
+    const [statusTab, setStatusTab] = useState<'active' | 'all' | 'revoked'>('active');
+    const [search, setSearch] = useState('');
+    const [drawerOpen, setDrawerOpen] = useState(false);
+    const [revokeTarget, setRevokeTarget] = useState<TokenDto | null>(null);
+    const [revoking, setRevoking] = useState(false);
+    const [copied, setCopied] = useState(false);
+
+    const form = useForm({
+        user_id: users[0]?.id ?? '',
+        name: '',
+        ttl_seconds: defaultTtl,
+    });
+
+    const activeCount = tokens.filter((token) => token.status === 'active').length;
+    const revokedCount = tokens.filter((token) => token.status !== 'active').length;
+
+    const filtered = useMemo(() => {
+        const query = search.trim().toLowerCase();
+        return tokens.filter((token) => {
+            if (statusTab === 'active' && token.status !== 'active') return false;
+            if (statusTab === 'revoked' && token.status === 'active') return false;
+            if (!query) return true;
+            return (
+                token.name.toLowerCase().includes(query) ||
+                token.userName.toLowerCase().includes(query) ||
+                token.userEmail.toLowerCase().includes(query)
+            );
+        });
+    }, [tokens, statusTab, search]);
+
+    const submit = (event: React.FormEvent) => {
+        event.preventDefault();
+        form.post('/console/tokens', {
+            preserveScroll: true,
+            onSuccess: () => {
+                setDrawerOpen(false);
+                form.setData('name', '');
+            },
+        });
+    };
+
+    const confirmRevoke = () => {
+        if (!revokeTarget) {
+            return;
+        }
+        setRevoking(true);
+        router.delete(`/console/tokens/${revokeTarget.id}`, {
+            preserveScroll: true,
+            onFinish: () => {
+                setRevoking(false);
+                setRevokeTarget(null);
+            },
+        });
+    };
+
+    const copyIssuedToken = () => {
+        if (!issuedToken) {
+            return;
+        }
+        void navigator.clipboard?.writeText(issuedToken);
+        setCopied(true);
+        window.setTimeout(() => setCopied(false), 1800);
+    };
+
+    return (
+        <ConsoleLayout
+            title="API Tokens"
+            breadcrumbs={[{ label: 'Access Control' }, { label: 'API Tokens' }]}
+            topBarActions={
+                <ConsoleButton variant="primary" size="sm" onClick={() => setDrawerOpen(true)}>
+                    <PlusIcon className="size-3.5" />
+                    Issue token
+                </ConsoleButton>
+            }
+        >
+            <PageHeader
+                title="API Tokens"
+                subtitle="Signed PASETO v4 bearer tokens backed by revocable records. Plaintext values are only shown once on creation."
+            />
+
+            {issuedToken && (
+                <div className="mt-5 rounded-[12px] border border-warning/40 bg-warning/10 p-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                            <p className="text-[13.5px] font-semibold text-foreground">Copy your new API token now</p>
+                            <p className="text-[12.5px] text-muted">
+                                Charter does not store the plaintext token — you will not be able to see it again.
+                            </p>
+                        </div>
+                        <ConsoleButton variant="secondary" size="sm" onClick={copyIssuedToken}>
+                            {copied ? (
+                                <CheckIcon className="size-3.5 text-success" />
+                            ) : (
+                                <CopyIcon className="size-3.5" />
+                            )}
+                            {copied ? 'Copied' : 'Copy token'}
+                        </ConsoleButton>
+                    </div>
+                    <pre className="mt-3 overflow-x-auto rounded-[8px] border border-line bg-code-bg p-3 font-mono text-[12px] text-foreground">
+                        {issuedToken}
+                    </pre>
+                </div>
+            )}
+
+            <div className="mt-5 flex flex-wrap items-center justify-between gap-3">
+                <SegmentedControl>
+                    <SegmentedTab
+                        label="Active"
+                        count={activeCount}
+                        active={statusTab === 'active'}
+                        onClick={() => setStatusTab('active')}
+                    />
+                    <SegmentedTab
+                        label="Revoked / Expired"
+                        count={revokedCount}
+                        active={statusTab === 'revoked'}
+                        onClick={() => setStatusTab('revoked')}
+                    />
+                    <SegmentedTab
+                        label="All"
+                        count={tokens.length}
+                        active={statusTab === 'all'}
+                        onClick={() => setStatusTab('all')}
+                    />
+                </SegmentedControl>
+
+                <FilterInput
+                    value={search}
+                    onChange={setSearch}
+                    placeholder="Filter tokens..."
+                    className="w-full sm:w-64"
+                />
+            </div>
+
+            <div className="mt-5 overflow-hidden rounded-[14px] border border-line bg-surface">
+                {filtered.length === 0 ? (
+                    <div className="px-6 py-14 text-center text-[13.5px] text-muted">No tokens in this view.</div>
+                ) : (
+                    <div className="overflow-x-auto">
+                        <table className="w-full border-collapse text-left text-[13.5px]">
+                            <thead>
+                                <tr className="border-b border-line bg-surface-subtle text-[11.5px] font-medium tracking-[0.02em] text-faint uppercase">
+                                    <th className="py-2.5 pl-4 pr-3 font-medium">Token</th>
+                                    <th className="py-2.5 pr-3 font-medium">Owner</th>
+                                    <th className="py-2.5 pr-3 font-medium">Status</th>
+                                    <th className="py-2.5 pr-3 font-medium">Expires</th>
+                                    <th className="py-2.5 pr-4 text-right font-medium">Action</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {filtered.map((token) => (
+                                    <tr key={token.id} className="border-b border-line last:border-b-0">
+                                        <td className="py-3 pl-4 pr-3">
+                                            <p className="font-medium text-foreground">{token.name}</p>
+                                            <p className="font-mono text-[11.5px] text-faint">{token.id}</p>
+                                        </td>
+                                        <td className="py-3 pr-3">
+                                            <p className="text-foreground">{token.userName}</p>
+                                            <p className="font-mono text-[12px] text-muted">{token.userEmail}</p>
+                                        </td>
+                                        <td className="py-3 pr-3 whitespace-nowrap">
+                                            <StatusPill
+                                                label={token.status}
+                                                tone={
+                                                    token.status === 'active'
+                                                        ? 'enabled'
+                                                        : token.status === 'expired'
+                                                          ? 'warning'
+                                                          : 'disabled'
+                                                }
+                                                dot={token.status === 'active'}
+                                            />
+                                        </td>
+                                        <td className="py-3 pr-3 whitespace-nowrap font-mono text-[12px] text-muted">
+                                            {token.expiresAt.slice(0, 10)}
+                                        </td>
+                                        <td className="py-3 pr-4 text-right whitespace-nowrap">
+                                            {token.status === 'active' ? (
+                                                <ConsoleButton
+                                                    variant="danger"
+                                                    size="sm"
+                                                    onClick={() => setRevokeTarget(token)}
+                                                >
+                                                    Revoke
+                                                </ConsoleButton>
+                                            ) : (
+                                                <span className="text-[12px] text-faint">—</span>
+                                            )}
+                                        </td>
+                                    </tr>
+                                ))}
+                            </tbody>
+                        </table>
+                    </div>
+                )}
+            </div>
+
+            <SlideOverDrawer
+                open={drawerOpen}
+                onClose={() => setDrawerOpen(false)}
+                title="Issue API token"
+                subtitle="Tokens inherit the roles currently assigned to the selected user."
+                footer={
+                    <>
+                        <span />
+                        <div className="flex items-center gap-2">
+                            <ConsoleButton variant="secondary" size="sm" onClick={() => setDrawerOpen(false)}>
+                                Cancel
+                            </ConsoleButton>
+                            <ConsoleButton
+                                variant="primary"
+                                size="sm"
+                                type="submit"
+                                form="issue-token-form"
+                                processing={form.processing}
+                            >
+                                Issue token
+                            </ConsoleButton>
+                        </div>
+                    </>
+                }
+            >
+                <form id="issue-token-form" onSubmit={submit} className="space-y-4">
+                    <label className="block space-y-1.5 text-[13px]">
+                        <span className="font-medium text-soft">User</span>
+                        <select
+                            value={form.data.user_id}
+                            onChange={(event) => form.setData('user_id', event.target.value)}
+                            className="focus-ring h-9 w-full rounded-[9px] border border-line-strong bg-input-bg px-3 text-[13.5px] text-foreground"
+                        >
+                            {users.map((user) => (
+                                <option key={user.id} value={user.id}>
+                                    {user.name} ({user.email})
+                                </option>
+                            ))}
+                        </select>
+                        {form.errors.user_id && (
+                            <span className="block text-[12px] text-danger">{form.errors.user_id}</span>
+                        )}
+                    </label>
+
+                    <label className="block space-y-1.5 text-[13px]">
+                        <span className="font-medium text-soft">Token name</span>
+                        <input
+                            type="text"
+                            required
+                            value={form.data.name}
+                            onChange={(event) => form.setData('name', event.target.value)}
+                            placeholder="ci-deploy-bot"
+                            className="focus-ring h-9 w-full rounded-[9px] border border-line-strong bg-input-bg px-3 text-[13.5px] text-foreground"
+                        />
+                        {form.errors.name && <span className="block text-[12px] text-danger">{form.errors.name}</span>}
+                    </label>
+
+                    <label className="block space-y-1.5 text-[13px]">
+                        <span className="font-medium text-soft">Lifetime</span>
+                        <select
+                            value={form.data.ttl_seconds}
+                            onChange={(event) => form.setData('ttl_seconds', Number(event.target.value))}
+                            className="focus-ring h-9 w-full rounded-[9px] border border-line-strong bg-input-bg px-3 text-[13.5px] text-foreground"
+                        >
+                            {TTL_PRESETS.map((preset) => (
+                                <option key={preset.seconds} value={preset.seconds}>
+                                    {preset.label}
+                                </option>
+                            ))}
+                            {!TTL_PRESETS.some((preset) => preset.seconds === defaultTtl) && (
+                                <option value={defaultTtl}>Default ({defaultTtl}s)</option>
+                            )}
+                        </select>
+                    </label>
+                </form>
+            </SlideOverDrawer>
+
+            <ConfirmDialog
+                open={Boolean(revokeTarget)}
+                onClose={() => setRevokeTarget(null)}
+                onConfirm={confirmRevoke}
+                title="Revoke API token?"
+                targetLabel={revokeTarget ? `${revokeTarget.name} (${revokeTarget.userEmail})` : ''}
+                description="Any API or MCP client using this bearer token will immediately receive 401 Unauthorized."
+                confirmLabel="Revoke access"
+                processing={revoking}
+            />
+        </ConsoleLayout>
+    );
+}
