@@ -81,3 +81,10 @@ pub async fn posts(app: &Application, grants: &[(Action, &[&str])]) -> laravel::
 }
 
 pub const ALL: &[&str] = &FIELDS;
+
+/// Dedicated `refresh_database` slot for tests that boot with `CHARTER_DEFAULT_ROLE=member`,
+/// keeping the shared default test slots free of migrated roles.
+#[laravel::db::seeder]
+pub async fn member_default_role() -> laravel::Result<()> {
+    Ok(())
+}

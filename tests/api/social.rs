@@ -1,12 +1,15 @@
-use app::models::{Role, User};
+use app::models::User;
 use laravel::auth::social::{self, Provider};
 use laravel::testing::prelude::*;
+
+use crate::support;
 
 fn with_sso_signup() -> Application {
     app::testing::configure()
         .with_env("CHARTER_AUTH_MODE", "sso")
         .with_env("CHARTER_ALLOW_SIGNUP", "true")
         .with_env("CHARTER_DEFAULT_ROLE", "member")
+        .seed_once(support::member_default_role)
         .create()
 }
 
@@ -19,8 +22,6 @@ fn with_sso_no_signup() -> Application {
 
 #[laravel::test(app = with_sso_signup)]
 async fn people_can_sign_up_with_google(app: Application) -> laravel::Result<()> {
-    Role::factory().state(|role, _| role.name("member")).create().await?;
-
     let social = social::fake().with(
         Provider::GOOGLE,
         social::User::fake("google-123")
