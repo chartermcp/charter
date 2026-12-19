@@ -4,6 +4,8 @@ Charter is the API runtime built for MCP. Shape the schema over Admin MCP, and C
 
 It is for teams that need a stable API and want AI to speed up the backend behind a mobile app, a frontend, or another client.
 
+![Charter console showing a typed resource record editor and live JSON:API request preview](docs/screenshots/promo-3d-transparent.png)
+
 > **Status: 1.0.0-alpha.6.** This is the first public alpha. The config format, the REST and MCP surfaces, and the CLI may still change before 1.0.0. Install notes: [charterapp.dev/docs/install](https://charterapp.dev/docs/install/).
 
 ## Install

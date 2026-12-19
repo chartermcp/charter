@@ -1,4 +1,7 @@
 use laravel::foundation::ApplicationBuilder;
+use laravel::head::{Head, Icon, ImageType, Robots};
+use laravel::http::middleware::TokenMismatch;
+use laravel::prelude::*;
 use laravel::{Application, inertia, model};
 
 use crate::http::middleware::{HandleInertiaRequests, example_middleware};
@@ -31,9 +34,10 @@ pub fn configure() -> ApplicationBuilder {
             let charter = config.section::<crate::config::charter::Charter>();
             let docs_enabled = !charter.disable_docs;
             let openapi_enabled = !charter.disable_openapi;
+            let console_enabled = !charter.disable_console;
 
             routing
-                .web(move |route| routes::web::routes(route, docs_enabled))
+                .web(move |route| routes::web::routes(route, docs_enabled, console_enabled))
                 .api(routes::api::routes)
                 .routes(routes::v1::routes)
                 .routes(routes::mcp::routes)
@@ -48,6 +52,29 @@ pub fn configure() -> ApplicationBuilder {
             middleware.web(|web| {
                 web.append(inertia::middleware(HandleInertiaRequests))
                     .append(example_middleware);
+            });
+        })
+        .with_head(|head, _| {
+            head.defaults(
+                Head::new()
+                    .icon(Icon::new("/favicon.ico").sizes("32x32"))
+                    .icon(Icon::new("/favicon.svg").mime(ImageType::Svg))
+                    .apple_touch_icon(Icon::new("/apple-touch-icon.png").sizes("180x180")),
+            );
+            head.errors(Head::new().robots([Robots::NoIndex, Robots::Follow]));
+        })
+        .with_errors(|errors, _| {
+            errors.render(|_: &TokenMismatch, request, _| {
+                if request.header("X-Inertia").is_some() {
+                    return Some(
+                        Redirect::back()
+                            .status(303)
+                            .with("status", "The page expired. Please try again.")
+                            .into_response(),
+                    );
+                }
+
+                None
             });
         })
 }

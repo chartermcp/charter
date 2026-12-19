@@ -40,9 +40,26 @@ function returnsAnchorId(attribute: string): string | undefined {
     return undefined;
 }
 
+function typeTone(type: string): string {
+    const normalized = type.toLowerCase();
+    if (normalized.startsWith('enum') || normalized.includes('relation')) {
+        return 'text-accent-text';
+    }
+    if (
+        normalized === 'boolean' ||
+        normalized === 'number' ||
+        normalized === 'integer' ||
+        normalized === 'object' ||
+        normalized.startsWith('array')
+    ) {
+        return 'text-badge-post';
+    }
+    return 'text-muted';
+}
+
 function RequiredMark({ required }: { required: boolean }) {
     return required ? (
-        <span className="inline-flex items-center rounded bg-badge-danger/12 px-1.5 py-0.5 text-[10px] font-semibold tracking-[0.06em] text-badge-danger uppercase">
+        <span className="inline-flex items-center rounded bg-badge-danger/12 px-1.5 py-0.5 text-[10px] font-semibold tracking-[0.05em] text-badge-danger uppercase">
             Required
         </span>
     ) : (
@@ -50,23 +67,31 @@ function RequiredMark({ required }: { required: boolean }) {
     );
 }
 
-function AttributeName({
-    attribute,
-    href,
-}: {
-    attribute: string;
-    href?: string | null;
-}) {
-    const code = <code className="font-mono text-[13px] break-all text-foreground">{attribute}</code>;
-    if (!href) return code;
-
-    return (
+function AttributeName({ attribute, href, anchorId }: { attribute: string; href?: string | null; anchorId?: string }) {
+    const label = href ? (
         <Link
             href={href}
-            className={`underline decoration-line-strong underline-offset-2 hover:text-accent-text hover:decoration-accent ${focusRing}`}
+            className={`font-mono text-[13px] font-medium break-all text-foreground underline decoration-line-strong underline-offset-4 transition-colors hover:text-accent-text hover:decoration-accent ${focusRing}`}
         >
-            {code}
+            {attribute}
         </Link>
+    ) : (
+        <code className="font-mono text-[13px] font-medium break-all text-foreground">{attribute}</code>
+    );
+
+    if (!anchorId) return label;
+
+    return (
+        <span className="group/anchor inline-flex items-center gap-1.5">
+            {label}
+            <a
+                href={`#${anchorId}`}
+                aria-label={`Link to ${attribute}`}
+                className={`font-mono text-[12px] text-faint opacity-0 transition-opacity group-hover/anchor:opacity-100 hover:text-accent-text focus:opacity-100 ${focusRing}`}
+            >
+                #
+            </a>
+        </span>
     );
 }
 
@@ -77,6 +102,7 @@ export function SpecTable({
     rows,
     empty,
     objectHref,
+    id,
 }: {
     title: string;
     summary?: string;
@@ -84,80 +110,104 @@ export function SpecTable({
     empty?: string;
     /** When set, link attribute names that map to object fields. */
     objectHref?: string;
+    id?: string;
 }) {
+    const sectionId = id ?? title.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+
     return (
-        <section className="mt-10">
-            <h2 className="text-[17px] font-semibold tracking-[-0.2px] text-foreground">{title}</h2>
+        <section id={sectionId} className="mt-9 scroll-mt-20">
+            <h2 className="group/heading flex items-center gap-2 text-[17px] font-semibold tracking-[-0.015em] text-foreground">
+                <span>{title}</span>
+                <a
+                    href={`#${sectionId}`}
+                    aria-label={`Link to ${title}`}
+                    className={`font-mono text-[13px] font-normal text-faint opacity-0 transition-opacity group-hover/heading:opacity-100 hover:text-accent-text focus:opacity-100 ${focusRing}`}
+                >
+                    #
+                </a>
+            </h2>
             {summary && (
-                <p className="mt-2 text-sm leading-6 text-muted">
+                <p className="mt-1.5 max-w-[65ch] text-[13px] leading-5 text-muted">
                     <InlineCode text={summary} />
                 </p>
             )}
             {rows.length === 0 ? (
                 empty && <p className="mt-4 text-sm text-muted">{empty}</p>
             ) : (
-                <div className="mt-5 overflow-hidden rounded-[12px] border border-line bg-surface">
-                    <table className="w-full border-collapse text-left text-sm">
-                        <thead>
-                            <tr className="border-b border-line bg-bg/80">
-                                <th
-                                    scope="col"
-                                    className="px-4 py-2.5 text-[11px] font-medium tracking-[0.14em] text-faint uppercase"
-                                >
-                                    Attribute
-                                </th>
-                                <th
-                                    scope="col"
-                                    className="px-4 py-2.5 text-[11px] font-medium tracking-[0.14em] text-faint uppercase"
-                                >
-                                    Type
-                                </th>
-                                <th
-                                    scope="col"
-                                    className="hidden px-4 py-2.5 text-[11px] font-medium tracking-[0.14em] text-faint uppercase sm:table-cell"
-                                >
-                                    Required
-                                </th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            {rows.map((row) => {
-                                const href =
-                                    objectHref !== undefined
-                                        ? objectAttributeHref(objectHref, row.attribute)
-                                        : null;
-                                return (
-                                    <tr
-                                        key={row.attribute}
-                                        id={row.anchorId}
-                                        className={`border-b border-line last:border-b-0 ${row.anchorId ? 'scroll-mt-20' : ''}`}
+                <div className="mt-3.5 rounded-[12px] border border-line bg-surface">
+                    <div className="overflow-x-auto">
+                        <table className="w-full border-collapse text-left text-sm">
+                            <thead>
+                                <tr className="border-b border-line bg-surface-subtle">
+                                    <th
+                                        scope="col"
+                                        className="rounded-tl-[11px] px-4 py-2.5 text-[11px] font-bold tracking-[0.08em] text-muted uppercase"
                                     >
-                                        <td className="w-full px-4 py-3.5 align-top">
-                                            <div className="min-w-0 space-y-1">
-                                                <div className="flex flex-wrap items-center gap-2">
-                                                    <AttributeName attribute={row.attribute} href={href} />
-                                                    <span className="sm:hidden">
-                                                        <RequiredMark required={row.required} />
-                                                    </span>
+                                        Attribute
+                                    </th>
+                                    <th
+                                        scope="col"
+                                        className="px-4 py-2.5 text-[11px] font-bold tracking-[0.08em] text-muted uppercase"
+                                    >
+                                        Type
+                                    </th>
+                                    <th
+                                        scope="col"
+                                        className="hidden w-[92px] rounded-tr-[11px] px-4 py-2.5 text-[11px] font-bold tracking-[0.08em] text-muted uppercase sm:table-cell"
+                                    >
+                                        Required
+                                    </th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {rows.map((row) => {
+                                    const href =
+                                        objectHref !== undefined
+                                            ? objectAttributeHref(objectHref, row.attribute)
+                                            : null;
+                                    return (
+                                        <tr
+                                            key={row.attribute}
+                                            id={row.anchorId}
+                                            className={`border-b border-line transition-colors last:border-b-0 ${
+                                                row.anchorId ? 'scroll-mt-20 target:bg-accent/10' : ''
+                                            }`}
+                                        >
+                                            <td className="px-4 py-3 align-top">
+                                                <div className="min-w-0 space-y-1">
+                                                    <div className="flex flex-wrap items-center gap-2">
+                                                        <AttributeName
+                                                            attribute={row.attribute}
+                                                            href={href}
+                                                            anchorId={row.anchorId}
+                                                        />
+                                                        <span className="sm:hidden">
+                                                            <RequiredMark required={row.required} />
+                                                        </span>
+                                                    </div>
+                                                    {row.description?.trim() && (
+                                                        <p className="text-[13px] leading-5 break-words whitespace-pre-line text-muted">
+                                                            <InlineCode text={row.description} />
+                                                        </p>
+                                                    )}
                                                 </div>
-                                                {row.description?.trim() && (
-                                                    <p className="text-[13px] leading-5 break-words whitespace-pre-line text-muted">
-                                                        <InlineCode text={row.description} />
-                                                    </p>
-                                                )}
-                                            </div>
-                                        </td>
-                                        <td className="px-4 py-3.5 align-top">
-                                            <code className="font-mono text-[12px] whitespace-nowrap text-soft">{row.type}</code>
-                                        </td>
-                                        <td className="hidden px-4 py-3.5 align-top sm:table-cell">
-                                            <RequiredMark required={row.required} />
-                                        </td>
-                                    </tr>
-                                );
-                            })}
-                        </tbody>
-                    </table>
+                                            </td>
+                                            <td className="max-w-[12rem] px-4 py-3 align-top">
+                                                <code
+                                                    className={`font-mono text-[12px] break-words ${typeTone(row.type)}`}
+                                                >
+                                                    {row.type}
+                                                </code>
+                                            </td>
+                                            <td className="hidden px-4 py-3 align-top sm:table-cell">
+                                                <RequiredMark required={row.required} />
+                                            </td>
+                                        </tr>
+                                    );
+                                })}
+                            </tbody>
+                        </table>
+                    </div>
                 </div>
             )}
         </section>
@@ -169,7 +219,7 @@ export function AttributeList({ fields }: { fields: DocsField[] }) {
     return (
         <SpecTable
             title="Attributes"
-            summary="Fields stored on this resource."
+            summary="Fields stored on this resource under `data.attributes`."
             rows={fields.map((field) => ({
                 attribute: field.name,
                 type: field.type,
@@ -183,13 +233,7 @@ export function AttributeList({ fields }: { fields: DocsField[] }) {
 }
 
 /** Request body attributes for create / replace / update. */
-export function RequestAttributesTable({
-    fields,
-    objectHref,
-}: {
-    fields: DocsField[];
-    objectHref?: string;
-}) {
+export function RequestAttributesTable({ fields, objectHref }: { fields: DocsField[]; objectHref?: string }) {
     if (fields.length === 0) return null;
 
     return (

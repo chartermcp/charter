@@ -53,7 +53,14 @@ impl Charter {
     async fn resources_view(&self, Parameters(ResourceRef { resource }): Parameters<ResourceRef>) -> CallToolResult {
         self.run(async {
             let resource = lookup::resource(&resource).await?;
-            let fields = resource.fields().joined().get().await?;
+            let mut fields = resource.fields().joined().get().await?;
+            fields.sort_by(|left, right| {
+                (left.join.position.is_none(), left.join.position, &left.name).cmp(&(
+                    right.join.position.is_none(),
+                    right.join.position,
+                    &right.name,
+                ))
+            });
 
             Ok(json!({ "resource": to_json(&resource)?, "fields": to_json(&fields)? }))
         })

@@ -95,6 +95,7 @@ pub(super) fn names() -> impl Iterator<Item = &'static str> {
 /// defaults, and validation rules.
 #[seeder]
 pub async fn resources() -> laravel::Result<()> {
+    crate::support::ledger::mute();
     super::fields().await?;
 
     let mut rng = Rng::new();

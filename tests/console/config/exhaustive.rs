@@ -435,7 +435,25 @@ async fn every_permission_action_filter_and_check_is_imported(app: Application) 
 #[laravel::test]
 async fn the_complete_config_is_stable(app: Application) -> laravel::Result<()> {
     let events = event::fake();
-    import_full(&app).await?;
+    let imported = import_full(&app).await?;
+
+    let title_binding = imported
+        .bindings
+        .iter()
+        .find(|(resource, field, _)| resource == "articles" && field == "title")
+        .map(|(_, _, binding)| binding)
+        .expect("articles.title binding");
+    assert_eq!(title_binding.section.as_deref(), Some("Content"));
+    assert_eq!(title_binding.position, Some(0));
+
+    let status_binding = imported
+        .bindings
+        .iter()
+        .find(|(resource, field, _)| resource == "articles" && field == "status")
+        .map(|(_, _, binding)| binding)
+        .expect("articles.status binding");
+    assert_eq!(status_binding.section.as_deref(), Some("Publishing"));
+    assert_eq!(status_binding.position, Some(1));
 
     // Nothing in the file differs from what was stored, so a second pass has nothing to do.
     let config = TempConfig::with(FULL);

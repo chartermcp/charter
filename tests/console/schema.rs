@@ -51,6 +51,8 @@ async fn attaching_a_field_persists_binding_flags(app: Application) -> laravel::
                 default_value: Some(json!("Untitled")),
                 validations: Some(json!({ "minLength": 1 })),
                 generated_from: None,
+                section: None,
+                position: None,
             }),
         ))
         .await?;

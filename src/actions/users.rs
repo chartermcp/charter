@@ -78,6 +78,8 @@ pub async fn find_or_create_from_social(profile: &social::User) -> laravel::Resu
         return Ok(None);
     }
 
+    let roles = auth_gates::charter().resolve_default_roles().await?;
+
     let user = create!(User {
         name: profile.name.as_deref().unwrap_or(email).to_string(),
         email: email,
@@ -87,7 +89,6 @@ pub async fn find_or_create_from_social(profile: &social::User) -> laravel::Resu
     })
     .await?;
 
-    let roles = auth_gates::charter().resolve_default_roles().await?;
     for role in &roles {
         user.assign_role(role).await?;
     }

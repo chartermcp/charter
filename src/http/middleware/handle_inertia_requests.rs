@@ -1,8 +1,9 @@
+use laravel::config::app::Environment;
 use laravel::inertia::{self, Props, props};
 use laravel::prelude::*;
 use serde::Serialize;
 
-use crate::models::User;
+use crate::models::{AccessToken, Resource, Role, User};
 use crate::support::auth_gates;
 
 pub struct HandleInertiaRequests;
@@ -14,6 +15,33 @@ struct SharedUser {
     email: String,
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SharedConsoleResource {
+    name: String,
+    read_only: bool,
+    enabled: bool,
+}
+
+#[derive(Serialize)]
+struct SharedConsoleCounts {
+    resources: usize,
+    roles: u64,
+    users: u64,
+    tokens: u64,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SharedConsole {
+    environment: String,
+    admin_role: String,
+    user_role: String,
+    docs_enabled: bool,
+    resources: Vec<SharedConsoleResource>,
+    counts: SharedConsoleCounts,
+}
+
 impl inertia::Middleware for HandleInertiaRequests {
     async fn share(&self, request: &Request) -> laravel::Result<Props> {
         let charter = auth_gates::charter();
@@ -23,6 +51,15 @@ impl inertia::Middleware for HandleInertiaRequests {
             name: user.name.clone(),
             email: user.email.clone(),
         });
+
+        let console = if request.path().starts_with("/console")
+            && let Some(user) = user.as_ref()
+            && user.has_role(&charter.admin_role).await?
+        {
+            Some(load_console_props(&charter).await?)
+        } else {
+            None
+        };
 
         Ok(props! {
             name => laravel::config().app.name.clone(),
@@ -37,10 +74,56 @@ impl inertia::Middleware for HandleInertiaRequests {
                     Vec::<&str>::new()
                 },
             },
+            console => console,
         })
     }
 
     fn error_page(&self) -> Option<&str> {
         Some("Error")
     }
+}
+
+async fn load_console_props(charter: &crate::config::charter::Charter) -> laravel::Result<SharedConsole> {
+    let now = laravel::now().timestamp();
+    let (mut live_resources, roles_count, users_count, tokens_count) = tokio::try_join!(
+        Resource::all_live(),
+        Role::query().filter(Role::deleted_at.is_null()).count(),
+        User::query().count(),
+        AccessToken::query()
+            .filter(AccessToken::revoked_at.is_null() & AccessToken::expires_at.gt(now))
+            .count(),
+    )?;
+
+    live_resources.sort_by(|left, right| left.name.cmp(&right.name));
+
+    let resources = live_resources
+        .into_iter()
+        .map(|resource| SharedConsoleResource {
+            name: resource.name,
+            read_only: resource.read_only,
+            enabled: resource.enabled,
+        })
+        .collect::<Vec<_>>();
+
+    let environment = match &laravel::config().app.env {
+        Environment::Production => String::from("prod"),
+        Environment::Staging => String::from("staging"),
+        Environment::Local => String::from("local"),
+        Environment::Testing => String::from("test"),
+        other => other.to_string(),
+    };
+
+    Ok(SharedConsole {
+        environment,
+        admin_role: charter.admin_role.clone(),
+        user_role: charter.admin_role.clone(),
+        docs_enabled: !charter.disable_docs,
+        counts: SharedConsoleCounts {
+            resources: resources.len(),
+            roles: roles_count,
+            users: users_count,
+            tokens: tokens_count,
+        },
+        resources,
+    })
 }

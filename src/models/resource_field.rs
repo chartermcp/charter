@@ -15,4 +15,6 @@ pub struct ResourceField {
     pub default_value: Option<Value>,
     pub validations: Option<Value>,
     pub generated_from: Option<Value>,
+    pub section: Option<String>,
+    pub position: Option<i32>,
 }

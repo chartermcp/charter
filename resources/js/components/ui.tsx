@@ -96,11 +96,7 @@ export function Field({
     );
 }
 
-export function PrimaryButton({
-    children,
-    className = '',
-    ...props
-}: React.ButtonHTMLAttributes<HTMLButtonElement>) {
+export function PrimaryButton({ children, className = '', ...props }: React.ButtonHTMLAttributes<HTMLButtonElement>) {
     return (
         <button
             {...props}
@@ -110,5 +106,3 @@ export function PrimaryButton({
         </button>
     );
 }
-
-

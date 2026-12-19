@@ -1,8 +1,9 @@
-use app::models::{Field, Permission, Resource, Role, User};
+use app::models::{AccessToken, Field, LedgerEntry, Permission, Resource, Role, User};
 use app::seeders;
 use app::support::authz::{Action, grants_all_fields, resolve_for_user};
 use laravel::model::create;
 use laravel::testing::prelude::*;
+use laravel::time::ToSpan;
 
 #[laravel::test]
 async fn the_roles_seeder_creates_each_role_once(app: Application) -> laravel::Result<()> {
@@ -123,8 +124,12 @@ async fn the_records_seeder_fills_each_resource_with_owned_and_orphaned_records(
 
     for resource in Resource::all_live().await? {
         let count = laravel::db::table(resource.name.as_str()).count().await?;
-        assert!((20..=30).contains(&count), "{} has {count} records", resource.name);
+        let expected = record_count(&resource.name);
+        assert_eq!(count, expected, "{} has {count} records", resource.name);
+        assert_recent(resource.name.as_str(), "created_at").await?;
     }
+
+    assert_number_fields().await?;
 
     let owner = user.id.to_string();
     let authors = laravel::db::table("articles")
@@ -184,6 +189,159 @@ async fn the_test_user_reads_every_resource_with_all_fields_on_some_and_a_subset
     assert!(some > 0, "the test user reads every field of every resource");
 
     Ok(())
+}
+
+#[laravel::test]
+async fn the_database_seeder_fills_the_console_with_a_ninety_day_history(app: Application) -> laravel::Result<()> {
+    app.seed(seeders::database).await;
+
+    let mut records = 0;
+    for resource in Resource::all_live().await? {
+        records += laravel::db::table(resource.name.as_str()).count().await?;
+    }
+    assert_eq!(records, 3_642);
+
+    assert_eq!(User::query().count().await?, 182);
+    assert_eq!(
+        User::query()
+            .filter(User::email_verified_at.is_not_null())
+            .count()
+            .await?,
+        152
+    );
+
+    let admin = User::query()
+        .filter(User::email.eq("alex@charterapp.dev"))
+        .first_or_fail()
+        .await?;
+    assert!(admin.has_role("admin").await?);
+    assert_eq!(
+        AccessToken::query()
+            .filter(AccessToken::user_id.eq(admin.id) & AccessToken::revoked_at.is_null())
+            .count()
+            .await?,
+        3
+    );
+
+    let now = laravel::now().timestamp();
+    let soon = now.plus(7.days());
+    assert_eq!(AccessToken::query().count().await?, 14);
+    assert_eq!(
+        AccessToken::query()
+            .filter(AccessToken::revoked_at.is_null() & AccessToken::expires_at.gt(now))
+            .count()
+            .await?,
+        9
+    );
+    assert_eq!(
+        AccessToken::query()
+            .filter(
+                AccessToken::revoked_at.is_null() & AccessToken::expires_at.gt(now) & AccessToken::expires_at.le(soon)
+            )
+            .count()
+            .await?,
+        2
+    );
+    assert_eq!(
+        AccessToken::query()
+            .filter(AccessToken::revoked_at.is_not_null())
+            .count()
+            .await?,
+        3
+    );
+    assert_eq!(
+        AccessToken::query()
+            .filter(AccessToken::revoked_at.is_null() & AccessToken::expires_at.le(now))
+            .count()
+            .await?,
+        2
+    );
+
+    assert_eq!(LedgerEntry::query().count().await?, 303);
+    assert_recent("users", "created_at").await?;
+    assert_recent("_tokens", "created_at").await?;
+    assert_recent("_ledger_entries", "occurred_at").await?;
+    assert_number_fields().await?;
+
+    let showcase = laravel::db::default_connection()?
+        .query("SELECT count(*) AS n FROM products WHERE data->>'sku' = 'ELC-1080'")
+        .select_one_as::<CountRow>()
+        .await?
+        .map(|row| row.n)
+        .unwrap_or(0);
+    assert_eq!(showcase, 1, "the showcase product ELC-1080 should be seeded");
+
+    Ok(())
+}
+
+fn record_count(name: &str) -> u64 {
+    match name {
+        "articles" => 624,
+        "products" => 501,
+        "customers" => 705,
+        "orders" => 972,
+        "tickets" => 840,
+        other => panic!("unexpected resource {other}"),
+    }
+}
+
+async fn assert_recent(table: &str, column: &str) -> laravel::Result<()> {
+    let sql = format!(
+        "SELECT count(*) AS n FROM \"{}\" WHERE \"{column}\" > now() OR \"{column}\" < now() - interval '90 days'",
+        table.replace('"', "")
+    );
+    let outside = laravel::db::default_connection()?
+        .query(laravel::db::AssertSqlSafe(sql))
+        .select_one_as::<CountRow>()
+        .await?
+        .map(|row| row.n)
+        .unwrap_or(0);
+
+    assert_eq!(outside, 0, "{table}.{column} has timestamps outside the last 90 days");
+
+    Ok(())
+}
+
+async fn assert_number_fields() -> laravel::Result<()> {
+    for (table, field) in [
+        ("articles", "view_count"),
+        ("products", "price"),
+        ("products", "stock"),
+        ("orders", "total"),
+        ("orders", "discount_percent"),
+        ("tickets", "estimate_hours"),
+    ] {
+        let sql = format!(
+            "SELECT count(*) AS n FROM \"{table}\" \
+             WHERE data ? '{field}' AND jsonb_typeof(data->'{field}') <> 'number'"
+        );
+        let strings = laravel::db::default_connection()?
+            .query(laravel::db::AssertSqlSafe(sql))
+            .select_one_as::<CountRow>()
+            .await?
+            .map(|row| row.n)
+            .unwrap_or(0);
+
+        assert_eq!(strings, 0, "{table}.{field} should be stored as a JSON number");
+    }
+
+    let metadata = laravel::db::default_connection()?
+        .query(
+            "SELECT count(*) AS n FROM products \
+             WHERE data ? 'metadata' AND jsonb_typeof(data->'metadata'->'weight_kg') <> 'number'",
+        )
+        .select_one_as::<CountRow>()
+        .await?
+        .map(|row| row.n)
+        .unwrap_or(0);
+    assert_eq!(metadata, 0, "product metadata.weight_kg should be a JSON number");
+
+    Ok(())
+}
+
+#[derive(laravel::db::FromRow)]
+struct CountRow {
+    n: i64,
 }
 
 fn is_system_column(name: &str) -> bool {

@@ -23,10 +23,33 @@ const LAST_NAMES: [&str; 10] = [
     "Nguyen", "Garcia", "Okafor", "Schmidt", "Rossi", "Tanaka", "Silva", "Khan", "Murphy", "Larsen",
 ];
 const COUNTRIES: [&str; 8] = ["US", "CA", "GB", "DE", "FR", "JP", "BR", "AU"];
+const PRODUCT_NAMES: [&str; 16] = [
+    "Mechanical Keyboard",
+    "Rust in Production",
+    "MCP Architecture",
+    "USB-C Dock",
+    "Strategy Board Game",
+    "Modern PostgreSQL",
+    "Noise-Canceling Headphones",
+    "Cast Iron Skillet",
+    "Portable DAC",
+    "Linen Duvet Cover",
+    "Wooden Train Set",
+    "Ceramic Mug Set",
+    "Standing Desk",
+    "Field Notebook",
+    "Wool Throw",
+    "Travel Adapter",
+];
+const PRODUCT_EDITIONS: [&str; 6] = ["Compact", "Pro", "Max", "Air", "Studio", "SE"];
+const METADATA_COLORS: [&str; 6] = ["sand", "forest", "obsidian", "chalk", "navy", "rust"];
+const WARRANTY_MONTHS: [u8; 3] = [12, 24, 36];
 const VALUE_ATTEMPTS: usize = 25;
 
 /// What a record is generated against.
 pub struct Setting<'a> {
+    /// Resource the record belongs to, so names can follow that catalog.
+    pub resource: &'a str,
     /// The user every user relation on the record points at.
     pub owner: Uuid,
     /// Ids of already seeded records, by resource name, for relations between resources.
@@ -167,6 +190,7 @@ fn text(field: &FieldDef, setting: &Setting<'_>, rng: &mut Rng) -> Value {
 
     let text = match field.name.as_str() {
         "title" | "subject" => capitalize(&words(rng, 3..=6)),
+        "name" if setting.resource == "products" => product_name(setting.index),
         "name" => capitalize(&format!("{} {}", pick(rng, &ADJECTIVES), pick(rng, &NOUNS))),
         "full_name" => format!("{} {}", pick(rng, &FIRST_NAMES), pick(rng, &LAST_NAMES)),
         "email" => format!(
@@ -272,8 +296,20 @@ fn datetime(field: &FieldDef, rng: &mut Rng) -> Value {
 fn document(field: &FieldDef, rng: &mut Rng) -> Value {
     match field.name.as_str() {
         "tags" => json!((0..rng.usize(1..=3)).map(|_| pick(rng, &NOUNS)).collect::<Vec<_>>()),
+        "metadata" => json!({
+            "color": pick(rng, &METADATA_COLORS),
+            "weight_kg": f64::from(rng.u8(1..=80)) / 10.0,
+            "warranty_months": WARRANTY_MONTHS[rng.usize(..WARRANTY_MONTHS.len())],
+        }),
         _ => json!({ "color": pick(rng, &ADJECTIVES), "weight_kg": rng.u8(1..=50) }),
     }
+}
+
+fn product_name(index: usize) -> String {
+    let name = PRODUCT_NAMES[index % PRODUCT_NAMES.len()];
+    let edition = PRODUCT_EDITIONS[(index / PRODUCT_NAMES.len()) % PRODUCT_EDITIONS.len()];
+
+    format!("{name} {edition}")
 }
 
 fn pick<'a>(rng: &mut Rng, items: &[&'a str]) -> &'a str {

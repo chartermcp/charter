@@ -43,6 +43,8 @@ pub fn binding(field: &Field, siblings: &[String], rng: &mut Rng) -> Binding {
         default_value: default_value.filter(|_| !unique),
         validations: (!rules.is_empty()).then_some(Value::Object(rules)),
         generated_from,
+        section: None,
+        position: None,
     }
 }
 

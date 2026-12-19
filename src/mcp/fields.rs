@@ -131,6 +131,10 @@ struct BindingRules {
     /// `{"transform": "slug", "field": "title"}`. Transforms are `slug`, `lowercase`, `uppercase`, `trim`,
     /// `prefix` (needs `prefix`) and `suffix` (needs `suffix`).
     generated_from: Option<Value>,
+    /// Optional editor section/group label for this field on the resource (max 64 characters).
+    section: Option<String>,
+    /// Optional non-negative display order within the resource's editor layout.
+    position: Option<i32>,
 }
 
 impl BindingRules {
@@ -143,6 +147,8 @@ impl BindingRules {
             default_value: self.default_value,
             validations: self.validations,
             generated_from: self.generated_from,
+            section: self.section,
+            position: self.position,
         }
     }
 }
@@ -206,7 +212,7 @@ impl Charter {
         annotations(destructive_hint = false)
     )]
     async fn fields_create(&self, Parameters(input): Parameters<CreateField>) -> CallToolResult {
-        self.run(async {
+        self.run(Box::pin(async {
             let CreateField {
                 definition,
                 resource,
@@ -241,7 +247,7 @@ impl Charter {
             let field = fields::create(definition.into_input()?).await?;
 
             Ok(json!({ "field": to_json(&field)? }))
-        })
+        }))
         .await
     }
 
