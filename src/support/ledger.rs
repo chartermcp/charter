@@ -14,6 +14,7 @@ use crate::models::{AccessToken, Field, LedgerEntry, Permission, Resource, Role,
 
 const ACTOR_KEY: &str = "ledger.actor";
 const SOURCE_KEY: &str = "ledger.source";
+const MUTE_KEY: &str = "ledger.mute";
 const REDACTED: &str = "[redacted]";
 
 /// A model whose writes are recorded in the ledger.
@@ -146,6 +147,15 @@ pub fn source(source: Source) {
     context::add_hidden(SOURCE_KEY, source);
 }
 
+/// Skips later link entries in this request or seed.
+pub fn mute() {
+    context::add_hidden(MUTE_KEY, true);
+}
+
+fn is_muted() -> bool {
+    context::get_hidden::<bool>(MUTE_KEY).unwrap_or(false)
+}
+
 /// Append an entry, attributed to the current actor when there is one.
 pub async fn record(entry: Entry) -> laravel::Result<LedgerEntry> {
     let scope = (!entry.scope.is_empty()).then(|| Value::Object(entry.scope));
@@ -189,6 +199,10 @@ fn str_at<'a>(value: Option<&'a Value>, key: &str) -> Option<&'a str> {
 
 /// Record that `right` was linked to or unlinked from `left`, such as a role assigned to a user.
 pub async fn record_link<L: Ledgered, R: Ledgered>(link: Link, left: &L, right: &R) -> laravel::Result<()> {
+    if is_muted() {
+        return Ok(());
+    }
+
     let entry = Entry::new(format!("{}.{}", L::TYPE, link.verb()))
         .about(left)
         .scoped_to(right)
