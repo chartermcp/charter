@@ -5,8 +5,10 @@ import { CommandPalette } from '../components/console/CommandPalette';
 import { ConsoleSidebar } from '../components/console/ConsoleSidebar';
 import { type BreadcrumbItem, ConsoleTopBar } from '../components/console/ConsoleTopBar';
 import { SidebarContext } from '../components/console/SidebarContext';
-import { CheckIcon, XIcon } from '../components/console/icons';
+import { AlertTriangleIcon, CheckIcon, XIcon } from '../components/console/icons';
 import type { SharedPageProps } from '../types/console';
+
+const LICENSE_NAG_FALLBACK = 'This public host needs a valid CHARTER_LICENSE.';
 
 const SIDEBAR_STORAGE_KEY = 'charter.console.sidebarCollapsed';
 
@@ -24,6 +26,8 @@ export function ConsoleLayout({ title, breadcrumbs, topBarBadge, topBarActions, 
     const flash = page.flash as { toast?: unknown; error?: unknown } | undefined;
     const toastMessage = typeof flash?.toast === 'string' ? flash.toast : null;
     const errorMessage = typeof flash?.error === 'string' ? flash.error : null;
+    const license = page.props.console?.license;
+    const licenseNagMessage = license?.nag ? license.message?.trim() || LICENSE_NAG_FALLBACK : null;
 
     const [collapsed, setCollapsed] = useState<boolean>(() => {
         if (typeof window === 'undefined') {
@@ -78,6 +82,18 @@ export function ConsoleLayout({ title, breadcrumbs, topBarBadge, topBarActions, 
                     }`}
                 >
                     <ConsoleTopBar breadcrumbs={breadcrumbs} badge={topBarBadge} actions={topBarActions} />
+
+                    {licenseNagMessage && (
+                        <div
+                            role="status"
+                            className="border-b border-warning/35 bg-warning/10 px-6 py-2.5 text-[13.5px] text-foreground"
+                        >
+                            <div className="flex items-center gap-2">
+                                <AlertTriangleIcon className="size-4 shrink-0 text-warning" />
+                                <span>{licenseNagMessage}</span>
+                            </div>
+                        </div>
+                    )}
 
                     {rightRail ? (
                         <div className="flex flex-1 flex-col lg:flex-row">

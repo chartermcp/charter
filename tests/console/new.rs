@@ -161,6 +161,10 @@ async fn copying_the_example_env_writes_an_application_key(app: Application) -> 
         env.lines()
             .any(|line| line.starts_with("APP_KEY=base64:") && line.len() > "APP_KEY=base64:".len())
     );
+    assert!(
+        env.lines()
+            .any(|line| line.starts_with("CHARTER_LICENSE=base64:") && line.len() > "CHARTER_LICENSE=base64:".len())
+    );
     assert_eq!(
         std::fs::read_to_string(directory.path().join(".env.example")).unwrap(),
         "APP_NAME=Custom\nAPP_KEY=\n"
@@ -185,8 +189,10 @@ async fn a_missing_example_env_is_written_before_the_copy(app: Application) -> l
     let env = std::fs::read_to_string(directory.path().join(".env")).unwrap();
     assert!(example.contains("APP_NAME=Charter"));
     assert!(example.lines().any(|line| line.trim() == "APP_KEY="));
+    assert!(example.lines().any(|line| line.trim() == "CHARTER_LICENSE="));
     assert!(env.contains("APP_NAME=Charter"));
     assert!(env.lines().any(|line| line.starts_with("APP_KEY=base64:")));
+    assert!(env.lines().any(|line| line.starts_with("CHARTER_LICENSE=base64:")));
 
     Ok(())
 }

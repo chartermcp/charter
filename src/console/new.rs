@@ -138,13 +138,19 @@ async fn copy_env(directory: &Path) -> laravel::Result<()> {
         ))
     })?;
 
-    write_file(&directory.join(".env"), &fill_empty_app_key(&contents)).await
+    write_file(&directory.join(".env"), &fill_empty_secrets(&contents)).await
 }
 
-/// Replace a blank `APP_KEY=` with a generated key. A key that is already set stays put.
-fn fill_empty_app_key(contents: &str) -> String {
-    let has_assignment = contents.lines().any(|line| line.trim().starts_with("APP_KEY="));
-    let has_empty = contents.lines().any(|line| line.trim() == "APP_KEY=");
+/// Fill blank `APP_KEY` and `CHARTER_LICENSE` values. Keys that are already set stay put.
+fn fill_empty_secrets(contents: &str) -> String {
+    let contents = fill_empty_assignment(contents, "APP_KEY");
+    fill_empty_assignment(&contents, "CHARTER_LICENSE")
+}
+
+fn fill_empty_assignment(contents: &str, name: &str) -> String {
+    let prefix = format!("{name}=");
+    let has_assignment = contents.lines().any(|line| line.trim().starts_with(&prefix));
+    let has_empty = contents.lines().any(|line| line.trim() == prefix);
     if has_assignment && !has_empty {
         return contents.to_string();
     }
@@ -154,9 +160,9 @@ fn fill_empty_app_key(contents: &str) -> String {
     let mut lines: Vec<String> = contents
         .lines()
         .map(|line| {
-            if !wrote && line.trim() == "APP_KEY=" {
+            if !wrote && line.trim() == prefix {
                 wrote = true;
-                format!("APP_KEY={key}")
+                format!("{name}={key}")
             } else {
                 line.to_string()
             }
@@ -164,7 +170,7 @@ fn fill_empty_app_key(contents: &str) -> String {
         .collect();
 
     if !wrote {
-        lines.insert(0, format!("APP_KEY={key}"));
+        lines.insert(0, format!("{name}={key}"));
     }
 
     let mut text = lines.join("\n");

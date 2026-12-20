@@ -83,6 +83,14 @@ pub struct Charter {
     /// How users authenticate: `password` (email/password) or `sso` (social providers).
     #[env("CHARTER_AUTH_MODE", default = "password")]
     pub auth_mode: String,
+
+    /// Opaque license token generated like `APP_KEY`. Not used for encryption.
+    #[env("CHARTER_LICENSE")]
+    pub license: Option<String>,
+
+    /// Supporting-site endpoint that reports whether `CHARTER_LICENSE` is valid for a host.
+    #[env("CHARTER_LICENSE_VERIFY_URL", default = "https://chartermcp.com/api/licenses/verify")]
+    pub license_verify_url: String,
 }
 
 impl Charter {
@@ -102,6 +110,11 @@ impl Charter {
 
     pub fn allows_signup(&self) -> bool {
         self.allow_signup
+    }
+
+    /// Trimmed `CHARTER_LICENSE`, or `None` when unset or blank.
+    pub fn license_token(&self) -> Option<&str> {
+        self.license.as_deref().map(str::trim).filter(|token| !token.is_empty())
     }
 
     /// Trimmed `CHARTER_DEFAULT_ROLE` name, or `None` when unset or blank.

@@ -30,7 +30,7 @@ The records seeder skips a resource table that already has rows. Use `migrate:fr
 Login for console shots:
 
 - Name: `Alex Rivera`
-- Email: `alex@charterapp.dev`
+- Email: `alex@chartermcp.com`
 - Password: `password123`
 
 The showcase product is SKU `ELC-1080`, name `Mechanical Keyboard Compact`. Look up its id after seeding; do not hard-code a UUID.

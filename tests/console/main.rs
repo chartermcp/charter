@@ -2,6 +2,7 @@ mod cli_errors;
 mod config;
 mod fields;
 mod ledger;
+mod license;
 mod mcp;
 mod new;
 mod permissions;

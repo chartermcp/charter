@@ -211,7 +211,7 @@ async fn the_database_seeder_fills_the_console_with_a_ninety_day_history(app: Ap
     );
 
     let admin = User::query()
-        .filter(User::email.eq("alex@charterapp.dev"))
+        .filter(User::email.eq("alex@chartermcp.com"))
         .first_or_fail()
         .await?;
     assert!(admin.has_role("admin").await?);

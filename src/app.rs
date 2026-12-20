@@ -6,7 +6,7 @@ use laravel::{Application, inertia, model};
 
 use crate::http::middleware::{HandleInertiaRequests, example_middleware};
 use crate::models::User;
-use crate::providers::AutoMigrateServiceProvider;
+use crate::providers::{AutoMigrateServiceProvider, LicenseServiceProvider};
 use crate::routes;
 use crate::support::ledger;
 use crate::support::registry::{self, Registry};
@@ -17,6 +17,7 @@ pub fn configure() -> ApplicationBuilder {
     Application::configure()
         .with_providers(|providers| {
             providers.add(AutoMigrateServiceProvider);
+            providers.add(LicenseServiceProvider);
         })
         .with_schema(laravel::db::schema!("database/schema"))
         .with_migrations(migrations())

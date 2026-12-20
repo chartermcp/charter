@@ -10,7 +10,7 @@ exhaustive `const fn` matches with no wildcard arm, so nobody can add a variant 
 deciding both. A test asserts every variant has a row in this file.
 
 The marketing-site overview of REST, CLI, and MCP shapes is
-[Errors](https://charterapp.dev/docs/errors/).
+[Errors](https://chartermcp.com/docs/errors/).
 
 ## Reading an error
 
