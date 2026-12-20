@@ -5,6 +5,7 @@ use serde::Serialize;
 
 use crate::models::{AccessToken, Resource, Role, User};
 use crate::support::auth_gates;
+use crate::support::license::{self, LicenseReport};
 
 pub struct HandleInertiaRequests;
 
@@ -33,6 +34,15 @@ struct SharedConsoleCounts {
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
+struct SharedLicense {
+    status: license::LicenseStatus,
+    nag: bool,
+    message: Option<String>,
+    host: Option<String>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 struct SharedConsole {
     environment: String,
     admin_role: String,
@@ -40,6 +50,7 @@ struct SharedConsole {
     docs_enabled: bool,
     resources: Vec<SharedConsoleResource>,
     counts: SharedConsoleCounts,
+    license: SharedLicense,
 }
 
 impl inertia::Middleware for HandleInertiaRequests {
@@ -56,7 +67,8 @@ impl inertia::Middleware for HandleInertiaRequests {
             && let Some(user) = user.as_ref()
             && user.has_role(&charter.admin_role).await?
         {
-            Some(load_console_props(&charter).await?)
+            let host = request.host();
+            Some(load_console_props(&charter, &host).await?)
         } else {
             None
         };
@@ -83,7 +95,7 @@ impl inertia::Middleware for HandleInertiaRequests {
     }
 }
 
-async fn load_console_props(charter: &crate::config::charter::Charter) -> laravel::Result<SharedConsole> {
+async fn load_console_props(charter: &crate::config::charter::Charter, host: &str) -> laravel::Result<SharedConsole> {
     let now = laravel::now().timestamp();
     let (mut live_resources, roles_count, users_count, tokens_count) = tokio::try_join!(
         Resource::all_live(),
@@ -125,5 +137,15 @@ async fn load_console_props(charter: &crate::config::charter::Charter) -> larave
             tokens: tokens_count,
         },
         resources,
+        license: shared_license(license::report_for_host(host).await),
     })
+}
+
+fn shared_license(report: LicenseReport) -> SharedLicense {
+    SharedLicense {
+        status: report.status,
+        nag: report.nag,
+        message: report.message,
+        host: report.host,
+    }
 }

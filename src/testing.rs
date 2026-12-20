@@ -11,6 +11,9 @@ pub fn configure() -> ApplicationBuilder {
         .for_testing(env!("CARGO_MANIFEST_DIR"))
         .with_envs([
             ("APP_ENV", "testing"),
+            // Keep the suite on a private host even if a developer `.env` points APP_URL elsewhere.
+            ("APP_URL", "http://localhost:8000"),
+            ("CHARTER_BASE_URL", ""),
             ("APP_DEBUG", "true"),
             ("BCRYPT_ROUNDS", "4"),
             ("BROADCAST_CONNECTION", "discard"),

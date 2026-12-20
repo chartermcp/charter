@@ -3,6 +3,7 @@ pub(crate) mod error;
 mod fields;
 mod inspire;
 mod ledger;
+mod license;
 mod mcp;
 mod new;
 mod permissions;

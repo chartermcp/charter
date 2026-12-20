@@ -12,7 +12,7 @@ const VERIFIED_COUNT: u64 = 152;
 const HISTORY_SECONDS: u32 = 90 * 24 * 3600;
 const PASSWORD: &str = "password123";
 
-pub(super) const ADMIN_EMAIL: &str = "alex@charterapp.dev";
+pub(super) const ADMIN_EMAIL: &str = "alex@chartermcp.com";
 const ADMIN_NAME: &str = "Alex Rivera";
 
 const FIRST_NAMES: [&str; 16] = [
@@ -29,7 +29,7 @@ const DOMAINS: [&str; 6] = [
     "veridian.app",
     "fieldwork.co",
     "solstice.dev",
-    "charterapp.dev",
+    "chartermcp.com",
 ];
 const ROLE_CYCLE: [&str; 8] = ["user", "user", "editor", "viewer", "user", "editor", "viewer", "admin"];
 

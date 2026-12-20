@@ -231,6 +231,30 @@ Pass the pieces you already know on the create and grant tools, instead of one c
 | `CHARTER_TOKEN_KEY` | derived from `APP_KEY` | 32-byte hex key that signs access tokens |
 | `CHARTER_REGISTRY_TTL` | `30` | How long a process trusts its snapshot of resources, fields and permissions |
 | `CHARTER_AUTO_MIGRATE` | `true` | Run pending migrations on boot, including for `mcp:stdio` |
+| `CHARTER_LICENSE` | unset | Opaque license token generated like `APP_KEY`. Required on public hosts; private and local hosts may omit it. Charter keeps serving when unlicensed and warns in logs and the console |
+| `CHARTER_LICENSE_VERIFY_URL` | `https://chartermcp.com/api/licenses/verify` | Supporting-site endpoint that reports whether `CHARTER_LICENSE` is valid for the current host |
+
+## License
+
+`charter new` writes a random `CHARTER_LICENSE` with the same generator as `APP_KEY`. The value is an opaque token, not an encryption key. Private hosts skip the remote check: `localhost`, IP addresses, single-label names, development TLDs such as `.test`, development subdomains such as `staging`, and preview hosts such as `*.ngrok.io`. A nonstandard port does not make a host private. `APP_ENV=testing` stays quiet while the deployment host is private.
+
+On a public host, Charter `POST`s JSON to `CHARTER_LICENSE_VERIFY_URL`:
+
+| Field | Meaning |
+| --- | --- |
+| `license` | Current `CHARTER_LICENSE` |
+| `host` | Public hostname being served |
+| `version` | Charter version |
+
+The response JSON is:
+
+| Field | Meaning |
+| --- | --- |
+| `valid` | Whether the token is licensed for this host |
+| `licensed_host` | Host currently bound to the key, if any |
+| `reason` | `ok`, `unknown`, `unlicensed`, or `wrong_host` |
+
+A successful result is cached for one hour. If a later refresh fails, Charter keeps the last successful result and does not nag. Subdomains of a licensed host count as a match. An unlicensed public host still serves REST, MCP, docs, and the console; operators see a log warning and a console banner. `charter license:status` prints the host class, cached result, and last check time.
 
 ## Telemetry
 

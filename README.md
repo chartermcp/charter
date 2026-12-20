@@ -6,7 +6,7 @@ It is for teams that need a stable API and want AI to speed up the backend behin
 
 ![Charter console showing a typed resource record editor and live JSON:API request preview](docs/screenshots/promo-3d-transparent.png)
 
-> **Status: 1.0.0-alpha.6.** This is the first public alpha. The config format, the REST and MCP surfaces, and the CLI may still change before 1.0.0. Install notes: [charterapp.dev/docs/install](https://charterapp.dev/docs/install/).
+> **Status: 1.0.0-alpha.6.** This is the first public alpha. The config format, the REST and MCP surfaces, and the CLI may still change before 1.0.0. Install notes: [chartermcp.com/docs/install](https://chartermcp.com/docs/install/).
 
 ## Install
 
@@ -15,7 +15,7 @@ A static binary for Linux and macOS, or the container image. There is no Windows
 Install script:
 
 ```sh
-curl -fsSL https://charterapp.dev/install.sh | sh
+curl -fsSL https://chartermcp.com/install.sh | sh
 ```
 
 Homebrew:
@@ -36,7 +36,7 @@ The install script checks the download against the `SHA256SUMS` for that release
 charter --version
 ```
 
-Homebrew stays on `brew upgrade --cask charter`. Pull the container again to upgrade it. Platforms, checksums, and version pins are on the [install page](https://charterapp.dev/docs/install/).
+Homebrew stays on `brew upgrade --cask charter`. Pull the container again to upgrade it. Platforms, checksums, and version pins are on the [install page](https://chartermcp.com/docs/install/).
 
 ## Run
 
@@ -61,11 +61,11 @@ Import a schema. The preview writes nothing until `--apply`:
 charter config:import --path ./charter.toml --apply
 ```
 
-`charter mcp:instructions` prints the command that registers the MCP server with an agent CLI on your `PATH`. The longer walkthrough is the [quickstart](https://charterapp.dev/docs/quickstart/).
+`charter mcp:instructions` prints the command that registers the MCP server with an agent CLI on your `PATH`. The longer walkthrough is the [quickstart](https://chartermcp.com/docs/quickstart/).
 
 ## Docs
 
-Product docs: [charterapp.dev/docs](https://charterapp.dev/docs). Docs for an API you define are served by the runtime at `/docs`.
+Product docs: [chartermcp.com/docs](https://chartermcp.com/docs). Docs for an API you define are served by the runtime at `/docs`.
 
 - [docs/mcp.md](docs/mcp.md) — stdio and HTTP MCP
 - [docs/cli-errors.md](docs/cli-errors.md) — CLI error codes and exit statuses

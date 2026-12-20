@@ -17,6 +17,15 @@ export interface ConsoleCounts {
     tokens: number;
 }
 
+export type ConsoleLicenseStatus = 'licensed' | 'local' | 'missing' | 'unlicensed' | 'wrongHost' | 'unverified';
+
+export interface ConsoleLicenseProps {
+    status: ConsoleLicenseStatus;
+    nag: boolean;
+    message: string | null;
+    host: string | null;
+}
+
 export interface ConsoleSharedProps {
     environment: string;
     adminRole: string;
@@ -24,6 +33,7 @@ export interface ConsoleSharedProps {
     docsEnabled: boolean;
     resources: ResourceSummary[];
     counts: ConsoleCounts;
+    license: ConsoleLicenseProps | null;
 }
 
 export interface SharedPageProps {
