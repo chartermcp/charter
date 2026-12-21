@@ -48,21 +48,24 @@ async fn docs_index_renders() {
     world.serve().await;
 
     // Act
-    // The e2e serve cwd has no `resources/views`, so ask for the Inertia JSON document.
-    let response = world
-        .http()
-        .get("/docs")
-        .header("X-Inertia", "true")
-        .send()
-        .await
-        .expect("GET /docs");
+    let response = world.http().get("/docs").send().await.expect("GET /docs");
     let status = response.status();
+    let content_type = response
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or("")
+        .to_owned();
     let body = response.text().await.expect("docs body");
 
     // Assert
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(
-        body.contains("docs/Index"),
+        content_type.contains("text/html"),
+        "GET /docs should return HTML, got {content_type}: {body}"
+    );
+    assert!(
+        body.contains("<!DOCTYPE html>") && body.contains(r"docs\/Index"),
         "GET /docs should render the docs index, got {body}"
     );
 }
