@@ -116,6 +116,26 @@ async fn declining_creation_leaves_the_database_unchanged(app: Application) -> l
 }
 
 #[laravel::test]
+async fn creating_rejects_a_duplicate_cli_name(app: Application) -> laravel::Result<()> {
+    Resource::factory()
+        .state(|resource, _| resource.name("posts"))
+        .create()
+        .await?;
+    let events = event::fake();
+
+    let result = app.command("resources:create posts true Again false false").await;
+
+    result
+        .assert_failed()
+        .assert_error_output_contains("a resource named `posts` already exists");
+
+    app.assert_database_count("_resources", 1).await;
+    events.assert_nothing_dispatched();
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn creating_rejects_an_invalid_cli_name(app: Application) -> laravel::Result<()> {
     // Arrange
     let events = event::fake();

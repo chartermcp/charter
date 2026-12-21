@@ -1,7 +1,7 @@
 use laravel::console::{Console, command};
 
 use crate::actions::resources::{self, NewResource};
-use crate::console::error;
+use crate::console::error::{self, CliError, Code};
 use crate::support::names;
 
 use super::yes_no;
@@ -31,6 +31,16 @@ pub async fn create_resource(
                     .await?
             }
         };
+
+        let stored_name = names::normalize_identifier(&name);
+        if resources::name_is_taken(&stored_name).await? {
+            return Err(CliError::new(
+                Code::DbConflict,
+                format!("a resource named `{stored_name}` already exists"),
+            )
+            .next_step("Choose another name, or view the existing record.")
+            .into());
+        }
 
         let enabled = match enabled {
             Some(enabled) => enabled,

@@ -83,6 +83,17 @@ cargo clippy --all-targets -- -D warnings
 cargo test
 ```
 
+End-to-end tests live in `tests/e2e` and also need Postgres. They run as part of `cargo test`. Filter them with `cargo test --test e2e`. Each test creates its own database, so the `DATABASE_URL` user must be allowed to `CREATE DATABASE`.
+
+Console browser tests live in `tests/e2e/console` and use Playwright. They need Postgres, a built frontend, and Chromium:
+
+```sh
+npx playwright install chromium
+npm run test:e2e:console
+```
+
+That script builds assets, compiles `charter`, then runs the browser suite. Filter with `npx playwright test --config tests/e2e/console/playwright.config.ts -g 'guest'`.
+
 Frontend changes also need Node.js 24 (other versions accepted by the `engines` field in `package.json` work too):
 
 ```sh
