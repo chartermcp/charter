@@ -94,6 +94,7 @@ npm run test:e2e:console
 
 That script builds assets, compiles `charter`, then runs the browser suite. Filter with `npx playwright test --config tests/e2e/console/playwright.config.ts -g 'guest'`.
 
+CI runs on pull requests and on pushes to `main` and `develop`. The Rust job runs `cargo test`, which includes `tests/e2e`. A separate console e2e job installs Chromium and runs `npm run test:e2e:console` against Postgres.
 
 Frontend changes also need Node.js 24 (other versions accepted by the `engines` field in `package.json` work too):
 
