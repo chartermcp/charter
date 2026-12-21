@@ -149,8 +149,8 @@ error[db.conflict]: role `editor` already exists
     1. Choose another name, or view the existing record.
 ```
 
-Also seen for taken emails (`users:create`), duplicate fields, permissions, and “already
-attached” field bindings.
+Also seen for taken emails (`users:create`), duplicate resources (`resources:create`),
+fields, permissions, and “already attached” field bindings.
 
 ### `registry.*`
 
@@ -368,7 +368,7 @@ error[runtime.internal]: could not start the MCP server: address already in use
 | `args.confirmation_required` | 6 | `config:import --apply --prune` without `--yes` |
 | `config.invalid_file` | 5 | `--path schema.yaml` |
 | `db.connect_failed` | 5 | Missing `.env` / unreachable Postgres on boot |
-| `db.conflict` | 4 | Creating a role/field/user that already exists |
+| `db.conflict` | 4 | Creating a role/resource/field/user that already exists |
 | `registry.invalid` | 1 | Malformed email, bad slug, invalid time filter |
 | `registry.not_found` | 3 | Field not attached to the named resource |
 | `registry.bound` | 1 | Delete refused while bindings remain |
