@@ -208,6 +208,9 @@ pub struct ListQuery {
 }
 
 /// The attributes a response carries: the `fields` parameter narrowed to what the caller may read.
+///
+/// `id`, `created_at` and `updated_at` may be named. They stay on every record and are not
+/// selected as attributes, so `fields=id` still returns `data.id` with no custom attributes.
 pub fn projection(
     raw: Option<&str>,
     resource: &ResourceDef,
@@ -221,6 +224,10 @@ pub fn projection(
     let mut chosen = Vec::new();
 
     for name in raw.split(',').map(str::trim).filter(|name| !name.is_empty()) {
+        if SystemColumn::parse(name).is_some() {
+            continue;
+        }
+
         if !readable.iter().any(|field| field == name) || resource.field(name).is_none() {
             errors.push(not_readable("fields", name, readable));
         } else if !chosen.iter().any(|field| field == name) {

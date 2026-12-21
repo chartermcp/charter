@@ -95,12 +95,26 @@ async fn sorting_paging_and_projection(app: Application) -> laravel::Result<()> 
     } }));
     assert_eq!(titles(&page), vec!["bravo", "alpha"]);
 
-    app.get("/v1/posts?fields=title&_sort=title&_limit=1")
+    let projected = app
+        .get("/v1/posts?fields=title&_sort=title&_limit=1")
         .token(&token)
-        .await
+        .await;
+
+    projected
         .assert_ok()
         .assert_json_path("data.0.attributes.title", "alpha")
         .assert_json_missing_path("data.0.attributes.views");
+    assert!(projected.json()["data"][0]["id"].as_str().is_some());
+    assert!(
+        projected.json()["data"][0]["attributes"]["created_at"]
+            .as_str()
+            .is_some()
+    );
+    assert!(
+        projected.json()["data"][0]["attributes"]["updated_at"]
+            .as_str()
+            .is_some()
+    );
 
     app.get("/v1/posts?_sort=body")
         .token(&token)
@@ -123,6 +137,78 @@ async fn sorting_paging_and_projection(app: Application) -> laravel::Result<()> 
         .token(&token)
         .await
         .assert_bad_request();
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn system_columns_stay_visible_and_fields_accepts_them(app: Application) -> laravel::Result<()> {
+    let api = posts(&app, &[(Action::Read, &["title"]), (Action::Create, ALL)]).await?;
+
+    app.post("/v1/posts")
+        .token(&api.token)
+        .json(json!({ "data": { "type": "posts", "attributes": { "title": "alpha", "body": "secret" } } }))
+        .await
+        .assert_created();
+
+    let listed = app.get("/v1/posts").token(&api.token).await;
+    listed
+        .assert_ok()
+        .assert_json_path("data.0.attributes.title", "alpha")
+        .assert_json_missing_path("data.0.attributes.body");
+    let id = listed.json()["data"][0]["id"].as_str().expect("id").to_string();
+    assert!(listed.json()["data"][0]["attributes"]["created_at"].as_str().is_some());
+    assert!(listed.json()["data"][0]["attributes"]["updated_at"].as_str().is_some());
+
+    for query in [
+        "fields=id",
+        "fields=created_at",
+        "fields=updated_at",
+        "fields=id,created_at",
+    ] {
+        let response = app.get(format!("/v1/posts?{query}")).token(&api.token).await;
+
+        response
+            .assert_ok()
+            .assert_json_path("data.0.id", id.as_str())
+            .assert_json_missing_path("data.0.attributes.title")
+            .assert_json_missing_path("data.0.attributes.id");
+        assert!(
+            response.json()["data"][0]["attributes"]["created_at"]
+                .as_str()
+                .is_some(),
+            "{query} should keep created_at"
+        );
+        assert!(
+            response.json()["data"][0]["attributes"]["updated_at"]
+                .as_str()
+                .is_some(),
+            "{query} should keep updated_at"
+        );
+    }
+
+    app.get("/v1/posts?fields=id,title")
+        .token(&api.token)
+        .await
+        .assert_ok()
+        .assert_json_path("data.0.id", id.as_str())
+        .assert_json_path("data.0.attributes.title", "alpha");
+
+    app.get(format!("/v1/posts/{id}?fields=created_at"))
+        .token(&api.token)
+        .await
+        .assert_ok()
+        .assert_json_path("data.id", id.as_str())
+        .assert_json_missing_path("data.attributes.title");
+
+    app.get("/v1/posts?fields=body")
+        .token(&api.token)
+        .await
+        .assert_forbidden();
+    app.get("/v1/posts?fields=nope")
+        .token(&api.token)
+        .await
+        .assert_forbidden();
 
     Ok(())
 }

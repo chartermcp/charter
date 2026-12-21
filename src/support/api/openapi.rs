@@ -1193,9 +1193,11 @@ pub(crate) fn fields_parameter(resource: &ResourceDef) -> Value {
         .collect::<Vec<_>>()
         .join(", ");
     let description = if names.is_empty() {
-        "Comma-separated field names. This resource has no bound fields.".to_string()
+        "Comma-separated field names. This resource has no bound fields. `id`, `created_at` and `updated_at` may be named and are always returned.".to_string()
     } else {
-        format!("Comma-separated subset of {names}. Defaults to every bound field.")
+        format!(
+            "Comma-separated subset of {names}. Defaults to every bound field. `id`, `created_at` and `updated_at` may be named and are always returned."
+        )
     };
 
     json!({

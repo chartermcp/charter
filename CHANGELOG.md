@@ -8,6 +8,10 @@ Before 1.0.0 there is no compatibility promise between releases.
 
 ## [Unreleased]
 
+### Fixed
+
+- HTML routes such as `/docs`, `/login`, and `/console` render when the `charter` binary starts outside a source tree. Views and built frontend assets are packed into the binary and unpacked when the current directory has no `resources/views`.
+
 ### Added
 
 - Added `charter new`. It asks before it writes `compose.yaml`, runs `git init`, copies `.env.example` to `.env`, and starts Postgres. Pass a path to prepare another directory.
@@ -45,6 +49,10 @@ Before 1.0.0 there is no compatibility promise between releases.
 - Removed `charter license set`, `charter license refresh`, and `CHARTER_LICENSE_KEY`.
 - Removed binding `uniqueWith`.
 - Removed the TLS listener and the `/healthz` check.
+
+### Fixed
+
+- `fields=` accepts `id`, `created_at`, and `updated_at`. Records always include those system columns, even when a role's read fields omit them.
 
 ### Security
 
