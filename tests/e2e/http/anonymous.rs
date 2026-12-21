@@ -3,9 +3,7 @@ use serde_json::json;
 
 use crate::support::World;
 
-use super::helpers::{
-    document, error_code, expect_status, grant_public_page_read, imported, record_path, titles, user_token,
-};
+use super::helpers::{document, error_code, expect_status, imported, record_path, titles, user_token};
 
 async fn create_page(world: &World, token: &str, title: &str, slug: &str, published: bool) {
     let response = world
@@ -31,7 +29,6 @@ async fn create_page(world: &World, token: &str, title: &str, slug: &str, publis
 async fn anonymous_callers_read_published_pages() {
     // Arrange
     let world = imported().await;
-    grant_public_page_read(&world).await;
     let (_admin, token) = user_token(&world, &["admin"]).await;
     world.serve().await;
     create_page(&world, &token, "Welcome", "welcome", true).await;
@@ -59,7 +56,6 @@ async fn anonymous_callers_read_published_pages() {
 async fn anonymous_callers_cannot_write_pages() {
     // Arrange
     let world = imported().await;
-    grant_public_page_read(&world).await;
     world.serve().await;
 
     // Act
@@ -83,7 +79,6 @@ async fn anonymous_callers_cannot_write_pages() {
 async fn unpublished_pages_are_hidden_from_anonymous_readers() {
     // Arrange
     let world = imported().await;
-    grant_public_page_read(&world).await;
     let (_admin, token) = user_token(&world, &["admin"]).await;
     world.serve().await;
     let created = world

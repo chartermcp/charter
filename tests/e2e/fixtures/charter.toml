@@ -1,0 +1,195 @@
+# Black-box e2e fixture. Import with `config:import --path … --apply`.
+# Roles are created from permission entries: admin, editor, viewer, author, public.
+
+[[fields]]
+name = "title"
+type = "string"
+displayName = "Title"
+
+[[fields]]
+name = "body"
+type = "text"
+displayName = "Body"
+
+[[fields]]
+name = "status"
+type = "enum"
+enumValues = ["draft", "published"]
+
+[[fields]]
+name = "published"
+type = "boolean"
+
+[[fields]]
+name = "author_id"
+type = "relation"
+relations = { resource = "auth_users", type = "many-to-one", name = "author" }
+
+[[fields]]
+name = "slug"
+type = "string"
+displayName = "Slug"
+
+[[resources]]
+name = "posts"
+description = "Blog posts"
+enabled = true
+readOnly = false
+allowAnonymousAccess = false
+fields = [
+  { field = "title", required = true, sortable = true, searchable = true, validations = { max_length = 200 } },
+  { field = "body", required = true },
+  { field = "status", defaultValue = "draft", sortable = true },
+  { field = "published", defaultValue = false, sortable = true },
+  { field = "author_id", required = true },
+]
+
+[[resources]]
+name = "pages"
+description = "Public pages"
+enabled = true
+readOnly = false
+allowAnonymousAccess = true
+fields = [
+  { field = "title", required = true, sortable = true },
+  { field = "slug", required = true, unique = true },
+  { field = "body" },
+  { field = "published", defaultValue = false },
+]
+
+# admin: full access to posts and pages
+[[permissions]]
+resourceName = "posts"
+role = "admin"
+action = "create"
+fields = ["id", "title", "body", "status", "published", "author_id", "created_at", "updated_at"]
+
+[[permissions]]
+resourceName = "posts"
+role = "admin"
+action = "read"
+fields = ["id", "title", "body", "status", "published", "author_id", "created_at", "updated_at"]
+
+[[permissions]]
+resourceName = "posts"
+role = "admin"
+action = "update"
+fields = ["title", "body", "status", "published", "author_id"]
+
+[[permissions]]
+resourceName = "posts"
+role = "admin"
+action = "delete"
+fields = []
+
+[[permissions]]
+resourceName = "pages"
+role = "admin"
+action = "create"
+fields = ["id", "title", "slug", "body", "published"]
+
+[[permissions]]
+resourceName = "pages"
+role = "admin"
+action = "read"
+fields = ["id", "title", "slug", "body", "published"]
+
+[[permissions]]
+resourceName = "pages"
+role = "admin"
+action = "update"
+fields = ["title", "slug", "body", "published"]
+
+[[permissions]]
+resourceName = "pages"
+role = "admin"
+action = "delete"
+fields = []
+
+# editor: read and write posts, cannot delete; pages read/update
+[[permissions]]
+resourceName = "posts"
+role = "editor"
+action = "create"
+fields = ["title", "body", "status", "published", "author_id"]
+
+[[permissions]]
+resourceName = "posts"
+role = "editor"
+action = "read"
+fields = ["id", "title", "body", "status", "published", "author_id", "created_at", "updated_at"]
+
+[[permissions]]
+resourceName = "posts"
+role = "editor"
+action = "update"
+fields = ["title", "body", "status", "published"]
+
+[[permissions]]
+resourceName = "pages"
+role = "editor"
+action = "read"
+fields = ["id", "title", "slug", "body", "published"]
+
+[[permissions]]
+resourceName = "pages"
+role = "editor"
+action = "update"
+fields = ["title", "body", "published"]
+
+# viewer: read published posts with a reduced field list
+[[permissions]]
+resourceName = "posts"
+role = "viewer"
+action = "read"
+fields = ["id", "title", "status"]
+filters = [{ field = "published", operator = "eq", value = true }]
+
+[[permissions]]
+resourceName = "pages"
+role = "viewer"
+action = "read"
+fields = ["id", "title", "slug"]
+filters = [{ field = "published", operator = "eq", value = true }]
+
+# author: own posts only; create checks stamp author_id and keep drafts unpublished
+[[permissions]]
+resourceName = "posts"
+role = "author"
+action = "create"
+fields = ["title", "body", "status", "published", "author_id"]
+checks = [
+  { field = "author_id", operator = "eq", claim = "id" },
+  { field = "published", operator = "eq", value = false },
+  { field = "status", operator = "in", values = ["draft"] },
+]
+
+[[permissions]]
+resourceName = "posts"
+role = "author"
+action = "read"
+fields = ["id", "title", "body", "status", "published", "author_id"]
+filters = [{ field = "author_id", operator = "eq", claim = "id" }]
+
+[[permissions]]
+resourceName = "posts"
+role = "author"
+action = "update"
+fields = ["title", "body"]
+filters = [{ field = "author_id", operator = "eq", claim = "id" }]
+checks = [{ field = "author_id", operator = "eq", claim = "id" }]
+
+[[permissions]]
+resourceName = "posts"
+role = "author"
+action = "delete"
+fields = []
+filters = [{ field = "author_id", operator = "eq", claim = "id" }]
+
+# unauthenticated callers hold the public role; published pages are readable
+[[permissions]]
+resourceName = "pages"
+role = "public"
+action = "read"
+fields = ["id", "title", "slug", "body"]
+filters = [{ field = "published", operator = "eq", value = true }]

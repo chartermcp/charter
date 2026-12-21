@@ -146,34 +146,6 @@ pub async fn cli_n(world: &World, args: impl IntoIterator<Item = impl AsRef<str>
     world.cli_with(Cli::new(args).no_interaction()).await.assert_success();
 }
 
-/// Grant the `public` role published-page read, matching anonymous HTTP callers.
-pub async fn grant_public_page_read(world: &World) {
-    cli_n(world, ["roles:create", "public", "Anonymous page readers"]).await;
-
-    let roles = world.cli(["roles:list"]).await;
-    roles.assert_success();
-    let role_id = id_from_list(&roles.stdout, "public");
-
-    let resources = world.cli(["resources:list"]).await;
-    resources.assert_success();
-    let pages_id = id_from_list(&resources.stdout, "pages");
-
-    cli_n(
-        world,
-        [
-            "permissions:create",
-            &role_id,
-            &pages_id,
-            "read",
-            "id,title,slug,body",
-            r#"[{"field":"published","operator":"eq","value":true}]"#,
-            "[]",
-            "Anonymous published pages",
-        ],
-    )
-    .await;
-}
-
 /// Disable `posts` through the CLI. Confirm defaults to no, so this answers the prompt.
 pub async fn disable_posts(world: &World) {
     let resources = world.cli(["resources:list"]).await;
