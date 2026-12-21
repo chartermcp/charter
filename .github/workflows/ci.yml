@@ -54,6 +54,8 @@ jobs:
                   CARGO_BUILD_WARNINGS: deny
               run: cargo clippy --all-targets
 
+            # Includes the black-box suite at tests/e2e (`cargo test --test e2e`).
+            # Each e2e test creates its own database; the postgres service user can CREATE DATABASE.
             - name: Test
               run: cargo test
 
@@ -98,3 +100,57 @@ jobs:
 
             - name: Build assets
               run: npm run build
+
+    console-e2e:
+        name: Console e2e
+        runs-on: ubuntu-latest
+        services:
+            postgres:
+                image: postgres:18-alpine
+                env:
+                    POSTGRES_PASSWORD: password
+                    POSTGRES_DB: laravel
+                ports:
+                    - 5432:5432
+                options: >-
+                    --health-cmd "pg_isready -U postgres"
+                    --health-interval 5s
+                    --health-timeout 5s
+                    --health-retries 10
+        env:
+            CARGO_TERM_COLOR: always
+            CARGO_INCREMENTAL: 0
+            # Override .cargo/config.toml's shared local build-dir for rust-cache...
+            CARGO_BUILD_BUILD_DIR: '{workspace-root}/target'
+            DATABASE_URL: postgres://postgres:password@127.0.0.1:5432/laravel
+        steps:
+            - uses: actions/checkout@v7
+
+            - uses: dtolnay/rust-toolchain@stable
+
+            - uses: Swatinem/rust-cache@v2
+              with:
+                  cache-on-failure: true
+
+            - uses: actions/setup-node@v7
+              with:
+                  node-version: 24
+                  cache: npm
+
+            - name: Install dependencies
+              run: npm ci
+
+            - name: Install Playwright Chromium
+              run: npx playwright install --with-deps chromium
+
+            # Builds assets, compiles charter, then runs tests/e2e/console.
+            - name: Run console e2e
+              run: npm run test:e2e:console
+
+            - name: Upload Playwright traces
+              if: failure()
+              uses: actions/upload-artifact@v4
+              with:
+                  name: playwright-traces
+                  path: test-results/
+                  if-no-files-found: ignore

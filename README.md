@@ -53,7 +53,7 @@ charter
 Server running at `http://127.0.0.1:8000`. Press Ctrl+C to stop.
 ```
 
-REST is at `/v1`, OpenAPI at `/openapi.json`, docs at `/docs`, and MCP at `/mcp`.
+REST is at `/v1`, OpenAPI at `/openapi.json`, docs at `/docs`, and MCP at `/mcp`. The release binary carries the HTML UI, so `/docs`, `/login`, and `/console` work even when the process starts outside this repository. Set `APP_BASE_PATH` only when you want those files loaded from a custom directory.
 
 Import a schema. The preview writes nothing until `--apply`:
 
@@ -82,6 +82,19 @@ cargo fmt --check
 cargo clippy --all-targets -- -D warnings
 cargo test
 ```
+
+End-to-end tests live in `tests/e2e` and also need Postgres. They run as part of `cargo test`. Filter them with `cargo test --test e2e`. Each test creates its own database, so the `DATABASE_URL` user must be allowed to `CREATE DATABASE`.
+
+Console browser tests live in `tests/e2e/console` and use Playwright. They need Postgres, a built frontend, and Chromium:
+
+```sh
+npx playwright install chromium
+npm run test:e2e:console
+```
+
+That script builds assets, compiles `charter`, then runs the browser suite. Filter with `npx playwright test --config tests/e2e/console/playwright.config.ts -g 'guest'`.
+
+CI runs on pull requests and on pushes to `main` and `develop`. The Rust job runs `cargo test`, which includes `tests/e2e`. A separate console e2e job installs Chromium and runs `npm run test:e2e:console` against Postgres.
 
 Frontend changes also need Node.js 24 (other versions accepted by the `engines` field in `package.json` work too):
 

@@ -21,6 +21,9 @@ pub fn configure() -> ApplicationBuilder {
         })
         .with_schema(laravel::db::schema!("database/schema"))
         .with_migrations(migrations())
+        .with_config(|config, env| {
+            crate::support::frontend::attach(config, env);
+        })
         .with_services(|app| {
             app.singleton(async |_| Ok(Registry::default()));
         })

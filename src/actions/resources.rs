@@ -52,6 +52,10 @@ pub async fn validate_name(name: &str) -> Result<(), String> {
 
 pub async fn create(input: NewResource) -> laravel::Result<Resource> {
     validate_name(&input.name).await.map_err(laravel::Error::msg)?;
+    let name = names::normalize_identifier(&input.name);
+    if name_is_taken(&name).await? {
+        return Err(laravel::Error::msg(format!("a resource named `{name}` already exists")));
+    }
     let description = optional_description(input.description)?;
 
     let resource = create!(Resource {
@@ -111,6 +115,15 @@ pub async fn delete(id: Uuid) -> laravel::Result<Resource> {
     .await?;
 
     Ok(resource)
+}
+
+/// Whether a live resource already uses this name.
+pub(crate) async fn name_is_taken(name: &str) -> laravel::Result<bool> {
+    let name = names::normalize_identifier(name);
+    Resource::query()
+        .filter(Resource::deleted_at.is_null() & Resource::name.eq(name.as_str()))
+        .exists()
+        .await
 }
 
 /// Turn an empty description into `None` and refuse one over the length limit.

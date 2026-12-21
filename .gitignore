@@ -12,8 +12,16 @@
 # Vite SSR bundle
 /bootstrap/ssr
 
+# Playwright
+/test-results
+/playwright-report
+/blob-report
+/playwright/.cache
+**/__pycache__/
+
 # Local environment
 .env
 /.cargo/config.local.toml
 
 charter.toml
+!tests/e2e/fixtures/charter.toml
