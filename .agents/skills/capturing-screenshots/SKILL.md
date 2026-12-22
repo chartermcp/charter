@@ -74,8 +74,8 @@ If the background color is stale, wait and read it again before capturing.
 
 | File | State |
 | --- | --- |
-| `console-overview.png` | `/console?window=30d` |
-| `console-overview-90d.png` | `/console?window=90d` |
+| `console-overview.png` | `/console` |
+| `console-overview-90d.png` | `/console` |
 | `console-users.png` | `/console/users` |
 | `console-ledger.png` | `/console/ledger` |
 | `resource-schema.png` | `/console/resources/articles` |
@@ -88,8 +88,6 @@ If the background color is stale, wait and read it again before capturing.
 | `docs-resource.png` | `/docs/customers` |
 | `docs-action-create.png` | `/docs/customers/create` with cURL selected |
 
-Window tabs can fail to switch. Open the `window` query string directly.
-
 Slug and category rows are `tr.cursor-pointer`. Open the drawer by clicking the closest `tr`.
 
 The create-customer docs page defaults to JSON. Select cURL.
@@ -98,6 +96,6 @@ Blur the focused element before the record-editor capture.
 
 ## Check
 
-Each output file is `1968×1290`. Dark and light pairs show the same page, drawer, tab, and seeded counts. Overview shots show both the 30-day and 90-day windows with records spread across the range.
+Each output file is `1968×1290`. Dark and light pairs show the same page, drawer, tab, and seeded counts. Both overview files show the overview at `/console`, which has no time windows: attention items, connection details, the resource list, and recent changes.
 
 Leave `docs/screenshots/promo-3d.png` and `docs/screenshots/promo-3d-transparent.png` unchanged unless the user asks to rebuild the promo images.

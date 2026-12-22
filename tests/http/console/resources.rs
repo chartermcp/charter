@@ -1,7 +1,53 @@
+use app::actions::resources::{self, NewResource};
 use app::models::{Field, LedgerEntry, Resource};
 use laravel::testing::prelude::*;
 
 use super::create_admin;
+
+#[laravel::test]
+async fn resources_index_redirects_to_the_first_resource_records(app: Application) -> laravel::Result<()> {
+    let (admin, _) = create_admin().await?;
+
+    resources::create(NewResource {
+        name: String::from("zebra"),
+        enabled: true,
+        description: None,
+        read_only: false,
+        allow_anonymous_access: false,
+    })
+    .await?;
+    resources::create(NewResource {
+        name: String::from("articles"),
+        enabled: true,
+        description: None,
+        read_only: false,
+        allow_anonymous_access: false,
+    })
+    .await?;
+
+    app.get("/console/resources")
+        .acting_as(&admin)
+        .await
+        .assert_redirect_to("/console/resources/articles/records");
+
+    let records = app
+        .get("/console/resources/articles/records")
+        .acting_as(&admin)
+        .await
+        .assert_ok()
+        .assert_inertia();
+    assert_eq!(records.page().component, "console/records/Index");
+
+    let schema = app
+        .get("/console/resources/articles")
+        .acting_as(&admin)
+        .await
+        .assert_ok()
+        .assert_inertia();
+    assert_eq!(schema.page().component, "console/resources/Show");
+
+    Ok(())
+}
 
 #[laravel::test]
 async fn admin_can_create_resources_fields_bindings_and_record_console_ledger(app: Application) -> laravel::Result<()> {

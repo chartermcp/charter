@@ -9,7 +9,7 @@ test('admin signs in and lands on the console', async ({ page, world, admin }) =
 
     // Assert
     await expect(page).toHaveURL(`${world.origin}/console`);
-    await expect(page.getByRole('heading', { name: 'System Overview' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Overview' })).toBeVisible();
     await expect(page.locator('aside[aria-label="Console navigation"]')).toBeVisible();
 });
 

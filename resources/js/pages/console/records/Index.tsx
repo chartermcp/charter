@@ -119,7 +119,7 @@ export default function RecordsIndex({
             title={`${resourceTitle} records`}
             breadcrumbs={[
                 { label: 'Resources', href: '/console/resources' },
-                { label: resourceTitle, href: `/console/resources/${encodeURIComponent(resource.name)}` },
+                { label: resourceTitle, href: `/console/resources/${encodeURIComponent(resource.name)}/records` },
                 { label: 'Records' },
             ]}
             topBarActions={
@@ -155,16 +155,16 @@ export default function RecordsIndex({
             <div className="mt-5 flex flex-wrap items-center justify-between gap-3">
                 <SegmentedControl>
                     <SegmentedTab
-                        label="Schema"
-                        count={resource.fieldCount}
-                        active={false}
-                        href={`/console/resources/${encodeURIComponent(resource.name)}`}
-                    />
-                    <SegmentedTab
                         label="Records"
                         count={resource.recordCount}
                         active
                         href={`/console/resources/${encodeURIComponent(resource.name)}/records`}
+                    />
+                    <SegmentedTab
+                        label="Schema"
+                        count={resource.fieldCount}
+                        active={false}
+                        href={`/console/resources/${encodeURIComponent(resource.name)}`}
                     />
                     <SegmentedTab
                         label="Settings"
