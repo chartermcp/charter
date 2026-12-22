@@ -690,7 +690,7 @@ export default function RecordEdit({
             title={recordTitle}
             breadcrumbs={[
                 { label: 'Resources', href: '/console/resources' },
-                { label: resourceTitle, href: `/console/resources/${encodeURIComponent(resource.name)}` },
+                { label: resourceTitle, href: `/console/resources/${encodeURIComponent(resource.name)}/records` },
                 { label: 'Records', href: `/console/resources/${encodeURIComponent(resource.name)}/records` },
                 { label: mode === 'create' ? 'New' : (record.id?.slice(0, 8) ?? 'Edit'), mono: mode === 'edit' },
             ]}

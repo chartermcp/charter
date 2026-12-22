@@ -28,6 +28,7 @@ async fn console_routes_return_404_when_disabled(app: Application) -> laravel::R
 async fn guests_are_redirected_to_login(app: Application) -> laravel::Result<()> {
     app.get("/console").await.assert_redirect_to("/login");
     app.get("/console/users").await.assert_redirect_to("/login");
+    app.get("/console/resources").await.assert_redirect_to("/login");
 
     Ok(())
 }
@@ -46,6 +47,7 @@ async fn non_admin_users_receive_403(app: Application) -> laravel::Result<()> {
         .equals("error.message", "Console access requires an administrator role.");
     app.get("/console/users").acting_as(&user).await.assert_forbidden();
     app.get("/console/fields").acting_as(&user).await.assert_forbidden();
+    app.get("/console/resources").acting_as(&user).await.assert_forbidden();
 
     Ok(())
 }

@@ -1,45 +1,92 @@
 export type DashboardWindow = '24h' | '7d' | '30d' | '90d';
 
-export interface DashboardKpis {
-    liveRecords: {
-        total: number;
-        addedInWindow: number;
-        resourceCount: number;
-        dailyCreated: number[];
-    };
-    schemaSurface: {
-        resources: number;
-        fields: number;
-        bindings: number;
-        permissions: number;
-        provisionedCount: number;
-        unprovisionedCount: number;
-    };
-    controlPlaneEvents: {
-        inWindow: number;
-        today: number;
-        dailyEvents: number[];
-    };
-    accessAndTokens: {
-        activeTokens: number;
-        expiringSoonTokens: number;
-        expiredTokens: number;
-        revokedTokens: number;
-        totalUsers: number;
-        verifiedUsers: number;
-        ssoUsers: number;
-        roles: number;
-        nextExpiringToken: {
-            name: string;
-            daysRemaining: number;
-        } | null;
-    };
+export interface DashboardResource {
+    name: string;
+    href: string;
+    recordCount: number;
+    fieldCount: number;
+    provisioned: boolean;
+    enabled: boolean;
+    readOnly: boolean;
+    allowAnonymousAccess: boolean;
 }
 
-export interface ActivitySeriesMeta {
+export interface DashboardTotals {
+    resources: number;
+    records: number;
+    activeTokens: number;
+}
+
+export interface AttentionItem {
+    kind: 'expiringTokens' | 'noActiveTokens' | 'missingTable' | 'disabledResource';
+    message: string;
+    href: string;
+    linkLabel: string;
+}
+
+export interface RecentChange {
+    id: string;
+    action: string;
+    objectLabel: string;
+    actor: string;
+    source: string;
+    relativeTime: string;
+    occurredAt: string;
+}
+
+export interface SetupProgress {
+    hasResource: boolean;
+    hasFieldsAttached: boolean;
+    hasPermission: boolean;
+    hasActiveToken: boolean;
+}
+
+export interface ConnectionDetails {
+    baseUrl: string;
+    docsEnabled: boolean;
+    openapiEnabled: boolean;
+}
+
+export interface RecordsKpi {
+    total: number;
+    addedInWindow: number;
+    resourceCount: number;
+    deltaLabel: string;
+}
+
+export interface ResourcesKpi {
+    total: number;
+    fields: number;
+    fieldsMeta: string;
+}
+
+export interface AuditEntriesKpi {
+    inWindow: number;
+    today: number;
+    meta: string;
+}
+
+export interface NextExpiringToken {
+    name: string;
+    expiresOn: string;
+}
+
+export interface ActiveTokensKpi {
+    total: number;
+    expiringSoon: number;
+    nextExpiring: NextExpiringToken | null;
+}
+
+export interface DashboardKpis {
+    records: RecordsKpi;
+    resources: ResourcesKpi;
+    auditEntries: AuditEntriesKpi;
+    activeTokens: ActiveTokensKpi;
+}
+
+export interface ActivitySeries {
     key: string;
     label: string;
-    tone: 'accent' | 'blue' | 'muted';
 }
 
 export interface ActivityBucket {
@@ -52,7 +99,8 @@ export interface ActivityBucket {
 
 export interface RecordActivityData {
     subtitle: string;
-    series: ActivitySeriesMeta[];
+    periodTotal: number;
+    series: ActivitySeries[];
     buckets: ActivityBucket[];
 }
 
@@ -64,13 +112,17 @@ export interface AuditSourceSlice {
     topAction: string | null;
 }
 
+export interface AuditSourcesData {
+    total: number;
+    slices: AuditSourceSlice[];
+}
+
 export interface ResourceDistributionItem {
     name: string;
     href: string;
     totalRecords: number;
     addedInWindow: number;
     fieldBindings: number;
-    provisioned: boolean;
 }
 
 export interface ResourceDistributionData {
@@ -87,42 +139,21 @@ export interface LedgerPulseDay {
     tokens: number;
 }
 
-export interface LedgerPulseEntry {
-    id: string;
-    action: string;
-    objectLabel: string;
-    source: string;
-    category: 'schema' | 'access' | 'tokens';
-    relativeTime: string;
-    occurredAt: string;
-}
-
 export interface AuditLedgerPulseData {
     days: LedgerPulseDay[];
-    recent: LedgerPulseEntry[];
-}
-
-export interface SystemPostureData {
-    appEnv: string;
-    version: string;
-    authMode: string;
-    ssoProviders: string[];
-    signupEnabled: boolean;
-    docsEnabled: boolean;
-    openapiEnabled: boolean;
-    otelEnabled: boolean;
 }
 
 export interface DashboardPageProps {
     window: DashboardWindow;
-    windowLabel: string;
+    resources: DashboardResource[];
+    totals: DashboardTotals;
+    attention: AttentionItem[];
+    recentChanges: RecentChange[];
+    setup: SetupProgress;
+    connection: ConnectionDetails;
     kpis: DashboardKpis;
     recordActivity: RecordActivityData;
-    auditSources: {
-        total: number;
-        slices: AuditSourceSlice[];
-    };
+    auditSources: AuditSourcesData;
     resourceDistribution: ResourceDistributionData;
     ledgerPulse: AuditLedgerPulseData;
-    posture: SystemPostureData;
 }

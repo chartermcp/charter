@@ -280,16 +280,16 @@ export default function ResourceShow({ resource, bindings, availableFields }: Pr
             <div className="mt-5 flex flex-wrap items-center justify-between gap-3">
                 <SegmentedControl>
                     <SegmentedTab
-                        label="Schema"
-                        count={bindings.length}
-                        active
-                        href={`/console/resources/${encodeURIComponent(resource.name)}`}
-                    />
-                    <SegmentedTab
                         label="Records"
                         count={resource.recordCount}
                         active={false}
                         href={`/console/resources/${encodeURIComponent(resource.name)}/records`}
+                    />
+                    <SegmentedTab
+                        label="Schema"
+                        count={bindings.length}
+                        active
+                        href={`/console/resources/${encodeURIComponent(resource.name)}`}
                     />
                     <SegmentedTab
                         label="Settings"

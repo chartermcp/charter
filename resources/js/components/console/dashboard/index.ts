@@ -1,12 +1,9 @@
+export { AttentionList } from './AttentionList';
 export { AuditLedgerPulseCard } from './AuditLedgerPulseCard';
 export { AuditSourceDonut } from './AuditSourceDonut';
-export {
-    DashboardKpiCard,
-    MiniAreaSparkline,
-    MiniBarSparkline,
-    SchemaBlocks,
-    TokenHealthPips,
-} from './DashboardKpiCard';
+export { ConnectionDetails } from './ConnectionDetails';
+export { KpiStrip } from './KpiStrip';
+export { RecentChanges } from './RecentChanges';
 export { RecordActivityChart } from './RecordActivityChart';
 export { ResourceDistributionCard } from './ResourceDistributionCard';
-export { SystemPostureCard } from './SystemPostureCard';
+export { SetupChecklist } from './SetupChecklist';

@@ -42,7 +42,7 @@ export function ConsoleSidebar() {
     const activeResourceName = activeResourceMatch ? decodeURIComponent(activeResourceMatch[1]) : null;
     const firstResourceHref =
         consoleProps.resources.length > 0
-            ? `/console/resources/${encodeURIComponent(consoleProps.resources[0].name)}`
+            ? `/console/resources/${encodeURIComponent(consoleProps.resources[0].name)}/records`
             : '/console/resources';
 
     return (
@@ -174,7 +174,7 @@ export function ConsoleSidebar() {
                                             return (
                                                 <Link
                                                     key={resource.name}
-                                                    href={`/console/resources/${encodeURIComponent(resource.name)}`}
+                                                    href={`/console/resources/${encodeURIComponent(resource.name)}/records`}
                                                     className={`focus-ring flex items-center justify-between gap-2 rounded-[8px] px-2.5 py-1.5 text-[13px] transition-colors ${
                                                         isCurrent
                                                             ? 'bg-surface font-medium text-foreground'

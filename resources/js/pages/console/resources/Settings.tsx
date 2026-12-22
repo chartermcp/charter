@@ -181,7 +181,7 @@ export default function ResourceSettings({
             title={`${resourceTitle} settings`}
             breadcrumbs={[
                 { label: 'Resources', href: '/console/resources' },
-                { label: resourceTitle, href: `/console/resources/${encodeURIComponent(resource.name)}` },
+                { label: resourceTitle, href: `/console/resources/${encodeURIComponent(resource.name)}/records` },
                 { label: 'Settings' },
             ]}
             topBarActions={
@@ -220,16 +220,16 @@ export default function ResourceSettings({
             <div className="mt-5">
                 <SegmentedControl>
                     <SegmentedTab
-                        label="Schema"
-                        count={fieldCount}
-                        active={false}
-                        href={`/console/resources/${encodeURIComponent(resource.name)}`}
-                    />
-                    <SegmentedTab
                         label="Records"
                         count={resource.recordCount}
                         active={false}
                         href={`/console/resources/${encodeURIComponent(resource.name)}/records`}
+                    />
+                    <SegmentedTab
+                        label="Schema"
+                        count={fieldCount}
+                        active={false}
+                        href={`/console/resources/${encodeURIComponent(resource.name)}`}
                     />
                     <SegmentedTab
                         label="Settings"

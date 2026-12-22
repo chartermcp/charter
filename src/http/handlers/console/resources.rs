@@ -98,7 +98,7 @@ pub async fn index() -> laravel::Result<Response> {
     live.sort_by(|left, right| left.name.cmp(&right.name));
 
     if let Some(first) = live.first() {
-        return Ok(Redirect::to(format!("/console/resources/{}", first.name)).into_response());
+        return Ok(Redirect::to(format!("/console/resources/{}/records", first.name)).into_response());
     }
 
     Ok(inertia::render("console/resources/Empty", props! {}).into_response())

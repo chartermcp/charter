@@ -30,9 +30,9 @@ export function CommandPalette({ open, onClose }: Props) {
         const list: PaletteItem[] = [
             {
                 id: 'overview',
-                label: 'System Overview',
+                label: 'Overview',
                 section: 'Console',
-                hint: 'Dashboard & charts',
+                hint: 'Resources & connections',
                 href: '/console',
             },
         ];
@@ -41,18 +41,18 @@ export function CommandPalette({ open, onClose }: Props) {
             for (const resource of consoleProps.resources) {
                 const displayName = formatResourceName(resource.name);
                 list.push({
-                    id: `resource-schema-${resource.name}`,
+                    id: `resource-records-${resource.name}`,
                     label: displayName,
-                    section: 'Resources · Schema',
+                    section: 'Resources · Records',
                     hint: resource.readOnly ? 'Read-only' : `/v1/${resource.name}`,
-                    href: `/console/resources/${encodeURIComponent(resource.name)}`,
+                    href: `/console/resources/${encodeURIComponent(resource.name)}/records`,
                 });
                 list.push({
-                    id: `resource-records-${resource.name}`,
-                    label: `${displayName} records`,
-                    section: 'Resources · Records',
-                    hint: 'Browse records',
-                    href: `/console/resources/${encodeURIComponent(resource.name)}/records`,
+                    id: `resource-schema-${resource.name}`,
+                    label: `${displayName} schema`,
+                    section: 'Resources · Schema',
+                    hint: 'Fields & bindings',
+                    href: `/console/resources/${encodeURIComponent(resource.name)}`,
                 });
             }
         }
