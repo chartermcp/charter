@@ -14,6 +14,8 @@ use crate::support::auth_gates;
 const RECENT_CHANGES: u64 = 5;
 const DAY_BUCKET_SQL: &str = "to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD')";
 const HOUR_BUCKET_SQL: &str = "to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24')";
+const LEDGER_DAY_SQL: &str = "to_char(occurred_at AT TIME ZONE 'UTC', 'YYYY-MM-DD')";
+const LEDGER_SOURCE_SQL: &str = "coalesce(context->>'source', 'unknown')";
 
 #[laravel::query]
 pub struct DashboardQuery {
@@ -294,6 +296,112 @@ struct RecordActivityData {
     buckets: Vec<ActivityBucket>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]
+#[serde(rename_all = "lowercase")]
+enum AuditSource {
+    Console,
+    Mcp,
+    Cli,
+    Api,
+}
+
+impl AuditSource {
+    const ALL: [Self; 4] = [Self::Console, Self::Mcp, Self::Cli, Self::Api];
+
+    fn from_raw(raw: &str) -> Self {
+        match raw {
+            "console" => Self::Console,
+            "mcp" => Self::Mcp,
+            "cli" => Self::Cli,
+            _ => Self::Api,
+        }
+    }
+
+    const fn label(self) -> &'static str {
+        match self {
+            Self::Console => "console",
+            Self::Mcp => "mcp",
+            Self::Cli => "cli",
+            Self::Api => "api",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LedgerCategory {
+    Schema,
+    Access,
+    Tokens,
+}
+
+impl LedgerCategory {
+    fn from_action(action: &str) -> Self {
+        if action.starts_with("resource.") || action.starts_with("field.") {
+            Self::Schema
+        } else if action.starts_with("token.") {
+            Self::Tokens
+        } else {
+            Self::Access
+        }
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct AuditSourceSlice {
+    source: AuditSource,
+    label: &'static str,
+    count: u64,
+    percentage: u64,
+    top_action: Option<String>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct AuditSourcesData {
+    total: u64,
+    slices: Vec<AuditSourceSlice>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ResourceDistributionItem {
+    name: String,
+    href: String,
+    total_records: u64,
+    added_in_window: u64,
+    field_bindings: usize,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ResourceDistributionData {
+    items: Vec<ResourceDistributionItem>,
+    total_bindings: usize,
+    total_resources: usize,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct LedgerPulseDay {
+    date: String,
+    label: String,
+    schema: u64,
+    access: u64,
+    tokens: u64,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct AuditLedgerPulseData {
+    days: Vec<LedgerPulseDay>,
+}
+
+struct AuditCharts {
+    sources: AuditSourcesData,
+    pulse: AuditLedgerPulseData,
+}
+
 struct TokenStatus {
     active: u64,
     expiring_soon: u64,
@@ -312,9 +420,20 @@ pub async fn index(Query(query): Query<DashboardQuery>) -> laravel::Result<Page>
     let now = laravel::now();
     let now_ts = now.timestamp();
     let today_start = now.start_of_day()?.timestamp();
+    let pulse_start = now.minus(13.days()).start_of_day()?.timestamp();
     let (window_start, bucket_specs) = window.start_and_buckets(&now)?;
 
-    let (resources, fields, binding_pairs, permissions, tokens, recent_entries, audit_in_window, audit_today) = tokio::try_join!(
+    let (
+        resources,
+        fields,
+        binding_pairs,
+        permissions,
+        tokens,
+        recent_entries,
+        audit_in_window,
+        audit_today,
+        audit_charts,
+    ) = tokio::try_join!(
         Resource::all_live(),
         Field::all_live(),
         fetch_binding_pairs(),
@@ -331,6 +450,7 @@ pub async fn index(Query(query): Query<DashboardQuery>) -> laravel::Result<Page>
         LedgerEntry::query()
             .filter(LedgerEntry::occurred_at.ge(today_start))
             .count(),
+        fetch_audit_charts(window_start, pulse_start, &now),
     )?;
 
     let live_field_ids: HashSet<Uuid> = fields.iter().map(|field| field.id).collect();
@@ -359,6 +479,7 @@ pub async fn index(Query(query): Query<DashboardQuery>) -> laravel::Result<Page>
     });
 
     let record_activity = build_record_activity(window, &bucket_specs, &collected);
+    let resource_distribution = build_resource_distribution(&collected);
     let added_in_window = collected.iter().map(|resource| resource.added_in_window).sum();
     let items = collected.into_iter().map(|resource| resource.item).collect::<Vec<_>>();
     let totals = DashboardTotals {
@@ -445,6 +566,9 @@ pub async fn index(Query(query): Query<DashboardQuery>) -> laravel::Result<Page>
             connection => connection,
             kpis => kpis,
             recordActivity => record_activity,
+            auditSources => audit_charts.sources,
+            resourceDistribution => resource_distribution,
+            ledgerPulse => audit_charts.pulse,
         },
     ))
 }
@@ -661,6 +785,139 @@ fn build_record_activity(
         series,
         buckets,
     }
+}
+
+fn build_resource_distribution(resources: &[CollectedResource]) -> ResourceDistributionData {
+    let items = resources
+        .iter()
+        .map(|resource| ResourceDistributionItem {
+            name: resource.item.name.clone(),
+            href: resource.item.href.clone(),
+            total_records: resource.item.record_count,
+            added_in_window: resource.added_in_window,
+            field_bindings: resource.item.field_count,
+        })
+        .collect::<Vec<_>>();
+
+    ResourceDistributionData {
+        total_bindings: items.iter().map(|item| item.field_bindings).sum(),
+        total_resources: items.len(),
+        items,
+    }
+}
+
+async fn fetch_audit_charts(
+    window_start: Timestamp,
+    pulse_start: Timestamp,
+    now: &ZonedDateTime,
+) -> laravel::Result<AuditCharts> {
+    let (source_action_rows, pulse_rows) = tokio::try_join!(
+        db::table("_ledger_entries")
+            .filter(col("occurred_at").ge(window_start))
+            .select((
+                db::raw!(AssertSqlSafe(LEDGER_SOURCE_SQL)).alias("source"),
+                col("action"),
+                col("*").count().alias("total"),
+            ))
+            .group_by([db::raw!(AssertSqlSafe(LEDGER_SOURCE_SQL)), db::raw!("action")])
+            .get::<(String, String, i64)>(),
+        db::table("_ledger_entries")
+            .filter(col("occurred_at").ge(pulse_start))
+            .select((
+                db::raw!(AssertSqlSafe(LEDGER_DAY_SQL)).alias("day"),
+                col("action"),
+                col("*").count().alias("total"),
+            ))
+            .group_by([db::raw!(AssertSqlSafe(LEDGER_DAY_SQL)), db::raw!("action")])
+            .get::<(String, String, i64)>(),
+    )?;
+
+    let total = source_action_rows
+        .iter()
+        .map(|(_, _, raw_count)| u64::try_from(*raw_count).unwrap_or(0))
+        .sum();
+
+    Ok(AuditCharts {
+        sources: build_audit_sources(total, source_action_rows),
+        pulse: AuditLedgerPulseData {
+            days: build_ledger_pulse_days(now, pulse_rows)?,
+        },
+    })
+}
+
+fn build_audit_sources(total: u64, rows: Vec<(String, String, i64)>) -> AuditSourcesData {
+    let mut counts: HashMap<AuditSource, u64> = HashMap::new();
+    let mut actions_by_source: HashMap<AuditSource, HashMap<String, u64>> = HashMap::new();
+
+    for (raw_source, action, raw_count) in rows {
+        let count = u64::try_from(raw_count).unwrap_or(0);
+        let source = AuditSource::from_raw(&raw_source);
+        *counts.entry(source).or_default() += count;
+        *actions_by_source.entry(source).or_default().entry(action).or_default() += count;
+    }
+
+    let slices = AuditSource::ALL
+        .into_iter()
+        .map(|source| {
+            let count = counts.get(&source).copied().unwrap_or(0);
+            let percentage = count
+                .saturating_mul(100)
+                .saturating_add(total / 2)
+                .checked_div(total)
+                .unwrap_or(0);
+            let top_action = actions_by_source.get(&source).and_then(|actions| {
+                actions
+                    .iter()
+                    .max_by(|(left_key, left_count), (right_key, right_count)| {
+                        left_count.cmp(right_count).then_with(|| right_key.cmp(left_key))
+                    })
+                    .map(|(action, _)| action.clone())
+            });
+
+            AuditSourceSlice {
+                source,
+                label: source.label(),
+                count,
+                percentage,
+                top_action,
+            }
+        })
+        .collect();
+
+    AuditSourcesData { total, slices }
+}
+
+fn build_ledger_pulse_days(
+    now: &ZonedDateTime,
+    rows: Vec<(String, String, i64)>,
+) -> laravel::Result<Vec<LedgerPulseDay>> {
+    let mut totals_by_day: HashMap<String, (u64, u64, u64)> = HashMap::new();
+    for (day, action, raw_count) in rows {
+        let count = u64::try_from(raw_count).unwrap_or(0);
+        let entry = totals_by_day.entry(day).or_default();
+        match LedgerCategory::from_action(&action) {
+            LedgerCategory::Schema => entry.0 += count,
+            LedgerCategory::Access => entry.1 += count,
+            LedgerCategory::Tokens => entry.2 += count,
+        }
+    }
+
+    let start = now.minus(13.days()).start_of_day()?;
+    let mut days = Vec::with_capacity(14);
+    for offset in 0..14 {
+        let dt = start.plus(offset.days());
+        let date = dt.format("%Y-%m-%d");
+        let (schema, access, tokens) = totals_by_day.get(&date).copied().unwrap_or((0, 0, 0));
+        days.push(LedgerPulseDay {
+            date,
+            label: dt.format("%b %-d"),
+            schema,
+            access,
+            tokens,
+        });
+    }
+
+    Ok(days)
 }
 
 fn attention_items(resources: &[DashboardResource], tokens: &TokenStatus) -> Vec<AttentionItem> {

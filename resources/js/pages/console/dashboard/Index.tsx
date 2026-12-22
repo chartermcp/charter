@@ -5,11 +5,13 @@ import { ConsoleButton } from '../../../components/console/ConsoleButton';
 import { CreateResourceDrawer } from '../../../components/console/CreateResourceDrawer';
 import {
     AttentionList,
+    AuditLedgerPulseCard,
+    AuditSourceDonut,
     ConnectionDetails,
     KpiStrip,
     RecentChanges,
     RecordActivityChart,
-    ResourceList,
+    ResourceDistributionCard,
     SetupChecklist,
 } from '../../../components/console/dashboard';
 import { KeyIcon, PlusIcon } from '../../../components/console/icons';
@@ -19,17 +21,18 @@ import type { DashboardPageProps } from '../../../types/dashboard';
 
 export default function DashboardIndex({
     window: activeWindow,
-    resources,
-    totals,
     attention,
     recentChanges,
     setup,
     connection,
     kpis,
     recordActivity,
+    auditSources,
+    resourceDistribution,
+    ledgerPulse,
 }: DashboardPageProps) {
     const [newResourceOpen, setNewResourceOpen] = useState(false);
-    const hasResources = resources.length > 0;
+    const hasResources = setup.hasResource;
 
     return (
         <ConsoleLayout title="Overview" breadcrumbs={[{ label: 'Charter' }, { label: 'Overview' }]}>
@@ -54,15 +57,24 @@ export default function DashboardIndex({
             />
 
             <div className="mt-6 space-y-4">
+                <KpiStrip kpis={kpis} />
+
                 <AttentionList items={attention} />
 
                 <ConnectionDetails connection={connection} />
 
                 {hasResources ? (
                     <>
-                        <KpiStrip kpis={kpis} />
-                        <ResourceList resources={resources} totals={totals} />
                         <RecordActivityChart window={activeWindow} data={recordActivity} />
+                        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+                            <AuditSourceDonut
+                                total={auditSources.total}
+                                slices={auditSources.slices}
+                                window={activeWindow}
+                            />
+                            <ResourceDistributionCard data={resourceDistribution} window={activeWindow} />
+                        </div>
+                        <AuditLedgerPulseCard data={ledgerPulse} />
                         <RecentChanges changes={recentChanges} />
                     </>
                 ) : (

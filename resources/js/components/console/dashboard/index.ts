@@ -1,7 +1,9 @@
 export { AttentionList } from './AttentionList';
+export { AuditLedgerPulseCard } from './AuditLedgerPulseCard';
+export { AuditSourceDonut } from './AuditSourceDonut';
 export { ConnectionDetails } from './ConnectionDetails';
 export { KpiStrip } from './KpiStrip';
 export { RecentChanges } from './RecentChanges';
 export { RecordActivityChart } from './RecordActivityChart';
-export { ResourceList } from './ResourceList';
+export { ResourceDistributionCard } from './ResourceDistributionCard';
 export { SetupChecklist } from './SetupChecklist';

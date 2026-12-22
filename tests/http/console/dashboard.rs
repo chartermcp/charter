@@ -35,7 +35,26 @@ async fn dashboard_renders_setup_progress_on_an_empty_install(app: Application) 
         .equals("kpis.resources.total", 0)
         .equals("kpis.resources.fields", 0)
         .equals("kpis.activeTokens.total", 0)
-        .equals("recordActivity.periodTotal", 0);
+        .equals("recordActivity.periodTotal", 0)
+        .equals("resourceDistribution.totalResources", 0)
+        .equals("resourceDistribution.totalBindings", 0);
+
+    let empty_slices = page.page().props["auditSources"]["slices"]
+        .as_array()
+        .expect("auditSources.slices should be an array");
+    assert_eq!(empty_slices.len(), 4);
+    assert_eq!(
+        empty_slices
+            .iter()
+            .map(|slice| slice["source"].as_str().unwrap_or_default())
+            .collect::<Vec<_>>(),
+        ["console", "mcp", "cli", "api"]
+    );
+
+    let empty_pulse = page.page().props["ledgerPulse"]["days"]
+        .as_array()
+        .expect("ledgerPulse.days should be an array");
+    assert_eq!(empty_pulse.len(), 14);
 
     let props = &page.page().props;
 
@@ -316,6 +335,46 @@ async fn dashboard_lists_resources_totals_attention_and_recent_changes(app: Appl
     assert_eq!(recent[1]["actor"], "system");
     assert!(recent.iter().all(|entry| entry["action"] == "field.attached"));
 
+    let sources = props["auditSources"]["slices"]
+        .as_array()
+        .expect("auditSources.slices should be an array");
+    assert_eq!(
+        sources
+            .iter()
+            .map(|slice| slice["source"].as_str().unwrap_or_default())
+            .collect::<Vec<_>>(),
+        ["console", "mcp", "cli", "api"]
+    );
+    let cli = sources
+        .iter()
+        .find(|slice| slice["source"] == "cli")
+        .expect("cli source slice");
+    assert!(cli["count"].as_u64().is_some_and(|count| count >= 6));
+    assert_eq!(cli["topAction"], "field.attached");
+    assert_eq!(
+        props["auditSources"]["total"].as_u64(),
+        props["kpis"]["auditEntries"]["inWindow"].as_u64()
+    );
+
+    let distribution = props["resourceDistribution"]["items"]
+        .as_array()
+        .expect("resourceDistribution.items should be an array");
+    assert_eq!(distribution.len(), 4);
+    assert_eq!(distribution[0]["name"], "articles");
+    assert_eq!(distribution[0]["href"], "/console/resources/articles/records");
+    assert_eq!(distribution[0]["totalRecords"], 3);
+    assert_eq!(distribution[0]["addedInWindow"], 3);
+    assert_eq!(distribution[0]["fieldBindings"], 1);
+    assert_eq!(props["resourceDistribution"]["totalResources"], 4);
+    assert_eq!(props["resourceDistribution"]["totalBindings"], 2);
+
+    let pulse_days = props["ledgerPulse"]["days"]
+        .as_array()
+        .expect("ledgerPulse.days should be an array");
+    assert_eq!(pulse_days.len(), 14);
+    let today_pulse = pulse_days.last().expect("pulse should include today");
+    assert!(today_pulse["schema"].as_u64().is_some_and(|count| count >= 6));
+
     Ok(())
 }
 
@@ -405,12 +464,18 @@ async fn dashboard_honors_the_selected_chart_window(app: Application) -> laravel
         .equals("kpis.records.deltaLabel", "in 24 hours")
         .equals("kpis.records.addedInWindow", 1)
         .equals("kpis.auditEntries.meta", "All ledger entries in the last 24 hours")
-        .equals("recordActivity.periodTotal", 1);
+        .equals("recordActivity.periodTotal", 1)
+        .equals("resourceDistribution.items.0.addedInWindow", 1);
 
     let buckets = page.page().props["recordActivity"]["buckets"]
         .as_array()
         .expect("recordActivity.buckets should be an array");
     assert_eq!(buckets.len(), 24);
+
+    let pulse_days = page.page().props["ledgerPulse"]["days"]
+        .as_array()
+        .expect("ledgerPulse.days should be an array");
+    assert_eq!(pulse_days.len(), 14);
 
     Ok(())
 }

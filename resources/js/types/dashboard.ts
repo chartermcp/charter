@@ -104,6 +104,45 @@ export interface RecordActivityData {
     buckets: ActivityBucket[];
 }
 
+export interface AuditSourceSlice {
+    source: 'console' | 'mcp' | 'cli' | 'api';
+    label: string;
+    count: number;
+    percentage: number;
+    topAction: string | null;
+}
+
+export interface AuditSourcesData {
+    total: number;
+    slices: AuditSourceSlice[];
+}
+
+export interface ResourceDistributionItem {
+    name: string;
+    href: string;
+    totalRecords: number;
+    addedInWindow: number;
+    fieldBindings: number;
+}
+
+export interface ResourceDistributionData {
+    items: ResourceDistributionItem[];
+    totalBindings: number;
+    totalResources: number;
+}
+
+export interface LedgerPulseDay {
+    date: string;
+    label: string;
+    schema: number;
+    access: number;
+    tokens: number;
+}
+
+export interface AuditLedgerPulseData {
+    days: LedgerPulseDay[];
+}
+
 export interface DashboardPageProps {
     window: DashboardWindow;
     resources: DashboardResource[];
@@ -114,4 +153,7 @@ export interface DashboardPageProps {
     connection: ConnectionDetails;
     kpis: DashboardKpis;
     recordActivity: RecordActivityData;
+    auditSources: AuditSourcesData;
+    resourceDistribution: ResourceDistributionData;
+    ledgerPulse: AuditLedgerPulseData;
 }
