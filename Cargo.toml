@@ -11,14 +11,15 @@ publish = false
 name = "app"
 
 [dependencies]
-laravel-rust = { version = "0.4", features = [
+laravel-rust = { version = "0.5", features = [
+    "ai",
     "database-postgres",
     "redis",
     "sqs",
     "opentelemetry",
 ] }
 # Same crate laravel-rust uses internally; needed for `Migrator` (not re-exported by `laravel::db`).
-laravel_database = { package = "laravel-rust-database", version = "0.4", default-features = false, features = [
+laravel_database = { package = "laravel-rust-database", version = "0.5", default-features = false, features = [
     "database-postgres",
 ] }
 fastrand = "2"
