@@ -45,7 +45,7 @@ pub async fn store(auth: Auth<User>, login: ValidRequest<Login>) -> laravel::Res
     }
 
     let limit = Limit::per_minute(5);
-    let key = format!("login:{}|{}", login.email.to_lowercase(), login.request().ip());
+    let key = format!("login:{}|{}", login.email.to_lowercase(), login.request().ip_network());
 
     rate_limit::check(&key, limit).await??;
 
