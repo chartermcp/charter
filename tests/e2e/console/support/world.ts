@@ -1,5 +1,5 @@
 import { spawn, type ChildProcess } from 'node:child_process';
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import pg from 'pg';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '../../../..');
-const FIXTURE = join(ROOT, 'tests/e2e/fixtures/charter.toml');
+const FIXTURES = join(ROOT, 'tests/e2e/fixtures');
 const PTY = join(dirname(fileURLToPath(import.meta.url)), 'run_pty.py');
 const PASSWORD = 'password1';
 
@@ -23,6 +23,7 @@ export interface CliResult {
 
 export interface WorldOptions {
     disableConsole?: boolean;
+    env?: Record<string, string>;
 }
 
 export class World {
@@ -66,14 +67,44 @@ export class World {
             origin,
             port,
             disableConsole: options.disableConsole === true,
+            extra: options.env ?? {},
         });
 
         return new World(origin, dbName, adminUrl, workdir, env);
     }
 
     async importFixture(): Promise<void> {
-        const output = await this.cli(['config:import', '--path', FIXTURE, '--apply']);
+        await this.importConfig('charter.toml');
+    }
+
+    async importConfig(file: string): Promise<void> {
+        const output = await this.cli(['config:import', '--path', join(FIXTURES, file), '--apply']);
         this.assertSuccess(output, 'config:import');
+    }
+
+    /** Store a record directly, so it can hold values the signed-in role is not allowed to read. */
+    async insertRecord(resource: string, data: object): Promise<string> {
+        const id = randomUUID();
+        await withClient(replaceDatabase(this.adminUrl, this.dbName), async (client) => {
+            await client.query(
+                `INSERT INTO ${client.escapeIdentifier(resource)} (id, data, created_at, updated_at) VALUES ($1, $2, now(), now())`,
+                [id, JSON.stringify(data)],
+            );
+        });
+        return id;
+    }
+
+    /** What is stored for a record, whatever any role may read. */
+    async recordData(resource: string, id: string): Promise<Record<string, unknown>> {
+        let data: Record<string, unknown> = {};
+        await withClient(replaceDatabase(this.adminUrl, this.dbName), async (client) => {
+            const { rows } = await client.query<{ data: Record<string, unknown> }>(
+                `SELECT data FROM ${client.escapeIdentifier(resource)} WHERE id = $1`,
+                [id],
+            );
+            data = rows[0].data;
+        });
+        return data;
     }
 
     async createUser(name: string, email: string, roles: string[]): Promise<void> {
@@ -263,6 +294,7 @@ function childEnv(input: {
     origin: string;
     port: number;
     disableConsole: boolean;
+    extra: Record<string, string>;
 }): NodeJS.ProcessEnv {
     const env: NodeJS.ProcessEnv = {};
     for (const key of ['PATH', 'HOME', 'USER', 'LOGNAME', 'LANG', 'LC_ALL', 'LC_CTYPE', 'TMPDIR', 'TMP', 'TEMP', 'TZ']) {
@@ -297,6 +329,7 @@ function childEnv(input: {
         BROADCAST_CONNECTION: 'log',
         FILESYSTEM_DISK: 'local',
         TERM: 'xterm',
+        ...input.extra,
     });
 
     return env;

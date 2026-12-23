@@ -876,7 +876,7 @@ fn replace_operation(resource: &ResourceDef, names: &Names) -> Value {
         "operationId": format!("replace{}", names.singular_pascal),
         "tags": [names.plural_pascal],
         "summary": format!("Replace {}", names.singular_phrase()),
-        "description": "Replaces the record. Omitted fields without a default are cleared.",
+        "description": "Replaces the record. Omitted fields without a default are cleared. Omitted fields the caller cannot read or write keep their values.",
         "security": security(resource),
         "requestBody": body(&format!("Replace{}Request", names.singular_pascal)),
         "responses": responses,

@@ -8,10 +8,10 @@ interface Props {
 }
 
 const TONE_CLASSES: Record<StatusTone, string> = {
-    enabled: 'border-success/25 bg-success/10 text-success',
-    published: 'border-success/25 bg-success/10 text-success',
-    invited: 'border-warning/30 bg-warning/10 text-warning',
-    warning: 'border-warning/30 bg-warning/10 text-warning',
+    enabled: 'border-success/25 bg-success/10 text-badge-success',
+    published: 'border-success/25 bg-success/10 text-badge-success',
+    invited: 'border-warning/30 bg-warning/10 text-badge-warning',
+    warning: 'border-warning/30 bg-warning/10 text-badge-warning',
     readonly: 'border-line bg-surface-subtle text-muted',
     disabled: 'border-danger/30 bg-danger/10 text-danger',
     neutral: 'border-line bg-surface-subtle text-soft',

@@ -1,7 +1,9 @@
+use app::actions::fields::{self, Binding, FieldInput};
+use app::models::Role;
 use app::support::authz::Action;
 use laravel::testing::prelude::*;
 
-use crate::support::{ALL, posts};
+use crate::support::{ALL, names, posts};
 
 fn everything() -> Vec<(Action, &'static [&'static str])> {
     vec![
@@ -407,6 +409,86 @@ async fn granting_a_permission_takes_effect_even_after_a_refusal_was_cached(app:
         .await?;
 
     app.get("/v1/posts").token(&api.token).await.assert_ok();
+
+    Ok(())
+}
+
+/// `PATCH` and `PUT` must not touch a value the caller had no way to see.
+#[laravel::test]
+async fn updates_keep_omitted_fields_the_caller_cannot_read(app: Application) -> laravel::Result<()> {
+    let api = posts(&app, &[(Action::Create, ALL)]).await?;
+    for (name, required, default_value) in [("priority", false, Some(json!("normal"))), ("reference", true, None)] {
+        let field = fields::create(FieldInput {
+            name: name.to_string(),
+            content_type: Some(String::from("string")),
+            ..FieldInput::default()
+        })
+        .await?;
+        let binding = Binding {
+            required,
+            default_value,
+            ..Binding::default()
+        };
+        fields::attach(&field, &api.resource, binding).await?;
+    }
+    let everything = [ALL, &["priority", "reference"]].concat();
+    let author = Role::factory().state(|role, _| role.name("author")).create().await?;
+    author
+        .give_permission_to(&api.resource, Action::Create, names(&everything), None, None, None)
+        .await?;
+    author
+        .give_permission_to(&api.resource, Action::Update, names(&everything), None, None, None)
+        .await?;
+    author
+        .give_permission_to(
+            &api.resource,
+            Action::Read,
+            names(&["title", "views"]),
+            None,
+            None,
+            None,
+        )
+        .await?;
+    api.user.assign_role(&author).await?;
+    let hidden = json!({ "body": "Secret", "published": true, "priority": "high", "reference": "R-1" });
+    let mut attributes = hidden.clone();
+    attributes["title"] = json!("Hello");
+    attributes["views"] = json!(3);
+    let id = create(&app, &api.token, attributes).await;
+    let path = format!("/v1/posts/{id}");
+    let title = |title: &str| json!({ "data": { "type": "posts", "id": id, "attributes": { "title": title } } });
+
+    app.patch(&path)
+        .token(&api.token)
+        .json(title("Patched"))
+        .await
+        .assert_ok();
+    app.put(&path)
+        .token(&api.token)
+        .json(title("Replaced"))
+        .await
+        .assert_ok()
+        .assert_json(json!({ "data": { "attributes": { "title": "Replaced", "views": null } } }));
+
+    // A value the caller does send still replaces the hidden one...
+    app.put(&path)
+        .token(&api.token)
+        .json(json!({ "data": { "type": "posts", "id": id, "attributes": { "title": "Replaced", "body": null } } }))
+        .await
+        .assert_ok();
+
+    let reader = Role::factory().state(|role, _| role.name("reader")).create().await?;
+    reader
+        .give_permission_to(&api.resource, Action::Read, names(&everything), None, None, None)
+        .await?;
+    api.user.assign_role(&reader).await?;
+    let mut kept = hidden;
+    kept["body"] = json!(null);
+    app.get(&path)
+        .token(&api.token)
+        .await
+        .assert_ok()
+        .assert_json(json!({ "data": { "attributes": kept } }));
 
     Ok(())
 }

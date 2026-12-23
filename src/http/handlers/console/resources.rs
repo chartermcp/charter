@@ -1,4 +1,5 @@
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use laravel::db;
 use laravel::inertia::{self, Page, props};
@@ -10,9 +11,12 @@ use serde_json::Value;
 
 use crate::actions::ledger as ledger_action;
 use crate::actions::resources::{self, NewResource};
-use crate::models::{Field, LedgerFilter, Permission, Resource, Role};
+use crate::http::handlers::console::records::caller_for;
+use crate::models::{Field, LedgerFilter, Permission, Resource, Role, User};
+use crate::support::api::authorized::{Caller, Grant};
 use crate::support::auth_gates;
-use crate::support::registry::{self, PUBLIC_ROLE};
+use crate::support::authz::Action;
+use crate::support::registry::{self, PUBLIC_ROLE, Registry, ResourceDef};
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -23,7 +27,8 @@ pub struct ResourceDetail {
     pub enabled: bool,
     pub read_only: bool,
     pub allow_anonymous_access: bool,
-    pub record_count: u64,
+    /// How many live records the signed-in user can read.
+    pub record_count: i64,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -123,9 +128,9 @@ pub async fn store(Valid(input): Valid<StoreResourceInput>) -> laravel::Result<R
     Ok(Redirect::to(format!("/console/resources/{}", created.name)))
 }
 
-pub async fn show(Params(name): Params<String>) -> laravel::Result<Page> {
+pub async fn show(Authenticated(user): Authenticated<User>, Params(name): Params<String>) -> laravel::Result<Page> {
     let resource = find_resource_or_404(&name).await?;
-    let detail = resource_detail(&resource).await?;
+    let detail = resource_detail(&resource, &user).await?;
     let usage_map = field_usage_map().await?;
 
     let joined = resource.fields().joined().get().await?;
@@ -210,15 +215,16 @@ struct ResourceActivityRow {
     occurred_at: String,
 }
 
-pub async fn settings(Params(name): Params<String>) -> laravel::Result<Page> {
+pub async fn settings(Authenticated(user): Authenticated<User>, Params(name): Params<String>) -> laravel::Result<Page> {
     let resource = find_resource_or_404(&name).await?;
     let ledger_filter = LedgerFilter {
         scope: vec![(String::from("resource_id"), resource.id.to_string())],
         ..LedgerFilter::default()
     };
 
-    let ((table_exists, record_count), joined_fields, roles, permissions, ledger_page) = tokio::try_join!(
-        async { Ok::<_, laravel::Error>(table_status_and_count(&resource.name).await) },
+    let (table_exists, detail, joined_fields, roles, permissions, ledger_page) = tokio::try_join!(
+        async { Ok(table_exists(&resource.name).await) },
+        resource_detail(&resource, &user),
         resource.fields().joined().get(),
         Role::all_live(),
         Permission::query()
@@ -226,8 +232,6 @@ pub async fn settings(Params(name): Params<String>) -> laravel::Result<Page> {
             .get(),
         ledger_action::list(ledger_filter.condition(), 5, false),
     )?;
-
-    let detail = resource_detail_with_count(&resource, record_count);
 
     let field_count = joined_fields
         .into_iter()
@@ -317,7 +321,7 @@ pub async fn destroy(Params(name): Params<String>) -> laravel::Result<Redirect> 
     Ok(Redirect::to("/console"))
 }
 
-pub async fn find_resource_or_404(name: &str) -> laravel::Result<Resource> {
+pub(crate) async fn find_resource_or_404(name: &str) -> laravel::Result<Resource> {
     Resource::query()
         .filter(Resource::deleted_at.is_null() & Resource::name.eq(name))
         .first()
@@ -325,7 +329,7 @@ pub async fn find_resource_or_404(name: &str) -> laravel::Result<Resource> {
         .ok_or_else(|| laravel::abort(404))
 }
 
-pub async fn field_usage_map() -> laravel::Result<HashMap<laravel::str::Uuid, Vec<String>>> {
+pub(crate) async fn field_usage_map() -> laravel::Result<HashMap<laravel::str::Uuid, Vec<String>>> {
     let mut usage: HashMap<laravel::str::Uuid, Vec<String>> = HashMap::new();
     let resources = Resource::all_live().await?;
 
@@ -346,13 +350,14 @@ pub async fn field_usage_map() -> laravel::Result<HashMap<laravel::str::Uuid, Ve
     Ok(usage)
 }
 
-async fn resource_detail(resource: &Resource) -> laravel::Result<ResourceDetail> {
-    let (_, record_count) = table_status_and_count(&resource.name).await;
-    Ok(resource_detail_with_count(resource, record_count))
-}
+async fn resource_detail(resource: &Resource, user: &User) -> laravel::Result<ResourceDetail> {
+    let snapshot = laravel::resolve::<Registry>().await?.snapshot().await?;
+    let record_count = match snapshot.resource(&resource.name) {
+        Some(resource) => readable_record_count(&resource, caller_for(user).await?).await?,
+        None => 0,
+    };
 
-fn resource_detail_with_count(resource: &Resource, record_count: u64) -> ResourceDetail {
-    ResourceDetail {
+    Ok(ResourceDetail {
         id: resource.id,
         name: resource.name.clone(),
         description: resource.description.clone(),
@@ -362,45 +367,38 @@ fn resource_detail_with_count(resource: &Resource, record_count: u64) -> Resourc
         record_count,
         created_at: resource.created_at.to_string(),
         updated_at: resource.updated_at.to_string(),
-    }
+    })
 }
 
-async fn table_status_and_count(table_name: &str) -> (bool, u64) {
+/// How many live records `caller` can read: none without a read grant.
+pub(crate) async fn readable_record_count(resource: &Arc<ResourceDef>, caller: Caller) -> laravel::Result<i64> {
+    let Ok(grant) = Grant::check(Arc::clone(resource), Action::Read, caller, false) else {
+        return Ok(0);
+    };
+
+    if !table_exists(&resource.name).await {
+        return Ok(0);
+    }
+
+    let row = grant.count().query()?.select_one().await?;
+
+    Ok(row.map(|row| row.try_get::<i64>("total")).transpose()?.unwrap_or(0))
+}
+
+pub(crate) async fn table_exists(table_name: &str) -> bool {
     let connection = match db::default_connection() {
         Ok(connection) => connection,
         Err(error) => {
             tracing::warn!(table = table_name, %error, "Failed to acquire default DB connection");
-            return (false, 0);
+            return false;
         }
     };
 
-    let has_table = match connection.schema().has_table(table_name).await {
+    match connection.schema().has_table(table_name).await {
         Ok(exists) => exists,
         Err(error) => {
-            tracing::warn!(table = table_name, %error, "Failed to check whether resource table exists");
-            return (false, 0);
+            tracing::warn!(table = table_name, %error, "Failed to check resource table existence");
+            false
         }
-    };
-
-    if !has_table {
-        return (false, 0);
     }
-
-    let count = match db::table(table_name)
-        .filter(db::col("deleted_at").is_null())
-        .count()
-        .await
-    {
-        Ok(count) => count,
-        Err(error) => {
-            tracing::warn!(table = table_name, %error, "Failed to count live records for resource table");
-            0
-        }
-    };
-
-    (true, count)
-}
-
-pub async fn count_live_records(table_name: &str) -> u64 {
-    table_status_and_count(table_name).await.1
 }

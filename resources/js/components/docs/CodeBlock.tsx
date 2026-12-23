@@ -21,7 +21,20 @@ function statusBadgeTone(status: number): string {
     return 'bg-[#F0625A]/16 text-[#FF8A82]';
 }
 
-function CopyButton({ text, label }: { text: string; label: string }) {
+const copyClass =
+    'rounded-[5px] bg-white/[0.08] px-2 py-0.5 text-[11px] font-medium text-[#E4E4E7] hover:bg-white/[0.14] hover:text-[#FAFAFA]';
+
+export function CopyButton({
+    text,
+    label,
+    icon,
+    className = copyClass,
+}: {
+    text: string;
+    label: string;
+    icon?: ReactNode;
+    className?: string;
+}) {
     const [status, setStatus] = useState<'idle' | 'copied' | 'failed'>('idle');
 
     useEffect(() => {
@@ -36,7 +49,7 @@ function CopyButton({ text, label }: { text: string; label: string }) {
         <button
             type="button"
             aria-label={status === 'copied' ? 'Copied' : status === 'failed' ? 'Copy failed' : label}
-            className={`rounded-[5px] bg-white/[0.08] px-2 py-0.5 text-[11px] font-medium text-[#E4E4E7] transition-colors hover:bg-white/[0.14] hover:text-[#FAFAFA] ${focusRing}`}
+            className={`transition-colors ${className} ${focusRing}`}
             onClick={() => {
                 if (!navigator.clipboard) {
                     setStatus('failed');
@@ -48,6 +61,7 @@ function CopyButton({ text, label }: { text: string; label: string }) {
                 );
             }}
         >
+            {icon}
             <span aria-live="polite">{display}</span>
         </button>
     );
@@ -120,7 +134,7 @@ function Well({
 const JSON_TOKEN =
     /("(?:\\.|[^"\\])*")\s*:|("(?:\\.|[^"\\])*")|\b(true|false|null)\b|(-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)/g;
 
-function highlightJson(source: string): ReactNode {
+export function highlightJson(source: string): ReactNode {
     const parts: ReactNode[] = [];
     let lastIndex = 0;
     let key = 0;

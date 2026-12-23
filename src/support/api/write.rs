@@ -20,6 +20,8 @@ pub enum Mode {
 pub struct Writer<'a> {
     pub resource: &'a ResourceDef,
     pub writable: &'a [String],
+    /// The fields a replace resets when the document leaves them out.
+    pub replaced: &'a [String],
     pub checks: &'a [Check],
     pub claims: &'a Claims,
 }
@@ -68,7 +70,7 @@ impl Writer<'_> {
 
         if mode != Mode::Patch {
             for field in &self.resource.fields {
-                let settable = mode == Mode::Create || self.writable.contains(&field.name);
+                let settable = mode == Mode::Create || self.replaced.contains(&field.name);
 
                 if settable
                     && !attributes.contains_key(&field.name)
@@ -89,7 +91,7 @@ impl Writer<'_> {
                     }
                 }
                 None if field.required
-                    && (mode == Mode::Create || (mode == Mode::Replace && self.writable.contains(&field.name))) =>
+                    && (mode == Mode::Create || (mode == Mode::Replace && self.replaced.contains(&field.name))) =>
                 {
                     errors.push(required(field, self.writable.contains(&field.name)));
                 }

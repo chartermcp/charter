@@ -1,3 +1,4 @@
+mod assistant;
 mod cli_errors;
 mod config;
 mod fields;

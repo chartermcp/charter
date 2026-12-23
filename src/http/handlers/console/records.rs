@@ -1,7 +1,6 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use laravel::db;
 use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
 use laravel::str::Uuid;
@@ -10,7 +9,7 @@ use serde::Serialize;
 use serde_json::{Map, Value, json};
 
 use crate::actions::fields::AUTH_USERS;
-use crate::http::handlers::console::resources::{count_live_records, find_resource_or_404};
+use crate::http::handlers::console::resources::{find_resource_or_404, readable_record_count, table_exists};
 use crate::models::{Permission, Resource, Role, User};
 use crate::support::api::authorized::{Caller, Grant, record_id};
 use crate::support::api::document;
@@ -18,7 +17,7 @@ use crate::support::api::query::Param;
 use crate::support::api::write::Mode;
 use crate::support::api::{ApiError, ApiErrors};
 use crate::support::authz::{Action, Claims};
-use crate::support::registry::{FieldDef, FieldKind, Registry, ResourceDef};
+use crate::support::registry::{FieldDef, FieldKind, Registry, ResourceDef, Snapshot};
 
 #[laravel::query]
 pub struct RecordsIndexQuery {
@@ -93,6 +92,7 @@ pub async fn index(
 
     let caller = caller_for(&user).await?;
     let capabilities = capabilities_for(&resource_def, &caller);
+    let record_count = readable_record_count(&resource_def, caller.clone()).await?;
     let page_num = query.page.unwrap_or(1).max(1);
     let per_page = query.per_page.unwrap_or(25).clamp(1, 100);
     let offset = (page_num - 1) * per_page;
@@ -130,14 +130,8 @@ pub async fn index(
             params.push((format!("{searchable}__contains"), Param::Text(term.clone())));
         }
 
-        match Grant::check(Arc::clone(&resource_def), Action::Read, caller, false)
-            .map_err(ApiErrors::from)
-            .and_then(|grant| grant.list_params(params))
-        {
-            Ok(access) => {
-                let (statement, list_query) = access.list()?;
-                let rows = statement.query()?.select().await?;
-                let doc = document::page(&access.resource, &rows, list_query)?;
+        match list_page(&resource_def, caller, params).await? {
+            Ok(doc) => {
                 let total = doc["meta"]["total"].as_i64().unwrap_or(0);
                 let items = parse_record_rows(&doc["data"]);
                 (items, total, false, None)
@@ -148,7 +142,6 @@ pub async fn index(
 
     let last_page = ((total + per_page - 1) / per_page).max(1);
     let fields = build_field_meta(&resource_def, &[]);
-    let record_count = count_live_records(&resource_model.name).await;
 
     Ok(inertia::render(
         "console/records/Index",
@@ -199,7 +192,7 @@ pub async fn create(Authenticated(user): Authenticated<User>, Params(name): Para
     let writable = create_grant.as_ref().map_or(&[][..], |grant| grant.fields.as_slice());
 
     let fields = build_field_meta(&resource_def, writable);
-    let relation_options = load_relation_options(&resource_def).await;
+    let relation_options = load_relation_options(&resource_def, &snapshot, &caller).await?;
     let role_access = load_role_access(&resource_model).await?;
 
     let mut defaults = Map::new();
@@ -293,7 +286,7 @@ pub async fn edit(
     let writable = update_grant.as_ref().map_or(&[][..], |grant| grant.fields.as_slice());
     let fields = build_field_meta(&resource_def, writable);
 
-    let access = Grant::check(Arc::clone(&resource_def), Action::Read, caller, true)
+    let access = Grant::check(Arc::clone(&resource_def), Action::Read, caller.clone(), true)
         .map_err(|_| laravel::abort_with(403, "Your role does not allow viewing this record."))?
         .show(id, None)
         .map_err(|_| laravel::abort(400))?;
@@ -301,7 +294,7 @@ pub async fn edit(
     let row = access.show()?.query()?.select_one().await?;
     let found = document::found(&access.resource, row.as_ref())?.ok_or_else(|| laravel::abort(404))?;
 
-    let relation_options = load_relation_options(&resource_def).await;
+    let relation_options = load_relation_options(&resource_def, &snapshot, &caller).await?;
     let role_access = load_role_access(&resource_model).await?;
 
     Ok(inertia::render(
@@ -414,7 +407,7 @@ fn capabilities_for(resource: &ResourceDef, caller: &Caller) -> Capabilities {
     }
 }
 
-async fn caller_for(user: &User) -> laravel::Result<Caller> {
+pub(crate) async fn caller_for(user: &User) -> laravel::Result<Caller> {
     let mut role_ids = user
         .live_roles()
         .await?
@@ -536,25 +529,32 @@ fn format_api_errors(errors: &ApiErrors) -> String {
         .join("; ")
 }
 
-async fn table_exists(table_name: &str) -> bool {
-    let connection = match db::default_connection() {
-        Ok(connection) => connection,
-        Err(error) => {
-            tracing::warn!(table = table_name, %error, "Failed to acquire default DB connection");
-            return false;
-        }
+/// A page of the records `caller` can read, or why there is none.
+async fn list_page(
+    resource: &Arc<ResourceDef>,
+    caller: Caller,
+    params: Vec<(String, Param)>,
+) -> laravel::Result<Result<Value, ApiErrors>> {
+    let access = match Grant::check(Arc::clone(resource), Action::Read, caller, false)
+        .map_err(ApiErrors::from)
+        .and_then(|grant| grant.list_params(params))
+    {
+        Ok(access) => access,
+        Err(errors) => return Ok(Err(errors)),
     };
 
-    match connection.schema().has_table(table_name).await {
-        Ok(exists) => exists,
-        Err(error) => {
-            tracing::warn!(table = table_name, %error, "Failed to check resource table existence");
-            false
-        }
-    }
+    let (statement, query) = access.list()?;
+    let rows = statement.query()?.select().await?;
+
+    document::page(&access.resource, &rows, query).map(Ok)
 }
 
-async fn load_relation_options(resource: &ResourceDef) -> BTreeMap<String, Vec<RelationOption>> {
+/// The records each relation field can point at, limited to what `caller` can read.
+async fn load_relation_options(
+    resource: &ResourceDef,
+    snapshot: &Snapshot,
+    caller: &Caller,
+) -> laravel::Result<BTreeMap<String, Vec<RelationOption>>> {
     let mut options = BTreeMap::new();
 
     for field in &resource.fields {
@@ -583,49 +583,45 @@ async fn load_relation_options(resource: &ResourceDef) -> BTreeMap<String, Vec<R
                     Vec::new()
                 }
             }
-        } else if table_exists(target).await {
-            let safe_table = target.replace('"', "");
-            let sql = format!(
-                "SELECT id, data FROM \"{safe_table}\" WHERE deleted_at IS NULL ORDER BY updated_at DESC LIMIT 100"
-            );
-            let rows = match db::default_connection() {
-                Ok(connection) => match connection.query(db::AssertSqlSafe(sql)).select().await {
-                    Ok(rows) => rows,
-                    Err(error) => {
-                        tracing::warn!(target, %error, "Failed to query relation target options");
-                        Vec::new()
-                    }
-                },
-                Err(error) => {
-                    tracing::warn!(target, %error, "Failed to acquire DB connection for relation target options");
-                    Vec::new()
-                }
-            };
-
-            rows.into_iter()
-                .filter_map(|row| {
-                    let id = row.try_get::<Uuid>("id").ok()?;
-                    let id_str = id.to_string();
-                    let data = row.try_get::<Value>("data").ok().unwrap_or(Value::Null);
-                    let label = data
-                        .as_object()
-                        .and_then(|map| {
-                            ["title", "name", "slug", "email", "label"]
-                                .iter()
-                                .find_map(|key| map.get(*key).and_then(Value::as_str))
-                        })
-                        .map_or_else(|| id_str.clone(), |text| format!("{text} ({})", &id_str[..8]));
-                    Some(RelationOption { id: id_str, label })
-                })
-                .collect()
         } else {
-            Vec::new()
+            match snapshot.resource(target) {
+                Some(target) => readable_options(&target, caller).await?,
+                None => Vec::new(),
+            }
         };
 
         options.insert(target.to_string(), candidates);
     }
 
-    options
+    Ok(options)
+}
+
+/// The most recently updated records of `resource` that `caller` can read, labelled with the first
+/// naming field they can read, or with the id.
+async fn readable_options(resource: &Arc<ResourceDef>, caller: &Caller) -> laravel::Result<Vec<RelationOption>> {
+    if !table_exists(&resource.name).await {
+        return Ok(Vec::new());
+    }
+
+    let params = vec![
+        (String::from("_limit"), Param::Text(String::from("100"))),
+        (String::from("_sort"), Param::Text(String::from("-updated_at"))),
+    ];
+    let Ok(page) = list_page(resource, caller.clone(), params).await? else {
+        return Ok(Vec::new());
+    };
+
+    Ok(parse_record_rows(&page["data"])
+        .into_iter()
+        .map(|RecordRow { id, attributes }| {
+            let label = ["title", "name", "slug", "email", "label"]
+                .iter()
+                .find_map(|key| attributes.get(*key).and_then(Value::as_str))
+                .map_or_else(|| id.clone(), |text| format!("{text} ({})", &id[..8]));
+
+            RelationOption { id, label }
+        })
+        .collect())
 }
 
 async fn load_role_access(resource: &Resource) -> laravel::Result<Vec<RoleAccessSummary>> {

@@ -443,8 +443,8 @@ export default function ResourceSettings({
                                 </p>
                                 <p className="mt-2 font-mono text-[11.5px] text-faint">
                                     Impact: {fieldCount} bound field{fieldCount === 1 ? '' : 's'} ·{' '}
-                                    {resource.recordCount} live record{resource.recordCount === 1 ? '' : 's'} ·{' '}
-                                    {roleAccess.length} role{roleAccess.length === 1 ? '' : 's'} with grants
+                                    {resource.recordCount} live record{resource.recordCount === 1 ? '' : 's'} you can
+                                    read · {roleAccess.length} role{roleAccess.length === 1 ? '' : 's'} with grants
                                 </p>
                             </div>
                             <ConsoleButton
@@ -502,7 +502,7 @@ export default function ResourceSettings({
                                 <dd className="font-mono text-foreground">{fieldCount}</dd>
                             </div>
                             <div className="flex items-center justify-between gap-2">
-                                <dt className="text-muted">Live records</dt>
+                                <dt className="text-muted">Live records you can read</dt>
                                 <dd className="font-mono text-foreground">{resource.recordCount}</dd>
                             </div>
                             <div className="flex items-center justify-between gap-2 border-t border-line pt-2.5">

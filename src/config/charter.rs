@@ -88,6 +88,22 @@ pub struct Charter {
     #[env("CHARTER_LICENSE")]
     pub license: Option<String>,
 
+    /// Turn Assistant off for every user. Overrides the operator's database toggle.
+    #[env("CHARTER_DISABLE_AI", default = false)]
+    pub disable_ai: bool,
+
+    /// Use only provider credentials from the environment and ignore stored user and system keys.
+    #[env("CHARTER_AI_KEY_OVERRIDE", default = false)]
+    pub ai_key_override: bool,
+
+    /// Comma-separated AI provider names withheld from Assistant, matched case-insensitively.
+    #[env("CHARTER_AI_DISABLED_PROVIDERS", default = "")]
+    pub ai_disabled_providers: String,
+
+    /// The SDK reads this too, but only the variable itself shows that a deployment wants Ollama.
+    #[env("OLLAMA_URL")]
+    pub ollama_url: Option<String>,
+
     /// Supporting-site endpoint that reports whether `CHARTER_LICENSE` is valid for a host.
     #[env("CHARTER_LICENSE_VERIFY_URL", default = "https://chartermcp.com/api/licenses/verify")]
     pub license_verify_url: String,
@@ -110,6 +126,34 @@ impl Charter {
 
     pub fn allows_signup(&self) -> bool {
         self.allow_signup
+    }
+
+    /// Provider names from `CHARTER_AI_DISABLED_PROVIDERS`, lowercased and trimmed.
+    pub fn disabled_ai_providers(&self) -> Vec<String> {
+        let mut names = self
+            .ai_disabled_providers
+            .split(',')
+            .map(|name| name.trim().to_ascii_lowercase())
+            .filter(|name| !name.is_empty())
+            .collect::<Vec<_>>();
+
+        names.sort();
+        names.dedup();
+        names
+    }
+
+    pub fn is_ai_provider_disabled(&self, provider: &str) -> bool {
+        let provider = provider.trim();
+
+        self.ai_disabled_providers
+            .split(',')
+            .map(str::trim)
+            .any(|name| !name.is_empty() && name.eq_ignore_ascii_case(provider))
+    }
+
+    /// Trimmed `OLLAMA_URL`, or `None` when unset or blank.
+    pub fn ollama_url(&self) -> Option<&str> {
+        self.ollama_url.as_deref().map(str::trim).filter(|url| !url.is_empty())
     }
 
     /// Trimmed `CHARTER_LICENSE`, or `None` when unset or blank.

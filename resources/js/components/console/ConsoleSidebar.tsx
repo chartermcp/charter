@@ -8,6 +8,7 @@ import { formatResourceName } from './format';
 import { NavItem } from './NavItem';
 import { useConsoleSidebar } from './SidebarContext';
 import {
+    AssistantIcon,
     BookOpenIcon,
     ChevronRightIcon,
     ClockListIcon,
@@ -267,6 +268,14 @@ export function ConsoleSidebar() {
                             System
                         </p>
                     )}
+
+                    <NavItem
+                        href="/console/assistant"
+                        label="Assistant"
+                        icon={<AssistantIcon className="size-[15px]" />}
+                        active={path === '/console/assistant' || path.startsWith('/console/assistant/')}
+                        collapsed={collapsed}
+                    />
 
                     <NavItem
                         href="/console/ledger"

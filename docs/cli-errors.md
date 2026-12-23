@@ -89,6 +89,29 @@ error[args.confirmation_required]: --prune deletes rows and drops their data tab
 {"error":{"code":"args.confirmation_required","summary":"--prune deletes rows and drops their data tables. Pass --yes to confirm","detail":null,"fields":[],"next_steps":["Re-run with `--yes` once you have read what it removes."],"exit_code":6}}
 ```
 
+### `assistant.*`
+
+#### `assistant.unavailable` — exit 5
+
+Fires when `charter assistant` cannot run: `CHARTER_DISABLE_AI` is set, an operator turned
+Assistant off in the console, or no provider has a usable credential. The summary gives the reason.
+
+```sh
+CHARTER_DISABLE_AI=true charter assistant
+```
+
+```
+error[assistant.unavailable]: Assistant is disabled by CHARTER_DISABLE_AI.
+
+  next steps:
+    1. Check the `CHARTER_*AI*` variables in `.env` and the Assistant settings in the console.
+```
+
+Without a usable credential, add a system key in the console's Assistant settings, or set a provider
+API key in `.env`. When `CHARTER_AI_KEY_OVERRIDE` is on, stored keys are ignored and only `.env`
+counts. Ollama counts once `OLLAMA_URL`, `OLLAMA_API_KEY`, or `AI_PROVIDER=ollama` is set, or an
+Ollama key is saved.
+
 ### `config.*`
 
 #### `config.invalid_file` — exit 5
@@ -366,6 +389,7 @@ error[runtime.internal]: could not start the MCP server: address already in use
 | Code | Exit | Example trigger |
 | --- | --- | --- |
 | `args.confirmation_required` | 6 | `config:import --apply --prune` without `--yes` |
+| `assistant.unavailable` | 5 | Assistant is off, or has no usable credential |
 | `config.invalid_file` | 5 | `--path schema.yaml` |
 | `db.connect_failed` | 5 | Missing `.env` / unreachable Postgres on boot |
 | `db.conflict` | 4 | Creating a role/resource/field/user that already exists |

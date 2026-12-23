@@ -1,0 +1,82 @@
+# Import on top of charter.toml. The admin role can update every field below but read only `title`.
+
+[[fields]]
+name = "notes"
+type = "text"
+
+[[fields]]
+name = "score"
+type = "number"
+
+[[fields]]
+name = "due_at"
+type = "datetime"
+
+[[fields]]
+name = "details"
+type = "json"
+
+[[fields]]
+name = "priority"
+type = "string"
+
+[[fields]]
+name = "urgent"
+type = "boolean"
+
+[[fields]]
+name = "owner"
+type = "relation"
+relations = { resource = "auth_users", type = "many-to-one" }
+
+[[fields]]
+name = "watchers"
+type = "relation"
+relations = { resource = "auth_users", type = "many-to-many" }
+
+[[resources]]
+name = "tickets"
+enabled = true
+fields = [
+  { field = "title", required = true },
+  { field = "notes" },
+  { field = "score" },
+  { field = "due_at" },
+  { field = "details" },
+  { field = "priority", defaultValue = "normal" },
+  { field = "urgent" },
+  { field = "owner" },
+  { field = "watchers" },
+]
+
+[[resources]]
+name = "memos"
+enabled = true
+fields = [
+  { field = "title", required = true },
+  { field = "notes", required = true },
+]
+
+[[permissions]]
+resourceName = "tickets"
+role = "admin"
+action = "read"
+fields = ["id", "title"]
+
+[[permissions]]
+resourceName = "tickets"
+role = "admin"
+action = "update"
+fields = ["title", "notes", "score", "due_at", "details", "priority", "urgent", "owner", "watchers"]
+
+[[permissions]]
+resourceName = "memos"
+role = "admin"
+action = "read"
+fields = ["id", "title"]
+
+[[permissions]]
+resourceName = "memos"
+role = "admin"
+action = "update"
+fields = ["title", "notes"]

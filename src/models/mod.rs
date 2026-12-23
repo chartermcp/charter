@@ -1,3 +1,5 @@
+mod ai_provider_key;
+mod ai_setting;
 mod fields;
 mod ledger_entry;
 mod permission;
@@ -8,6 +10,8 @@ mod role_user;
 mod token;
 mod user;
 
+pub use ai_provider_key::{AiProviderKey, AiProviderKeyFactory};
+pub use ai_setting::AiSetting;
 pub use fields::Field;
 pub use ledger_entry::{LedgerEntry, LedgerEntryFactory, LedgerFilter};
 pub use permission::{Permission, PermissionFactory};

@@ -1,4 +1,5 @@
 pub mod account;
+pub mod assistant;
 pub mod auth;
 pub mod auth_tokens;
 pub mod console;

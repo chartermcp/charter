@@ -2,6 +2,7 @@ mod access;
 mod dashboard;
 mod permissions;
 mod profile;
+mod record_permissions;
 mod records;
 mod resources;
 mod system;

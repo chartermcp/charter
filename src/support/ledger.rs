@@ -10,7 +10,7 @@ use laravel::model::{Created, Deleted, Model, Updated, create};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
-use crate::models::{AccessToken, Field, LedgerEntry, Permission, Resource, Role, User};
+use crate::models::{AccessToken, AiProviderKey, Field, LedgerEntry, Permission, Resource, Role, User};
 
 const ACTOR_KEY: &str = "ledger.actor";
 const SOURCE_KEY: &str = "ledger.source";
@@ -111,6 +111,7 @@ pub fn register(events: &mut Dispatcher) {
     register_model::<Field>(events);
     register_model::<Permission>(events);
     register_model::<AccessToken>(events);
+    register_model::<AiProviderKey>(events);
 }
 
 fn register_model<M: Ledgered>(events: &mut Dispatcher) {
