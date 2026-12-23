@@ -143,9 +143,12 @@ impl Charter {
     }
 
     pub fn is_ai_provider_disabled(&self, provider: &str) -> bool {
-        let provider = provider.trim().to_ascii_lowercase();
+        let provider = provider.trim();
 
-        self.disabled_ai_providers().contains(&provider)
+        self.ai_disabled_providers
+            .split(',')
+            .map(str::trim)
+            .any(|name| !name.is_empty() && name.eq_ignore_ascii_case(provider))
     }
 
     /// Trimmed `OLLAMA_URL`, or `None` when unset or blank.

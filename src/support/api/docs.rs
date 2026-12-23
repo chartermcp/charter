@@ -1611,7 +1611,7 @@ fn json_number(value: f64) -> Value {
 fn field_page(field: &FieldDef) -> DocsField {
     DocsField {
         name: field.name.clone(),
-        kind: type_name(field.kind).to_string(),
+        kind: field.kind.as_str().to_string(),
         required: field.required,
         description: field_docs(field),
     }
@@ -1647,10 +1647,6 @@ fn return_rows(resource: &ResourceDef, fields: &[DocsField]) -> Vec<ReturnRow> {
         required: true,
     });
     rows
-}
-
-fn type_name(kind: FieldKind) -> &'static str {
-    kind.as_str()
 }
 
 fn field_docs(field: &FieldDef) -> Option<String> {

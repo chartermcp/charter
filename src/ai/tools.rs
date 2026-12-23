@@ -23,6 +23,7 @@ use crate::support::registry::{Registry, ResourceDef, Snapshot};
 
 const OPERATOR_SCHEMAS: [&str; 4] = ["users", "roles", "permissions", "configuration"];
 
+#[derive(Debug)]
 pub struct AssistantAgent {
     claims: Claims,
     pub operator: bool,
@@ -166,8 +167,8 @@ pub async fn describe_resource(
 
     let resource = agent.resource(&name).await?;
 
-    let visible_fields: Vec<String> = if agent.operator {
-        resource.fields.iter().map(|field| field.name.clone()).collect()
+    let grant = if agent.operator {
+        None
     } else {
         let Some(permission) = resource.grant(Action::Read, &agent.role_ids) else {
             return Err(rejected(ApiError::forbidden(format!(
@@ -175,15 +176,20 @@ pub async fn describe_resource(
                 resource.name
             ))));
         };
-
-        permission.fields.clone()
+        Some(permission)
     };
-    let visible: HashSet<&str> = visible_fields.iter().map(String::as_str).collect();
+    let visible: Option<HashSet<&str>> = grant
+        .as_ref()
+        .map(|permission| permission.fields.iter().map(String::as_str).collect());
 
     let fields = resource
         .fields
         .iter()
-        .filter(|field| visible.contains(field.name.as_str()))
+        .filter(|field| {
+            visible
+                .as_ref()
+                .is_none_or(|visible| visible.contains(field.name.as_str()))
+        })
         .map(|field| field_json(field))
         .collect::<Vec<_>>();
 

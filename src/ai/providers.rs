@@ -53,6 +53,7 @@ impl KeySource {
     }
 }
 
+#[derive(Debug)]
 pub struct ResolvedProvider {
     pub provider: String,
     pub config: ProviderConfig,
@@ -98,7 +99,7 @@ impl ResolutionError {
     }
 }
 
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub struct Selection<'a> {
     pub key_id: Option<Uuid>,
     /// Use the environment credential even when a stored key is the provider's default.

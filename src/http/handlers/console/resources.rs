@@ -321,7 +321,7 @@ pub async fn destroy(Params(name): Params<String>) -> laravel::Result<Redirect> 
     Ok(Redirect::to("/console"))
 }
 
-pub async fn find_resource_or_404(name: &str) -> laravel::Result<Resource> {
+pub(crate) async fn find_resource_or_404(name: &str) -> laravel::Result<Resource> {
     Resource::query()
         .filter(Resource::deleted_at.is_null() & Resource::name.eq(name))
         .first()
@@ -329,7 +329,7 @@ pub async fn find_resource_or_404(name: &str) -> laravel::Result<Resource> {
         .ok_or_else(|| laravel::abort(404))
 }
 
-pub async fn field_usage_map() -> laravel::Result<HashMap<laravel::str::Uuid, Vec<String>>> {
+pub(crate) async fn field_usage_map() -> laravel::Result<HashMap<laravel::str::Uuid, Vec<String>>> {
     let mut usage: HashMap<laravel::str::Uuid, Vec<String>> = HashMap::new();
     let resources = Resource::all_live().await?;
 
