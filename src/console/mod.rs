@@ -1,3 +1,4 @@
+mod assistant;
 mod config;
 pub(crate) mod error;
 mod fields;

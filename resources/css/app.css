@@ -29,6 +29,8 @@
     --color-field-line: var(--field-line);
     --color-badge-post: var(--badge-post);
     --color-badge-danger: var(--badge-danger);
+    --color-badge-success: var(--badge-success);
+    --color-badge-warning: var(--badge-warning);
     --color-success: var(--success);
     --color-warning: var(--warning);
 }
@@ -55,6 +57,8 @@
     --field-line: #6f6880;
     --badge-post: #1e40af;
     --badge-danger: #9f2d24;
+    --badge-success: #166534;
+    --badge-warning: #92400e;
     --success: #15803d;
     --warning: #b45309;
     --ink: #fafafa;
@@ -94,6 +98,8 @@
         --field-line: #8e8e9c;
         --badge-post: #93c5fd;
         --badge-danger: #ff8a82;
+        --badge-success: #4ade80;
+        --badge-warning: #fbbf24;
         --success: #4ade80;
         --warning: #fbbf24;
         --ink: #09090b;

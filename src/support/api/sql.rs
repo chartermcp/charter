@@ -252,6 +252,19 @@ pub fn list(resource: &ResourceDef, query: &ListQuery, filters: &[Filter], claim
     sql
 }
 
+/// One row: how many live records the filters admit, as `total`.
+pub fn count(resource: &ResourceDef, filters: &[Filter], claims: &Claims) -> Sql {
+    let mut sql = Sql::new();
+
+    sql.push(&format!(
+        "SELECT count(*) AS total FROM {} WHERE deleted_at IS NULL",
+        table(resource)
+    ));
+    sql.permission(filters, claims);
+
+    sql
+}
+
 pub fn show(resource: &ResourceDef, id: Uuid, fields: &[String], filters: &[Filter], claims: &Claims) -> Sql {
     let mut sql = Sql::new();
 
@@ -358,8 +371,8 @@ pub fn insert(resource: &ResourceDef, written: &Map<String, Value>, fields: &[St
 pub enum Write<'a> {
     /// Merge the written attributes into the row.
     Patch,
-    /// Replace every attribute the caller may write, keeping the rest.
-    Replace { writable: &'a [String] },
+    /// Replace the named attributes, keeping the rest.
+    Replace { replaced: &'a [String] },
 }
 
 pub fn update(
@@ -390,8 +403,8 @@ pub fn update(
 
     let base = match write {
         Write::Patch => String::from("data"),
-        Write::Replace { writable } => {
-            let removed = writable
+        Write::Replace { replaced } => {
+            let removed = replaced
                 .iter()
                 .map(|name| format!(" - {}::text", key(name)))
                 .collect::<String>();

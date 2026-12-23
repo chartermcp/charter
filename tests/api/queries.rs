@@ -244,3 +244,101 @@ async fn permission_filters_always_apply_on_top_of_client_filters(app: Applicati
 
     Ok(())
 }
+
+#[laravel::test]
+async fn an_at_most_permission_compares_numbers_by_value(app: Application) -> laravel::Result<()> {
+    let api = posts(&app, &[(Action::Create, ALL)]).await?;
+
+    for action in [Action::Read, Action::Update, Action::Delete] {
+        api.role
+            .give_permission_to(
+                &api.resource,
+                action,
+                crate::support::names(ALL),
+                Some(json!([{ "field": "views", "operator": "lte", "value": 5000 }])),
+                None,
+                None,
+            )
+            .await?;
+    }
+
+    let mut paths = Vec::new();
+
+    for (title, views) in [("fewer digits", 900), ("over the limit", 12000)] {
+        let created = app
+            .post("/v1/posts")
+            .token(&api.token)
+            .json(json!({ "data": { "type": "posts", "attributes": { "title": title, "views": views } } }))
+            .await;
+
+        created.assert_created();
+        paths.push(format!(
+            "/v1/posts/{}",
+            created.json()["data"]["id"].as_str().expect("id")
+        ));
+    }
+
+    let (allowed, forbidden) = (&paths[0], &paths[1]);
+    let rename = json!({ "data": { "type": "posts", "attributes": { "title": "renamed" } } });
+
+    let listed = app.get("/v1/posts").token(&api.token).await;
+    listed.assert_ok().assert_json_path("meta.total", 1);
+    assert_eq!(titles(&listed), vec!["fewer digits"]);
+
+    app.get(forbidden).token(&api.token).await.assert_not_found();
+    app.patch(forbidden)
+        .token(&api.token)
+        .json(rename.clone())
+        .await
+        .assert_not_found();
+    app.delete(forbidden).token(&api.token).await.assert_not_found();
+
+    app.get(allowed).token(&api.token).await.assert_ok();
+    app.patch(allowed).token(&api.token).json(rename).await.assert_ok();
+    app.delete(allowed).token(&api.token).await.assert_no_content();
+
+    Ok(())
+}
+
+/// The titles a caller lists when a rule compares `views` with 5, over rows storing 5.0 and 7.
+async fn titles_admitted_by(app: &Application, operator: &str) -> laravel::Result<Vec<String>> {
+    let api = posts(app, &[(Action::Create, ALL)]).await?;
+
+    api.role
+        .give_permission_to(
+            &api.resource,
+            Action::Read,
+            crate::support::names(ALL),
+            Some(json!([{ "field": "views", "operator": operator, "value": 5 }])),
+            None,
+            None,
+        )
+        .await?;
+
+    for (title, views) in [("five", json!(5.0)), ("seven", json!(7))] {
+        app.post("/v1/posts")
+            .token(&api.token)
+            .json(json!({ "data": { "type": "posts", "attributes": { "title": title, "views": views } } }))
+            .await
+            .assert_created();
+    }
+
+    let listed = app.get("/v1/posts").token(&api.token).await;
+    listed.assert_ok();
+
+    Ok(titles(&listed))
+}
+
+#[laravel::test]
+async fn an_equals_permission_shows_the_same_number_written_differently(app: Application) -> laravel::Result<()> {
+    assert_eq!(titles_admitted_by(&app, "eq").await?, ["five"]);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_not_equal_permission_hides_the_same_number_written_differently(app: Application) -> laravel::Result<()> {
+    assert_eq!(titles_admitted_by(&app, "neq").await?, ["seven"]);
+
+    Ok(())
+}

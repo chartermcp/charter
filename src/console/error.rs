@@ -15,6 +15,7 @@ use crate::actions::ledger::LedgerError;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Code {
     ArgsConfirmationRequired,
+    AssistantUnavailable,
     ConfigInvalidFile,
     DbConflict,
     DbConnectFailed,
@@ -40,6 +41,7 @@ impl Code {
     pub(crate) const fn as_str(self) -> &'static str {
         match self {
             Self::ArgsConfirmationRequired => "args.confirmation_required",
+            Self::AssistantUnavailable => "assistant.unavailable",
             Self::ConfigInvalidFile => "config.invalid_file",
             Self::DbConflict => "db.conflict",
             Self::DbConnectFailed => "db.connect_failed",
@@ -65,7 +67,7 @@ impl Code {
     pub(crate) const fn exit_code(self) -> u8 {
         match self {
             Self::ArgsConfirmationRequired => 6,
-            Self::ConfigInvalidFile | Self::DbConnectFailed => 5,
+            Self::AssistantUnavailable | Self::ConfigInvalidFile | Self::DbConnectFailed => 5,
             Self::DbConflict | Self::FileExists => 4,
             Self::LookupNotFound | Self::RegistryNotFound | Self::FileNotFound => 3,
             Self::PromptCancelled | Self::PromptInputEnded => 7,
@@ -85,6 +87,7 @@ impl Code {
     #[cfg(test)]
     const ALL: &'static [Self] = &[
         Self::ArgsConfirmationRequired,
+        Self::AssistantUnavailable,
         Self::ConfigInvalidFile,
         Self::DbConflict,
         Self::DbConnectFailed,

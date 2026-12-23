@@ -211,6 +211,24 @@ export function PanelLeftIcon(props: IconProps) {
     );
 }
 
+export function AssistantIcon(props: IconProps) {
+    return (
+        <svg
+            viewBox="0 0 16 16"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth={1.5}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            {...props}
+        >
+            <path d="M8 1.75 9.15 5.1 12.5 6.25 9.15 7.4 8 10.75 6.85 7.4 3.5 6.25 6.85 5.1 8 1.75Z" />
+            <path d="M12.25 10.25 12.75 11.5 14 12l-1.25.5-.5 1.25-.5-1.25L10.5 12l1.25-.5.5-1.25Z" />
+            <path d="M3.5 10.75v3M2 12.25h3" />
+        </svg>
+    );
+}
+
 export function XIcon(props: IconProps) {
     return (
         <svg
@@ -255,6 +273,22 @@ export function ChevronRightIcon(props: IconProps) {
             {...props}
         >
             <path d="m6 3.5 4.5 4.5L6 12.5" />
+        </svg>
+    );
+}
+
+export function ChevronDownIcon(props: IconProps) {
+    return (
+        <svg
+            viewBox="0 0 16 16"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth={1.5}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            {...props}
+        >
+            <path d="m4 6 4 4 4-4" />
         </svg>
     );
 }

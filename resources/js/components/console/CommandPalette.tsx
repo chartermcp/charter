@@ -68,6 +68,14 @@ export function CommandPalette({ open, onClose }: Props) {
             { id: 'users', label: 'Users', section: 'Access Control', href: '/console/users' },
             { id: 'tokens', label: 'API Tokens', section: 'Access Control', href: '/console/tokens' },
             { id: 'ledger', label: 'Audit Ledger', section: 'System', href: '/console/ledger' },
+            { id: 'assistant', label: 'Assistant', section: 'System', href: '/console/assistant' },
+            {
+                id: 'assistant-settings',
+                label: 'Assistant settings',
+                section: 'System',
+                hint: 'Provider keys',
+                href: '/console/assistant/settings',
+            },
             { id: 'config', label: 'charter.toml', section: 'System', href: '/console/config' },
             {
                 id: 'profile',

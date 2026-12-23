@@ -1,0 +1,26 @@
+# Import on top of charter.toml. A `datetime` holds text and a `timestamp` holds a number.
+
+[[fields]]
+name = "starts_at"
+type = "datetime"
+
+[[fields]]
+name = "synced_at"
+type = "timestamp"
+
+[[resources]]
+name = "events"
+enabled = true
+fields = [{ field = "title" }, { field = "starts_at" }, { field = "synced_at" }]
+
+[[permissions]]
+resourceName = "events"
+role = "admin"
+action = "read"
+fields = ["id", "title", "starts_at", "synced_at"]
+
+[[permissions]]
+resourceName = "events"
+role = "admin"
+action = "update"
+fields = ["title", "starts_at", "synced_at"]

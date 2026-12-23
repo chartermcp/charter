@@ -135,6 +135,22 @@ impl FieldKind {
     pub fn is_numeric(self) -> bool {
         matches!(self, Self::Number | Self::Timestamp)
     }
+
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::String => "string",
+            Self::Text => "text",
+            Self::Number => "number",
+            Self::Boolean => "boolean",
+            Self::Datetime => "datetime",
+            Self::Timestamp => "timestamp",
+            Self::Uuid => "uuid",
+            Self::Json => "json",
+            Self::Enum => "enum",
+            Self::Relation => "relation",
+            Self::Other => "other",
+        }
+    }
 }
 
 /// How many records one side of a relation points at.

@@ -20,6 +20,7 @@ use crate::support::registry::{ResourceDef, Snapshot};
 use crate::support::tokens::Principal;
 
 /// The caller as far as authorization is concerned: which roles, and the claims checks compare with.
+#[derive(Clone)]
 pub struct Caller {
     pub role_ids: Vec<Uuid>,
     pub claims: Claims,
@@ -92,6 +93,11 @@ impl Grant {
         Ok(self.plan(Plan::List(list)))
     }
 
+    /// How many live records the caller's row filters admit.
+    pub fn count(&self) -> Sql {
+        sql::count(&self.resource, &self.permission.filters, &self.claims)
+    }
+
     /// One record. Its query string accepts `fields` and nothing else.
     pub fn show(self, id: Uuid, query: Option<&str>) -> Result<Authorized, ApiErrors> {
         let fields = show_fields(query, &self.resource, &self.read.fields)?;
@@ -105,9 +111,11 @@ impl Grant {
 
     /// A create, replace or update, from its JSON:API document.
     pub async fn write(self, mode: Mode, id: Option<Uuid>, body: Option<&[u8]>) -> Result<Authorized, ApiErrors> {
+        let replaced = replaced_fields(&self.permission, &self.read);
         let writer = Writer {
             resource: &self.resource,
             writable: &self.permission.fields,
+            replaced: &replaced,
             checks: &self.permission.checks,
             claims: &self.claims,
         };
@@ -138,6 +146,17 @@ impl Grant {
 pub fn record_id(resource: &ResourceDef, raw: &str) -> Result<Uuid, ApiError> {
     raw.parse::<Uuid>()
         .map_err(|_| ApiError::not_found(format!("No {} record matched that id", resource.name)))
+}
+
+/// The fields a replace resets when they are left out. One the caller cannot read keeps its value,
+/// because they had no way to know it was there to send back.
+fn replaced_fields(permission: &ResolvedPermission, read: &ResolvedPermission) -> Vec<String> {
+    permission
+        .fields
+        .iter()
+        .filter(|field| read.fields.contains(field))
+        .cloned()
+        .collect()
 }
 
 /// What a caller who holds no read permission may read.
@@ -251,14 +270,9 @@ impl Authorized {
 
     /// The update (a replace for `PUT`, a merge for `PATCH`) and the attributes it writes.
     pub fn update(&self) -> laravel::Result<(Sql, &Map<String, Value>)> {
+        let replaced = replaced_fields(&self.permission, &self.read);
         let (id, attributes, write) = match &self.plan {
-            Plan::Replace { id, attributes } => (
-                *id,
-                attributes,
-                Write::Replace {
-                    writable: &self.permission.fields,
-                },
-            ),
+            Plan::Replace { id, attributes } => (*id, attributes, Write::Replace { replaced: &replaced }),
             Plan::Update { id, attributes } => (*id, attributes, Write::Patch),
             _ => return Err(wrong_plan()),
         };

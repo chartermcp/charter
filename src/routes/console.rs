@@ -1,7 +1,7 @@
 use laravel::auth::Authenticate;
 use laravel::prelude::*;
 
-use crate::http::handlers::console;
+use crate::http::handlers::{assistant, console};
 use crate::http::middleware::require_console_admin;
 
 pub fn routes(route: &mut Router) {
@@ -64,6 +64,26 @@ pub fn routes(route: &mut Router) {
             route.put("/console/profile/password", console::profile::update_password);
             route.post("/console/profile/tokens", console::profile::store_token);
             route.delete("/console/profile/tokens/{id}", console::profile::destroy_token);
+
+            // Assistant
+            route.get("/console/assistant", assistant::index);
+            route.post("/console/assistant/messages", assistant::messages::store);
+            route.delete(
+                "/console/assistant/conversations/{id}",
+                assistant::conversations::destroy,
+            );
+            route.post(
+                "/console/assistant/conversations/{id}/stopped-runs",
+                assistant::stopped_runs::store,
+            );
+            route.get("/console/assistant/settings", assistant::settings::show);
+            route.patch("/console/assistant/settings", assistant::settings::update);
+            route.post("/console/assistant/system-keys", assistant::system_keys::store);
+            route.patch("/console/assistant/system-keys/{id}", assistant::system_keys::update);
+            route.delete("/console/assistant/system-keys/{id}", assistant::system_keys::destroy);
+            route.post("/console/assistant/keys", assistant::keys::store);
+            route.patch("/console/assistant/keys/{id}", assistant::keys::update);
+            route.delete("/console/assistant/keys/{id}", assistant::keys::destroy);
 
             // System: audit ledger & charter.toml
             route.get("/console/ledger", console::ledger::index);

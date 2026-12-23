@@ -10,10 +10,20 @@ Before 1.0.0 there is no compatibility promise between releases.
 
 ### Fixed
 
+- Permission row filters that use `gt`, `gte`, `lt`, or `lte` with a number now compare by value. They used to compare as text, so "`views` at most 5000" let through 12000 and hid 900. Records with a missing or non-numeric value don't match. Existing rules need no edits, but some people may see different records after upgrading.
+- Permission row filters that use `eq`, `neq`, `in`, or `nin` now treat 5 and 5.0 as the same number. A "not equal to 5" rule used to let 5.0 through, and an "equals 5" rule hid it.
+- Relation dropdowns and record counts on the console's resource and record pages now follow the signed-in user's read permission. They leave out records that a row filter hides, and dropdown labels use only fields the user can read. Without read access to the related resource, the dropdown is empty.
+- Fixed a bug where saving a record overwrote fields the role can write but not read. The console form cleared them or reset them to defaults, and so did `PUT /v1/{resource}/{id}` when the request left them out. The form now sends only the fields you change, and `PUT` keeps omitted fields the caller cannot read. A required field the role cannot read no longer blocks the save.
+- Fixed a bug where editing a `datetime` field in the console shifted it by the browser's UTC offset. The form now shows and saves these fields in UTC.
+- `timestamp` fields in the console now have a number input. The date picker showed them as empty and could not save them.
 - HTML routes such as `/docs`, `/login`, and `/console` render when the `charter` binary starts outside a source tree. Views and built frontend assets are packed into the binary and unpacked when the current directory has no `resources/views`.
 
 ### Added
 
+- Added Assistant, a chat at `/console/assistant` that answers questions about your resources and records. It runs on the Laravel AI SDK. Its tools are read-only and follow the signed-in user's permissions. Saved conversations keep each run's reasoning, tool calls, and results. You can stop a run and continue the conversation later.
+- Added provider keys for Assistant. Anyone with console access can save personal keys and manage the system keys everyone shares. `CHARTER_AI_KEY_OVERRIDE=true` ignores saved keys and uses the ones in the environment. `CHARTER_AI_DISABLED_PROVIDERS` lists providers to leave out. Ollama is offered once you set `OLLAMA_URL`, `OLLAMA_API_KEY`, or `AI_PROVIDER=ollama`, or save an Ollama key.
+- Added a switch in Assistant's settings that turns it off for everyone. `CHARTER_DISABLE_AI=true` does the same from the environment.
+- Added `charter assistant`, the same chat in the terminal. It uses system keys or keys from the environment, and reads the records that the `CHARTER_ADMIN_ROLE` role can read. Its conversations are separate from the console's. Ctrl-C stops a run, and `/steps` shows what the last run did. It still works when `CHARTER_DISABLE_CONSOLE=true`.
 - Added `charter new`. It asks before it writes `compose.yaml`, runs `git init`, copies `.env.example` to `.env`, and starts Postgres. Pass a path to prepare another directory.
 - Added `charter mcp:stdio` for local registry tools, and `charter mcp:instructions` to print the commands that register that server with common MCP clients.
 - Added built-in `auth_users` as a relation target for signed-up accounts. The name is reserved, so it cannot be created as a resource. Config export keeps relations that point at `auth_users`.

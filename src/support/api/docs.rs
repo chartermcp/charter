@@ -822,7 +822,7 @@ fn resource_actions(resource: &ResourceDef, names: &Names, base: &str) -> Vec<Do
             method: "PUT",
             path: &item,
             summary: format!("Replace {phrase}"),
-            description: "Replaces the record. Omitted fields without a default are cleared. The record id is the `{id}` path segment.".to_string(),
+            description: "Replaces the record. Omitted fields without a default are cleared. Omitted fields the caller cannot read or write keep their values. The record id is the `{id}` path segment.".to_string(),
             parameters: Vec::new(),
             body: Some(RequestBody::new(
                 JSON_API,
@@ -1650,19 +1650,7 @@ fn return_rows(resource: &ResourceDef, fields: &[DocsField]) -> Vec<ReturnRow> {
 }
 
 fn type_name(kind: FieldKind) -> &'static str {
-    match kind {
-        FieldKind::String => "string",
-        FieldKind::Text => "text",
-        FieldKind::Number => "number",
-        FieldKind::Boolean => "boolean",
-        FieldKind::Datetime => "datetime",
-        FieldKind::Timestamp => "timestamp",
-        FieldKind::Uuid => "uuid",
-        FieldKind::Json => "json",
-        FieldKind::Enum => "enum",
-        FieldKind::Relation => "relation",
-        FieldKind::Other => "other",
-    }
+    kind.as_str()
 }
 
 fn field_docs(field: &FieldDef) -> Option<String> {

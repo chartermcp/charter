@@ -76,7 +76,8 @@ function toInputString(value: unknown): string {
     return '';
 }
 
-function toDatetimeLocal(value: unknown): string {
+// The picker has no timezone, so the form shows and reads every date in UTC, as the API returns them.
+function toUtcInput(value: unknown): string {
     if (typeof value !== 'string' || !value) {
         return '';
     }
@@ -166,6 +167,25 @@ function buildSectionGroups(fields: RecordFieldMeta[]): FieldSectionGroup[] {
     return groups;
 }
 
+function isToMany(field: RecordFieldMeta): boolean {
+    return field.relationType === 'many-to-many' || field.relationType === 'one-to-many';
+}
+
+function fromUtcInput(value: string): string {
+    return value === '' ? '' : new Date(`${value}Z`).toISOString();
+}
+
+function blankValue(field: RecordFieldMeta): unknown {
+    if (field.fieldType === 'boolean') {
+        return false;
+    }
+    return field.fieldType === 'relation' && isToMany(field) ? [] : '';
+}
+
+function toJsonDraft(raw: unknown): string {
+    return raw === null || raw === undefined || raw === '' ? '' : JSON.stringify(raw, null, 2);
+}
+
 export default function RecordEdit({
     mode,
     resource,
@@ -176,39 +196,27 @@ export default function RecordEdit({
     capabilities,
     errors,
 }: Props) {
-    const [values, setValues] = useState<Record<string, unknown>>(() => {
-        const initial: Record<string, unknown> = {};
-        for (const field of fields) {
-            const existing = record.attributes[field.name];
-            if (existing !== undefined) {
-                initial[field.name] = existing;
-            } else if (field.defaultValue !== null && field.defaultValue !== undefined) {
-                initial[field.name] = field.defaultValue;
-            } else if (field.fieldType === 'boolean') {
-                initial[field.name] = false;
-            } else if (
-                field.fieldType === 'relation' &&
-                (field.relationType === 'many-to-many' || field.relationType === 'one-to-many')
-            ) {
-                initial[field.name] = [];
-            } else {
-                initial[field.name] = '';
-            }
-        }
-        return initial;
-    });
+    // The record carries every field the role can read, so one that is missing is hidden from it.
+    const isHidden = (field: RecordFieldMeta) => mode === 'edit' && !(field.name in record.attributes);
 
-    const [jsonDrafts, setJsonDrafts] = useState<Record<string, string>>(() => {
-        const drafts: Record<string, string> = {};
-        for (const field of fields) {
-            if (field.fieldType === 'json') {
-                const raw = record.attributes[field.name] ?? field.defaultValue;
-                drafts[field.name] =
-                    raw === null || raw === undefined || raw === '' ? '' : JSON.stringify(raw, null, 2);
-            }
+    const initialValue = (field: RecordFieldMeta): unknown => {
+        if (isHidden(field)) {
+            return field.fieldType === 'json' ? '' : blankValue(field);
         }
-        return drafts;
-    });
+        const value = record.attributes[field.name] ?? (mode === 'create' ? field.defaultValue : null);
+        return field.fieldType === 'json' ? toJsonDraft(value) : (value ?? blankValue(field));
+    };
+
+    // Only what the user changed. JSON fields hold their text. A hidden field is here once the user
+    // chooses to replace it.
+    const [edits, setEdits] = useState<Record<string, unknown>>({});
+    const values = Object.fromEntries(
+        fields.map((field) => [field.name, field.name in edits ? edits[field.name] : initialValue(field)]),
+    );
+    const isChanged = (field: RecordFieldMeta) =>
+        field.name in edits &&
+        (isHidden(field) || JSON.stringify(edits[field.name]) !== JSON.stringify(initialValue(field)));
+
     const [jsonErrors, setJsonErrors] = useState<Record<string, string>>({});
     const [railTab, setRailTab] = useState<RailTab>('record');
     const [processing, setProcessing] = useState(false);
@@ -223,37 +231,40 @@ export default function RecordEdit({
 
     const resourceTitle = formatResourceName(resource.name);
 
-    const recordTitle = useMemo(() => {
-        if (mode === 'create') {
-            return `New ${resourceTitle} record`;
-        }
-        for (const candidate of ['title', 'subject', 'name', 'slug', 'label']) {
-            const val = values[candidate];
-            if (typeof val === 'string' && val.trim().length > 0) {
-                return val.trim();
-            }
-        }
-        return record.id ?? 'Record';
-    }, [mode, resourceTitle, values, record.id]);
+    const recordTitle =
+        mode === 'create'
+            ? `New ${resourceTitle} record`
+            : (['title', 'subject', 'name', 'slug', 'label']
+                  .map((candidate) => values[candidate])
+                  .find((value): value is string => typeof value === 'string' && value.trim() !== '')
+                  ?.trim() ??
+              record.id ??
+              'Record');
 
     const statusValue = typeof values.status === 'string' && values.status.length > 0 ? values.status : null;
 
     const setFieldValue = (name: string, nextValue: unknown) => {
-        setValues((prev) => ({ ...prev, [name]: nextValue }));
+        setEdits((prev) => ({ ...prev, [name]: nextValue }));
     };
+
+    const discardEdit = (name: string) => {
+        setEdits((prev) => Object.fromEntries(Object.entries(prev).filter(([key]) => key !== name)));
+        setJsonErrors((prev) => Object.fromEntries(Object.entries(prev).filter(([key]) => key !== name)));
+    };
+
+    // Creating sends the whole form. Saving sends only changes, so it can't overwrite a value this
+    // role can't read, or one that someone else changed in the meantime.
+    const fieldsToSend = fields.filter((field) => field.writable && (mode === 'create' || isChanged(field)));
 
     const buildPayload = (): { attributes: Record<string, unknown>; valid: boolean } => {
         const attributes: Record<string, unknown> = {};
         const nextJsonErrors: Record<string, string> = {};
 
-        for (const field of fields) {
-            if (!field.writable) {
-                continue;
-            }
+        for (const field of fieldsToSend) {
             const raw = values[field.name];
 
             if (field.fieldType === 'json') {
-                const text = (jsonDrafts[field.name] ?? '').trim();
+                const text = String(raw).trim();
                 if (!text) {
                     if (field.required) {
                         nextJsonErrors[field.name] = 'JSON value is required.';
@@ -270,7 +281,7 @@ export default function RecordEdit({
                 continue;
             }
 
-            if (field.fieldType === 'number') {
+            if (field.fieldType === 'number' || field.fieldType === 'timestamp') {
                 if (raw === '' || raw === null || raw === undefined) {
                     if (mode === 'edit') {
                         attributes[field.name] = null;
@@ -283,16 +294,6 @@ export default function RecordEdit({
 
             if (field.fieldType === 'boolean') {
                 attributes[field.name] = Boolean(raw);
-                continue;
-            }
-
-            if (field.fieldType === 'datetime' || field.fieldType === 'timestamp') {
-                if (typeof raw === 'string' && raw.trim().length > 0) {
-                    const parsed = new Date(raw);
-                    attributes[field.name] = Number.isNaN(parsed.getTime()) ? raw : parsed.toISOString();
-                } else if (mode === 'edit') {
-                    attributes[field.name] = null;
-                }
                 continue;
             }
 
@@ -320,9 +321,11 @@ export default function RecordEdit({
         return { attributes, valid: Object.keys(nextJsonErrors).length === 0 };
     };
 
+    const nothingToSave = mode === 'edit' && fieldsToSend.length === 0;
+
     const submit = (event: React.FormEvent) => {
         event.preventDefault();
-        if (!canSave) {
+        if (!canSave || nothingToSave) {
             return;
         }
         const { attributes, valid } = buildPayload();
@@ -342,6 +345,11 @@ export default function RecordEdit({
             { attributes: attributes as Record<string, never> },
             {
                 preserveScroll: true,
+                // Keep anything typed while the save was running.
+                onSuccess: () =>
+                    setEdits((prev) =>
+                        Object.fromEntries(Object.entries(prev).filter(([name, value]) => value !== edits[name])),
+                    ),
                 onFinish: () => setProcessing(false),
             },
         );
@@ -369,16 +377,21 @@ export default function RecordEdit({
         window.setTimeout(() => setCopiedId(false), 1500);
     };
 
-    const apiSnippet = useMemo(() => {
+    const apiSnippet = (() => {
         const endpoint = mode === 'create' ? `/v1/${resource.name}` : `/v1/${resource.name}/${record.id ?? ':id'}`;
         const verb = mode === 'create' ? 'POST' : 'PATCH';
+        const attributes = Object.fromEntries(
+            fields
+                .filter((field) => !isHidden(field) || field.name in edits)
+                .map((field) => [field.name, values[field.name]]),
+        );
         const preview = JSON.stringify(
-            { data: { type: resource.name, ...(record.id ? { id: record.id } : {}), attributes: values } },
+            { data: { type: resource.name, ...(record.id ? { id: record.id } : {}), attributes } },
             null,
             2,
         );
         return `curl -X ${verb} "$CHARTER_URL${endpoint}" \\\n  -H "Authorization: Bearer $TOKEN" \\\n  -H "Content-Type: application/vnd.api+json" \\\n  -d '${preview}'`;
-    }, [mode, resource.name, record.id, values]);
+    })();
 
     const copyApiSnippet = () => {
         void navigator.clipboard?.writeText(apiSnippet);
@@ -402,6 +415,32 @@ export default function RecordEdit({
         );
 
         const helper = field.description ? <p className="text-[12px] text-muted">{field.description}</p> : null;
+
+        if (isHidden(field) && !(field.name in edits)) {
+            return (
+                <div key={field.name} className="space-y-1.5">
+                    {header}
+                    <div className="flex min-h-9 flex-wrap items-center justify-between gap-2 rounded-[9px] border border-dashed border-line-strong bg-surface-subtle px-3 py-1.5">
+                        <p className="text-[13px] text-muted">
+                            {disabled
+                                ? "Your role can't see this value."
+                                : "Your role can't see this value. Saving keeps it."}
+                        </p>
+                        {!disabled && (
+                            <button
+                                type="button"
+                                aria-label={`Replace ${label}`}
+                                onClick={() => setFieldValue(field.name, initialValue(field))}
+                                className="focus-ring rounded text-[12.5px] font-medium text-foreground hover:opacity-80"
+                            >
+                                Replace value
+                            </button>
+                        )}
+                    </div>
+                    {helper}
+                </div>
+            );
+        }
 
         switch (field.fieldType) {
             case 'text':
@@ -495,22 +534,24 @@ export default function RecordEdit({
                 );
 
             case 'datetime':
-            case 'timestamp':
                 return (
                     <div key={field.name} className="space-y-1.5">
                         {header}
                         <input
                             type="datetime-local"
                             disabled={disabled}
-                            value={toDatetimeLocal(val)}
-                            onChange={(event) => setFieldValue(field.name, event.target.value)}
+                            max="9999-12-31T23:59"
+                            value={toUtcInput(val)}
+                            onChange={(event) => setFieldValue(field.name, fromUtcInput(event.target.value))}
                             className="focus-ring h-9 w-full rounded-[9px] border border-line-strong bg-input-bg px-3 font-mono text-[13px] text-foreground disabled:opacity-60"
                         />
+                        <p className="text-[12px] text-faint">Date and time in UTC.</p>
                         {helper}
                     </div>
                 );
 
             case 'number':
+            case 'timestamp':
                 return (
                     <div key={field.name} className="space-y-1.5">
                         {header}
@@ -553,7 +594,7 @@ export default function RecordEdit({
                 );
 
             case 'json': {
-                const draft = jsonDrafts[field.name] ?? '';
+                const draft = String(val);
                 const jsonErr = jsonErrors[field.name];
                 return (
                     <div key={field.name} className="space-y-1.5">
@@ -565,7 +606,7 @@ export default function RecordEdit({
                                 onClick={() => {
                                     try {
                                         const formatted = JSON.stringify(JSON.parse(draft), null, 2);
-                                        setJsonDrafts((prev) => ({ ...prev, [field.name]: formatted }));
+                                        setFieldValue(field.name, formatted);
                                         setJsonErrors((prev) => {
                                             const copy = { ...prev };
                                             delete copy[field.name];
@@ -587,9 +628,7 @@ export default function RecordEdit({
                             rows={6}
                             disabled={disabled}
                             value={draft}
-                            onChange={(event) =>
-                                setJsonDrafts((prev) => ({ ...prev, [field.name]: event.target.value }))
-                            }
+                            onChange={(event) => setFieldValue(field.name, event.target.value)}
                             placeholder='{ "key": "value" }'
                             className={`focus-ring w-full rounded-[9px] border bg-code-bg p-3 font-mono text-[12.5px] leading-relaxed text-foreground disabled:opacity-60 ${
                                 jsonErr ? 'border-danger' : 'border-line-strong'
@@ -604,10 +643,11 @@ export default function RecordEdit({
             case 'relation': {
                 const target = field.relationResource ?? '';
                 const options = relationOptions[target] ?? [];
-                const isMulti = field.relationType === 'many-to-many' || field.relationType === 'one-to-many';
+                const isMulti = isToMany(field);
 
                 if (isMulti) {
                     const selected = Array.isArray(val) ? (val as string[]) : [];
+                    const unlisted = selected.filter((id) => !options.some((opt) => opt.id === id)).length;
                     return (
                         <div key={field.name} className="space-y-1.5">
                             {header}
@@ -640,21 +680,31 @@ export default function RecordEdit({
                                     })
                                 )}
                             </div>
+                            {unlisted > 0 && (
+                                <p className="text-[12px] text-muted">
+                                    {unlisted} linked record{unlisted === 1 ? ' is' : 's are'} not listed here and will
+                                    be kept.
+                                </p>
+                            )}
                             {helper}
                         </div>
                     );
                 }
+
+                const current = typeof val === 'string' ? val : '';
+                const isUnlisted = current !== '' && !options.some((opt) => opt.id === current);
 
                 return (
                     <div key={field.name} className="space-y-1.5">
                         {header}
                         <select
                             disabled={disabled}
-                            value={typeof val === 'string' ? val : ''}
+                            value={current}
                             onChange={(event) => setFieldValue(field.name, event.target.value)}
                             className="focus-ring h-9 w-full rounded-[9px] border border-line-strong bg-input-bg px-3 text-[13.5px] text-foreground disabled:opacity-60"
                         >
                             <option value="">None ({target})</option>
+                            {isUnlisted && <option value={current}>{current} (not listed)</option>}
                             {options.map((opt) => (
                                 <option key={opt.id} value={opt.id}>
                                     {opt.label}
@@ -683,6 +733,29 @@ export default function RecordEdit({
         }
     };
 
+    const renderField = (field: RecordFieldMeta) => {
+        if (!isHidden(field) || !(field.name in edits)) {
+            return renderFieldControl(field);
+        }
+        const label = field.displayName || field.name;
+        return (
+            <div key={field.name} className="space-y-1.5">
+                {renderFieldControl(field)}
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[12px]">
+                    <p className="text-badge-warning">Saving replaces the hidden value with this one.</p>
+                    <button
+                        type="button"
+                        aria-label={`Keep current ${label}`}
+                        onClick={() => discardEdit(field.name)}
+                        className="focus-ring rounded font-medium text-muted hover:text-foreground"
+                    >
+                        Keep current value
+                    </button>
+                </div>
+            </div>
+        );
+    };
+
     const writableCount = fields.filter((field) => field.writable).length;
 
     return (
@@ -709,6 +782,7 @@ export default function RecordEdit({
                             type="submit"
                             form="record-editor-form"
                             processing={processing}
+                            disabled={nothingToSave}
                         >
                             {mode === 'create' ? 'Create record' : 'Save changes'}
                         </ConsoleButton>
@@ -763,7 +837,7 @@ export default function RecordEdit({
                             <h2 className="text-[12px] font-semibold tracking-[0.04em] text-faint uppercase">
                                 {group.label}
                             </h2>
-                            <div className="space-y-4">{group.fields.map(renderFieldControl)}</div>
+                            <div className="space-y-4">{group.fields.map(renderField)}</div>
                         </section>
                     ))}
 
