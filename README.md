@@ -1,12 +1,38 @@
 # Charter
 
-Charter is the API runtime built for MCP. Shape the schema over Admin MCP, and Charter serves Resource MCP over HTTP, the REST endpoints, docs, and an OpenAPI spec from that definition. Agents then call those resources under the same roles as REST.
+The API runtime built for MCP.
+
+[Website](https://chartermcp.com) · [Docs](https://chartermcp.com/docs) · [Install](https://chartermcp.com/docs/install) · [Quickstart](https://chartermcp.com/docs/quickstart)
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/dark/console-overview.png">
+  <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/light/console-overview.png">
+  <img alt="Charter console overview with record counts, connection details, and records created over time" src="docs/screenshots/light/console-overview.png">
+</picture>
+
+*Product walkthrough coming soon. The screenshot above stands in until that video is ready.*
+
+> **Status: 1.0.0-beta.7.** The config format, the REST and MCP surfaces, and the CLI may still change before 1.0.0. Install notes: [chartermcp.com/docs/install](https://chartermcp.com/docs/install).
+
+## About Charter
+
+Charter is the API runtime built for MCP. Shape the schema once, and Charter serves MCP, the REST endpoints, docs, and an OpenAPI spec from that definition. Agents then call those resources under the same roles as REST.
 
 It is for teams that need a stable API and want AI to speed up the backend behind a mobile app, a frontend, or another client.
 
-![Charter console showing a typed resource record editor and live JSON:API request preview](docs/screenshots/promo-3d-transparent.png)
+Charter handles the work most APIs share, such as:
 
-> **Status: 1.0.0-alpha.6.** This is the first public alpha. The config format, the REST and MCP surfaces, and the CLI may still change before 1.0.0. Install notes: [chartermcp.com/docs/install](https://chartermcp.com/docs/install/).
+- Typed [resources](https://chartermcp.com/docs/resources) with reusable fields, relations, and validation.
+- A [REST API](https://chartermcp.com/docs/rest-api) that returns JSON:API records.
+- [MCP](https://chartermcp.com/docs/mcp) over stdio for operators and HTTP for agents, under the same roles as REST.
+- [Roles and permissions](https://chartermcp.com/docs/roles-and-permissions) that limit fields and rows on every request.
+- A [config file](https://chartermcp.com/docs/config-file) you can preview, apply, and export.
+- Generated [OpenAPI](https://chartermcp.com/docs/openapi) and live API docs at `/docs`.
+- An [operator console](https://chartermcp.com/docs) for resources, records, users, tokens, and the audit ledger.
+- [Assistant](https://chartermcp.com/docs/assistant), a read-only chat over the records the signed-in user can see.
+- Access tokens, password login, and optional [Google, GitHub, and Microsoft sign-in](https://chartermcp.com/docs/sso).
+- [OpenTelemetry](https://chartermcp.com/docs/opentelemetry) export when an OTLP endpoint is set.
+- One [CLI](https://chartermcp.com/docs/cli) for the server and the registry.
 
 ## Install
 
@@ -21,13 +47,13 @@ curl -fsSL https://chartermcp.com/install.sh | sh
 Homebrew:
 
 ```sh
-brew install --cask snaapi/charter/charter
+brew install --cask chartermcp/charter/charter
 ```
 
 Container:
 
 ```sh
-docker pull ghcr.io/snaapi/charter:1.0.0-alpha.6
+docker pull ghcr.io/chartermcp/charter:1.0.0-beta.7
 ```
 
 The install script checks the download against the `SHA256SUMS` for that release. Confirm the binary:
@@ -36,7 +62,7 @@ The install script checks the download against the `SHA256SUMS` for that release
 charter --version
 ```
 
-Homebrew stays on `brew upgrade --cask charter`. Pull the container again to upgrade it. Platforms, checksums, and version pins are on the [install page](https://chartermcp.com/docs/install/).
+Homebrew stays on `brew upgrade --cask charter`. Pull the container again to upgrade it. Platforms, checksums, and version pins are on the [install page](https://chartermcp.com/docs/install).
 
 ## Run
 
@@ -61,11 +87,11 @@ Import a schema. The preview writes nothing until `--apply`:
 charter config:import --path ./charter.toml --apply
 ```
 
-`charter mcp:instructions` prints the command that registers the MCP server with an agent CLI on your `PATH`. The longer walkthrough is the [quickstart](https://chartermcp.com/docs/quickstart/).
+`charter mcp:instructions` prints the command that registers the MCP server with an agent CLI on your `PATH`. The longer walkthrough is the [quickstart](https://chartermcp.com/docs/quickstart).
 
-## Docs
+## Learning Charter
 
-Product docs: [chartermcp.com/docs](https://chartermcp.com/docs). Docs for an API you define are served by the runtime at `/docs`.
+Charter has [documentation](https://chartermcp.com/docs) for install, the schema, and each surface the runtime serves. If you are new to Charter, start with the [installation guide](https://chartermcp.com/docs/install) and the [quickstart](https://chartermcp.com/docs/quickstart). Docs for an API you define are served by the runtime at `/docs`.
 
 - [docs/mcp.md](docs/mcp.md) — stdio and HTTP MCP
 - [docs/cli-errors.md](docs/cli-errors.md) — CLI error codes and exit statuses
@@ -95,6 +121,8 @@ npm run test:e2e:console
 That script builds assets, compiles `charter`, then runs the browser suite. Filter with `npx playwright test --config tests/e2e/console/playwright.config.ts -g 'guest'`.
 
 CI runs on pull requests and on pushes to `main` and `develop`. The Rust job runs `cargo test`, which includes `tests/e2e`. A separate console e2e job installs Chromium and runs `npm run test:e2e:console` against Postgres.
+
+A `vX.Y.Z` tag that matches `Cargo.toml` starts the Release workflow. It builds Linux musl and macOS binaries, publishes `ghcr.io/chartermcp/charter`, attaches the tarballs and `SHA256SUMS` to the GitHub Release, and updates the Homebrew cask.
 
 Frontend changes also need Node.js 24 (other versions accepted by the `engines` field in `package.json` work too):
 
