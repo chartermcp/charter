@@ -1,0 +1,4 @@
+# The image is assembled from prebuilt binaries staged in dist/. Nothing else
+# is sent to the daemon — no source tree, no .git, no .env.
+*
+!dist/

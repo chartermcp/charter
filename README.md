@@ -21,13 +21,13 @@ curl -fsSL https://chartermcp.com/install.sh | sh
 Homebrew:
 
 ```sh
-brew install --cask snaapi/charter/charter
+brew install --cask chartermcp/charter/charter
 ```
 
 Container:
 
 ```sh
-docker pull ghcr.io/snaapi/charter:1.0.0-alpha.6
+docker pull ghcr.io/chartermcp/charter:1.0.0-beta.7
 ```
 
 The install script checks the download against the `SHA256SUMS` for that release. Confirm the binary:
@@ -95,6 +95,8 @@ npm run test:e2e:console
 That script builds assets, compiles `charter`, then runs the browser suite. Filter with `npx playwright test --config tests/e2e/console/playwright.config.ts -g 'guest'`.
 
 CI runs on pull requests and on pushes to `main` and `develop`. The Rust job runs `cargo test`, which includes `tests/e2e`. A separate console e2e job installs Chromium and runs `npm run test:e2e:console` against Postgres.
+
+A `vX.Y.Z` tag that matches `Cargo.toml` starts the Release workflow. It builds Linux musl and macOS binaries, publishes `ghcr.io/chartermcp/charter`, attaches the tarballs and `SHA256SUMS` to the GitHub Release, and updates the Homebrew cask.
 
 Frontend changes also need Node.js 24 (other versions accepted by the `engines` field in `package.json` work too):
 
