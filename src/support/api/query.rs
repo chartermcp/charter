@@ -531,6 +531,23 @@ fn parse_value(column: &Column, op: Op, raw: &str, key: &str) -> Result<Arg, Api
     }
 }
 
+/// Readable searchable text fields whose `contains` match is OR'd for console search.
+///
+/// REST list filters stay AND-only; this helper is not used by `/v1` query parsing.
+#[must_use]
+pub(crate) fn readable_contains_filters(resource: &ResourceDef, readable: &[String], term: &str) -> Vec<ClientFilter> {
+    resource
+        .fields
+        .iter()
+        .filter(|field| field.searchable && field.kind.is_text() && readable.iter().any(|name| name == &field.name))
+        .map(|field| ClientFilter {
+            column: Column::Field(Arc::clone(field)),
+            op: Op::Contains,
+            operand: Operand::One(Arg::Text(pattern(Op::Contains, term))),
+        })
+        .collect()
+}
+
 /// `contains`, `starts_with` and `ends_with` match the text literally; `like` and `ilike` keep
 /// the caller's wildcards.
 fn pattern(op: Op, raw: &str) -> String {

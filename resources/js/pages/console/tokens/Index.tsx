@@ -44,8 +44,12 @@ export default function TokensIndex({ tokens, users, defaultTtl }: Props) {
     const [revoking, setRevoking] = useState(false);
     const [copied, setCopied] = useState(false);
 
+    const currentUserId = page.props.auth.user?.id;
+    const defaultOwnerId =
+        (currentUserId && users.some((user) => user.id === currentUserId) ? currentUserId : users[0]?.id) ?? '';
+
     const form = useForm({
-        user_id: users[0]?.id ?? '',
+        user_id: defaultOwnerId,
         name: '',
         ttl_seconds: defaultTtl,
     });
@@ -106,7 +110,14 @@ export default function TokensIndex({ tokens, users, defaultTtl }: Props) {
             title="API Tokens"
             breadcrumbs={[{ label: 'Access Control' }, { label: 'API Tokens' }]}
             topBarActions={
-                <ConsoleButton variant="primary" size="sm" onClick={() => setDrawerOpen(true)}>
+                <ConsoleButton
+                    variant="primary"
+                    size="sm"
+                    onClick={() => {
+                        form.setData('user_id', defaultOwnerId);
+                        setDrawerOpen(true);
+                    }}
+                >
                     <PlusIcon className="size-3.5" />
                     Issue token
                 </ConsoleButton>

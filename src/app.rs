@@ -2,7 +2,9 @@ use laravel::foundation::ApplicationBuilder;
 use laravel::head::{Head, Icon, ImageType, Robots};
 use laravel::http::middleware::TokenMismatch;
 use laravel::prelude::*;
+use laravel::rate_limit::TooManyAttempts;
 use laravel::{Application, inertia, model};
+use serde_json::json;
 
 use crate::http::middleware::{HandleInertiaRequests, example_middleware};
 use crate::models::User;
@@ -80,9 +82,43 @@ pub fn configure() -> ApplicationBuilder {
 
                 None
             });
+            errors.render(|error: &TooManyAttempts, request, status| {
+                if !wants_json_api_throttle(request) {
+                    return None;
+                }
+
+                Some(
+                    (
+                        status,
+                        Json(json!({
+                            "errors": [{
+                                "status": "429",
+                                "code": "too_many_requests",
+                                "title": "Too Many Requests",
+                                "detail": error.to_string(),
+                            }]
+                        })),
+                    )
+                        .into_response()
+                        .with_header("content-type", "application/vnd.api+json"),
+                )
+            });
         })
 }
 
 pub fn create() -> Application {
     configure().create()
+}
+
+fn wants_json_api_throttle(request: &Request) -> bool {
+    let path = request.path();
+    if path == "/api" || path.starts_with("/api/") || path == "/v1" || path.starts_with("/v1/") {
+        return true;
+    }
+
+    request.wants_json()
+        || request
+            .acceptable_types()
+            .iter()
+            .any(|kind| kind == "application/json" || kind == "application/vnd.api+json" || kind.ends_with("+json"))
 }

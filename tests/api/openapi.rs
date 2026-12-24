@@ -110,11 +110,39 @@ async fn the_spec_matches_the_enabled_resources(app: Application) -> laravel::Re
         "{}",
         spec["info"]["description"]
     );
+    assert!(spec["paths"]["/v1"]["get"].is_object());
+    assert_eq!(spec["paths"]["/v1"]["get"]["operationId"], "listResources");
+    assert!(
+        spec["paths"]["/v1"]["get"]["description"]
+            .as_str()
+            .is_some_and(|text| text.contains("application/vnd.api+json") && text.contains("401"))
+    );
+    assert_eq!(
+        spec["paths"]["/v1"]["get"]["responses"]["200"]["content"]["application/vnd.api+json"]["schema"]["$ref"],
+        "#/components/schemas/ResourceIndex"
+    );
     assert!(spec["paths"]["/api/auth/token"]["post"].is_object());
+    assert_eq!(
+        spec["paths"]["/api/auth/token"]["post"]["responses"]["429"]["$ref"],
+        "#/components/responses/TooManyRequests"
+    );
+    assert_eq!(
+        spec["paths"]["/api/auth/token"]["post"]["responses"]["415"]["$ref"],
+        "#/components/responses/JsonUnsupportedMediaType"
+    );
     assert!(spec["paths"]["/api/auth/token"]["delete"].is_object());
     assert!(spec["paths"]["/api/user"]["get"].is_object());
     assert!(spec["paths"]["/api/user"]["patch"].is_object());
     assert!(spec["paths"]["/api/user/password"]["put"].is_object());
+    assert!(
+        spec["paths"]["/api/user/password"]["put"]["description"]
+            .as_str()
+            .is_some_and(|text| text.contains("422") && text.contains("bearer token") && text.contains("401"))
+    );
+    assert_eq!(
+        spec["paths"]["/api/user/password"]["put"]["responses"]["401"]["$ref"],
+        "#/components/responses/Unauthenticated"
+    );
     assert!(spec["paths"]["/api/users"].is_null());
     assert_eq!(spec["servers"][0]["description"], "This Charter server");
     assert_eq!(spec["components"]["securitySchemes"]["bearerAuth"]["scheme"], "bearer");
@@ -147,6 +175,18 @@ async fn the_spec_matches_the_enabled_resources(app: Application) -> laravel::Re
     assert_eq!(
         create["409"]["content"]["application/vnd.api+json"]["example"]["errors"][0]["code"],
         "conflict"
+    );
+    assert_eq!(
+        create["409"]["content"]["application/vnd.api+json"]["example"]["errors"][0]["detail"],
+        "a posts record already holds that value for unique field(s) `views`"
+    );
+    assert_eq!(
+        create["415"]["description"],
+        "writes require Content-Type: application/vnd.api+json."
+    );
+    assert_eq!(
+        spec["paths"]["/v1/posts"]["post"]["requestBody"]["content"]["application/vnd.api+json"]["example"]["data"]["type"],
+        "posts"
     );
     assert_eq!(
         create["422"]["content"]["application/vnd.api+json"]["example"]["errors"][0]["code"],
@@ -203,7 +243,11 @@ async fn the_spec_matches_the_enabled_resources(app: Application) -> laravel::Re
     let title = &schemas["PostWriteAttributes"]["properties"]["title"];
     assert_eq!(title["type"], "string");
     assert_eq!(title["minLength"], 3);
-    assert!(title.get("examples").is_none());
+    assert!(
+        title["examples"][0]
+            .as_str()
+            .is_some_and(|example| example.chars().count() >= 3)
+    );
     assert!(
         schemas["PostWriteAttributes"]["required"]
             .as_array()
@@ -259,6 +303,7 @@ async fn the_spec_matches_the_enabled_resources(app: Application) -> laravel::Re
     yaml.assert_ok()
         .assert_header("content-type", "text/yaml; charset=utf-8");
     let yaml = yaml.text();
+    assert!(yaml.contains("/v1"), "{yaml}");
     assert!(yaml.contains("/v1/posts"), "{yaml}");
     assert!(yaml.contains("/v1/pages"), "{yaml}");
     assert!(!yaml.contains("drafts"), "{yaml}");
@@ -307,7 +352,9 @@ async fn error_responses_document_the_error_document(app: Application) {
         ("Forbidden", "403"),
         ("NotFound", "404"),
         ("Conflict", "409"),
+        ("UnsupportedMediaType", "415"),
         ("UnprocessableEntity", "422"),
+        ("TooManyRequests", "429"),
     ] {
         let media = &responses[name]["content"]["application/vnd.api+json"];
         assert_eq!(media["schema"]["$ref"], "#/components/schemas/ErrorDocument", "{name}");
@@ -332,6 +379,16 @@ async fn error_responses_document_the_error_document(app: Application) {
     assert_eq!(issue["422"]["$ref"], "#/components/responses/UnprocessableEntity");
     let password = &spec["paths"]["/api/user/password"]["put"]["responses"];
     assert_eq!(password["400"]["$ref"], "#/components/responses/BadRequest");
+    assert_eq!(password["401"]["$ref"], "#/components/responses/Unauthenticated");
+    assert_eq!(
+        password["422"]["content"]["application/vnd.api+json"]["example"]["errors"][0]["detail"],
+        "current password is incorrect"
+    );
+    assert!(
+        spec["components"]["responses"]["Unauthenticated"]["description"]
+            .as_str()
+            .is_some_and(|text| text.contains("bearer token"))
+    );
 }
 
 #[laravel::test(app = without_openapi)]
@@ -394,6 +451,140 @@ fn with_sso_and_signup() -> Application {
         .with_env("CHARTER_AUTH_MODE", "sso")
         .with_env("CHARTER_ALLOW_SIGNUP", "true")
         .create()
+}
+
+#[laravel::test]
+async fn writable_enums_and_examples_follow_binding_rules(app: Application) -> laravel::Result<()> {
+    // Arrange
+    let articles = Resource::factory()
+        .state(|resource, _| resource.name("articles"))
+        .create()
+        .await?;
+
+    let status = Field::factory()
+        .state(|field, _| {
+            field
+                .name("status")
+                .field_type("enum")
+                .enum_values(Some(json!(["draft", "published", "archived"])))
+        })
+        .create()
+        .await?;
+    attach(
+        &articles,
+        &status,
+        true,
+        false,
+        false,
+        false,
+        Some(json!({ "one_of": ["published", "archived"] })),
+    )
+    .await?;
+
+    let email = Field::factory()
+        .state(|field, _| field.name("email").field_type("string"))
+        .create()
+        .await?;
+    attach(
+        &articles,
+        &email,
+        true,
+        false,
+        false,
+        false,
+        Some(json!({ "email": true })),
+    )
+    .await?;
+
+    let website = Field::factory()
+        .state(|field, _| field.name("website").field_type("string"))
+        .create()
+        .await?;
+    attach(
+        &articles,
+        &website,
+        true,
+        false,
+        false,
+        false,
+        Some(json!({ "url": true })),
+    )
+    .await?;
+
+    let sku = Field::factory()
+        .state(|field, _| field.name("sku").field_type("string"))
+        .create()
+        .await?;
+    attach(
+        &articles,
+        &sku,
+        true,
+        false,
+        false,
+        true,
+        Some(json!({ "regex": "^[A-Z]{3}-[0-9]{4}$" })),
+    )
+    .await?;
+
+    let due_at = Field::factory()
+        .state(|field, _| field.name("due_at").field_type("datetime"))
+        .create()
+        .await?;
+    attach(
+        &articles,
+        &due_at,
+        true,
+        false,
+        false,
+        false,
+        Some(json!({ "after_today": true })),
+    )
+    .await?;
+
+    // Act
+    let spec = app.get("/openapi.json").await.assert_ok().json();
+
+    // Assert
+    let status_schema = &spec["components"]["schemas"]["ArticleWriteAttributes"]["properties"]["status"];
+    let status = shape(status_schema);
+    let values = status["enum"].as_array().expect("enum");
+    assert_eq!(values, &vec![json!("published"), json!("archived")]);
+    assert_eq!(status["examples"][0], "published");
+    assert!(
+        status_schema["description"]
+            .as_str()
+            .is_some_and(|text| text.contains("One of published, archived.") && !text.contains("draft")),
+        "{}",
+        status_schema["description"]
+    );
+
+    let read_status = shape(&spec["components"]["schemas"]["ArticleAttributes"]["properties"]["status"]);
+    assert_eq!(
+        read_status["enum"].as_array().expect("read enum"),
+        &vec![json!("published"), json!("archived")]
+    );
+
+    let example = &spec["paths"]["/v1/articles"]["post"]["requestBody"]["content"]["application/vnd.api+json"]["example"]
+        ["data"]["attributes"];
+    assert_eq!(example["email"], "ada@example.com");
+    assert_eq!(example["website"], "https://example.com");
+    assert_eq!(example["sku"], "ABC-1234");
+    assert_eq!(example["status"], "published");
+    let due = example["due_at"].as_str().expect("due_at");
+    assert_ne!(due, "2020-01-01T00:00:00Z");
+    assert!(due > "2020-01-01T00:00:00Z", "{due}");
+
+    assert_eq!(
+        spec["paths"]["/v1/articles"]["post"]["responses"]["409"]["content"]["application/vnd.api+json"]["example"]["errors"]
+            [0]["detail"],
+        "an articles record already holds that value for unique field(s) `sku`"
+    );
+    assert_eq!(
+        spec["components"]["responses"]["Conflict"]["content"]["application/vnd.api+json"]["example"]["errors"][0]["detail"],
+        "an articles record already holds that value for unique field(s) `sku`"
+    );
+
+    Ok(())
 }
 
 #[laravel::test(app = with_sso_and_signup)]

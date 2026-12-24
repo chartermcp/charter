@@ -15,12 +15,15 @@ use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
 use super::{Charter, message};
-use crate::support::api::authorized::{Caller, Grant, record_id};
+use crate::models::User;
+use crate::support::api::authorized::{Authorized, Caller, Grant, record_id};
 use crate::support::api::document;
 use crate::support::api::query::Param;
+use crate::support::api::sql;
 use crate::support::api::write::Mode;
 use crate::support::api::{ApiError, ApiErrors};
 use crate::support::authz::Action;
+use crate::support::ledger::{self, RecordChange, Source};
 use crate::support::registry::{Registry, ResourceDef, Snapshot};
 
 #[derive(Deserialize, JsonSchema)]
@@ -180,8 +183,12 @@ impl Charter {
 
             let (statement, attributes) = access.insert()?;
             let row = statement.query()?.use_write_connection().select_one().await?;
+            let saved = document::saved_record(&access.resource, attributes, row.as_ref())?.map_err(rejected)?;
 
-            document::saved_record(&access.resource, attributes, row.as_ref())?.map_err(rejected)
+            self.record_write(RecordChange::Created, &access, saved_id(&saved)?, attributes)
+                .await?;
+
+            Ok(saved)
         })
         .await
     }
@@ -203,8 +210,12 @@ impl Charter {
 
             let (statement, attributes) = access.update()?;
             let row = statement.query()?.use_write_connection().select_one().await?;
+            let saved = document::saved_record(&access.resource, attributes, row.as_ref())?.map_err(rejected)?;
 
-            document::saved_record(&access.resource, attributes, row.as_ref())?.map_err(rejected)
+            self.record_write(RecordChange::Updated, &access, saved_id(&saved)?, attributes)
+                .await?;
+
+            Ok(saved)
         })
         .await
     }
@@ -218,9 +229,14 @@ impl Charter {
             let resource = self.resource(&input.resource).await?;
             let id = record_id(&resource, &input.id).map_err(rejected)?;
             let access = self.grant(resource, Action::Delete, true)?.delete(id);
+            let attributes = live_attributes(&access, id).await?;
 
             match access.delete()?.query()?.update_returning().await? {
-                Some(_) => message(format!("Deleted {} record {id}.", access.resource.name)),
+                Some(_) => {
+                    self.record_write(RecordChange::Deleted, &access, id, &attributes)
+                        .await?;
+                    message(format!("Deleted {} record {id}.", access.resource.name))
+                }
                 None => Err(rejected(document::missing(&access.resource))),
             }
         })
@@ -243,6 +259,64 @@ impl Charter {
             .ok_or_else(|| laravel::Error::msg("record tools need an authenticated caller"))?;
 
         Grant::check(resource, action, Caller::of(&session.principal), single).map_err(rejected)
+    }
+
+    /// Attribute a successful record write to this MCP caller.
+    async fn record_write(
+        &self,
+        change: RecordChange,
+        access: &Authorized,
+        id: Uuid,
+        attributes: &Map<String, Value>,
+    ) -> laravel::Result<()> {
+        ledger::source(Source::Mcp);
+
+        if let Some(session) = &self.session {
+            let user = User::query()
+                .filter(User::id.eq(session.principal.user_id))
+                .first_or_fail()
+                .await?;
+            ledger::acting_as(&user).await?;
+        }
+
+        ledger::record_change(change, &access.resource, id, attributes).await?;
+
+        Ok(())
+    }
+}
+
+fn saved_id(document: &Value) -> laravel::Result<Uuid> {
+    document["data"]["id"]
+        .as_str()
+        .ok_or_else(|| laravel::Error::msg("a write saved no row"))?
+        .parse()
+        .map_err(|_| laravel::Error::msg("a write saved no row"))
+}
+
+async fn live_attributes(access: &Authorized, id: Uuid) -> laravel::Result<Map<String, Value>> {
+    let fields = access
+        .resource
+        .fields
+        .iter()
+        .map(|field| field.name.clone())
+        .collect::<Vec<_>>();
+    let row = sql::show(
+        &access.resource,
+        id,
+        &fields,
+        &access.permission.filters,
+        &access.claims,
+    )
+    .query()?
+    .select_one()
+    .await?;
+
+    match row {
+        Some(row) => match row.try_get::<Value>("attrs")? {
+            Value::Object(attributes) => Ok(attributes),
+            _ => Ok(Map::new()),
+        },
+        None => Ok(Map::new()),
     }
 }
 

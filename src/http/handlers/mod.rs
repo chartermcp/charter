@@ -7,4 +7,5 @@ pub mod docs;
 pub mod mcp;
 pub mod openapi;
 pub mod records;
+pub mod resources;
 pub mod social;

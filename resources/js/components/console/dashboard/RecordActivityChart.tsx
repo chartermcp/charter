@@ -48,6 +48,26 @@ function seriesColor(index: number): string {
     return SERIES_COLORS[index % SERIES_COLORS.length] ?? SERIES_COLORS[0];
 }
 
+function visibleAxisLabelIndexes(count: number): Set<number> {
+    const visible = new Set<number>();
+    if (count <= 0) {
+        return visible;
+    }
+
+    const maxLabels = count <= 8 ? count : count <= 31 ? 7 : 6;
+    if (count <= maxLabels) {
+        for (let index = 0; index < count; index += 1) {
+            visible.add(index);
+        }
+        return visible;
+    }
+
+    for (let tick = 0; tick < maxLabels; tick += 1) {
+        visible.add(Math.round((tick * (count - 1)) / (maxLabels - 1)));
+    }
+    return visible;
+}
+
 export function RecordActivityChart({ window: activeWindow, data }: Props) {
     const { series, buckets, subtitle, periodTotal } = data;
     const [activeIndex, setActiveIndex] = useState<number | null>(null);
@@ -59,7 +79,7 @@ export function RecordActivityChart({ window: activeWindow, data }: Props) {
     const columnWidth = buckets.length > 0 ? plotWidth / buckets.length : plotWidth;
     const barWidth = Math.min(56, Math.max(6, columnWidth * 0.4));
     const showTotals = buckets.length <= 14;
-    const labelStep = buckets.length > 14 ? Math.ceil(buckets.length / 7) : 1;
+    const visibleLabels = visibleAxisLabelIndexes(buckets.length);
     const inspected = activeIndex !== null ? (buckets[activeIndex] ?? null) : null;
 
     const seriesTotals = useMemo(() => {
@@ -255,17 +275,29 @@ export function RecordActivityChart({ window: activeWindow, data }: Props) {
                             })}
                         </svg>
 
-                        <div className="flex w-full pl-10">
-                            {buckets.map((bucket, index) => (
-                                <span
-                                    key={bucket.key}
-                                    className={`min-w-0 flex-1 text-center font-mono text-[12px] leading-4 whitespace-nowrap text-muted ${
-                                        index % labelStep === 0 || index === buckets.length - 1 ? '' : 'invisible'
-                                    }`}
-                                >
-                                    {bucket.label}
-                                </span>
-                            ))}
+                        <div className="relative h-4 overflow-visible pl-10">
+                            <div className="relative h-4">
+                                {buckets.map((bucket, index) => {
+                                    if (!visibleLabels.has(index)) {
+                                        return null;
+                                    }
+                                    const lastIndex = buckets.length - 1;
+                                    const isFirst = index === 0;
+                                    const isLast = index === lastIndex;
+                                    const left = lastIndex === 0 ? 0 : (index / lastIndex) * 100;
+                                    return (
+                                        <span
+                                            key={bucket.key}
+                                            className={`absolute top-0 font-mono text-[12px] leading-4 whitespace-nowrap text-muted ${
+                                                isFirst ? 'left-0' : isLast ? 'right-0' : '-translate-x-1/2'
+                                            }`}
+                                            style={isFirst || isLast ? undefined : { left: `${left}%` }}
+                                        >
+                                            {bucket.label}
+                                        </span>
+                                    );
+                                })}
+                            </div>
                         </div>
 
                         {inspected && (

@@ -10,6 +10,7 @@ async fn create_page(world: &World, token: &str, title: &str, slug: &str, publis
         .http()
         .post("/v1/pages")
         .bearer_auth(token)
+        .header("content-type", "application/vnd.api+json")
         .json(&document(
             "pages",
             json!({
@@ -62,6 +63,7 @@ async fn anonymous_callers_cannot_write_pages() {
     let response = world
         .http()
         .post("/v1/pages")
+        .header("content-type", "application/vnd.api+json")
         .json(&document(
             "pages",
             json!({ "title": "Nope", "slug": "nope", "body": "x" }),
@@ -85,6 +87,7 @@ async fn unpublished_pages_are_hidden_from_anonymous_readers() {
         .http()
         .post("/v1/pages")
         .bearer_auth(&token)
+        .header("content-type", "application/vnd.api+json")
         .json(&document(
             "pages",
             json!({

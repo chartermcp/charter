@@ -20,6 +20,7 @@ async fn viewer_cannot_create_posts() {
         .http()
         .post("/v1/posts")
         .bearer_auth(&viewer_token)
+        .header("content-type", "application/vnd.api+json")
         .json(&document(
             "posts",
             json!({
@@ -77,6 +78,7 @@ async fn viewer_cannot_update_posts() {
         .http()
         .patch(&record_path("posts", &id))
         .bearer_auth(&viewer_token)
+        .header("content-type", "application/vnd.api+json")
         .json(&document_with_id("posts", &id, json!({ "title": "Hacked" })))
         .send()
         .await
@@ -203,6 +205,7 @@ async fn editor_cannot_write_unwritable_update_fields() {
         .http()
         .patch(&record_path("posts", &id))
         .bearer_auth(&token)
+        .header("content-type", "application/vnd.api+json")
         .json(&document_with_id("posts", &id, json!({ "author_id": author_id })))
         .send()
         .await
@@ -269,6 +272,7 @@ async fn write_response_omits_fields_the_role_cannot_read() {
         .http()
         .post("/v1/posts")
         .bearer_auth(&token)
+        .header("content-type", "application/vnd.api+json")
         .json(&document(
             "posts",
             json!({
@@ -327,6 +331,7 @@ async fn author_cannot_patch_another_authors_post() {
         .http()
         .patch(&record_path("posts", &id))
         .bearer_auth(&token_a)
+        .header("content-type", "application/vnd.api+json")
         .json(&document_with_id("posts", &id, json!({ "title": "Stolen" })))
         .send()
         .await
@@ -391,6 +396,7 @@ async fn author_create_that_violates_a_check_is_forbidden() {
         .http()
         .post("/v1/posts")
         .bearer_auth(&token)
+        .header("content-type", "application/vnd.api+json")
         .json(&document(
             "posts",
             json!({
@@ -431,6 +437,7 @@ async fn author_create_fills_defaulted_check_fields() {
         .http()
         .post("/v1/posts")
         .bearer_auth(&token)
+        .header("content-type", "application/vnd.api+json")
         .json(&document("posts", json!({ "title": "Draft", "body": "filled" })))
         .send()
         .await
@@ -464,6 +471,7 @@ async fn user_without_a_role_cannot_list_or_create() {
         .http()
         .post("/v1/posts")
         .bearer_auth(&token)
+        .header("content-type", "application/vnd.api+json")
         .json(&document("posts", json!({ "title": "Nope", "body": "nope" })))
         .send()
         .await
@@ -502,6 +510,7 @@ async fn editor_accepts_a_body_the_author_role_rejects() {
         .http()
         .post("/v1/posts")
         .bearer_auth(&editor_token)
+        .header("content-type", "application/vnd.api+json")
         .json(&body)
         .send()
         .await
@@ -512,6 +521,7 @@ async fn editor_accepts_a_body_the_author_role_rejects() {
         .http()
         .post("/v1/posts")
         .bearer_auth(&author_token)
+        .header("content-type", "application/vnd.api+json")
         .json(&body)
         .send()
         .await

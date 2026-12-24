@@ -187,3 +187,72 @@ async fn authenticated_users_can_update_their_profile(app: Application) -> larav
 
     Ok(())
 }
+
+#[laravel::test]
+async fn wrong_current_password_is_a_validation_error(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let issued = app
+        .post("/api/auth/token")
+        .json(json!({
+            "email": user.email,
+            "password": "password",
+        }))
+        .await;
+    issued.assert_created();
+    let token = issued.json()["access_token"].as_str().unwrap().to_string();
+
+    app.put("/api/user/password")
+        .token(&token)
+        .json(json!({
+            "current_password": "wrong-password",
+            "password": "brand-new-pass",
+        }))
+        .await
+        .assert_unprocessable()
+        .assert_header("content-type", "application/vnd.api+json")
+        .assert_json(json!({
+            "errors": [{
+                "status": "422",
+                "code": "invalid",
+                "detail": "current password is incorrect",
+                "source": { "pointer": "/current_password" },
+            }]
+        }));
+
+    app.get("/api/user").token(&token).await.assert_ok();
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn account_writes_require_a_json_content_type(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let issued = app
+        .post("/api/auth/token")
+        .json(json!({
+            "email": user.email,
+            "password": "password",
+        }))
+        .await;
+    issued.assert_created();
+    let token = issued.json()["access_token"].as_str().unwrap().to_string();
+
+    app.put("/api/user/password")
+        .token(&token)
+        .body(r#"{"current_password":"password","password":"brand-new-pass"}"#)
+        .await
+        .assert_unsupported_media_type()
+        .assert_header("content-type", "application/vnd.api+json")
+        .assert_json(json!({
+            "errors": [{ "status": "415", "code": "unsupported_media_type" }]
+        }));
+
+    app.patch("/api/user")
+        .token(&token)
+        .header("content-type", "text/plain")
+        .body(r#"{"name":"Ada Lovelace"}"#)
+        .await
+        .assert_unsupported_media_type();
+
+    Ok(())
+}

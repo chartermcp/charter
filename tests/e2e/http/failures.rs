@@ -131,7 +131,7 @@ async fn invalid_json_body_is_rejected() {
         .http()
         .post("/v1/posts")
         .bearer_auth(&token)
-        .header("content-type", "application/json")
+        .header("content-type", "application/vnd.api+json")
         .body("{not json")
         .send()
         .await
@@ -154,6 +154,7 @@ async fn invalid_jsonapi_document_is_rejected() {
         .http()
         .post("/v1/posts")
         .bearer_auth(&token)
+        .header("content-type", "application/vnd.api+json")
         .json(&json!({ "title": "no data wrapper" }))
         .send()
         .await
@@ -175,6 +176,7 @@ async fn unique_slug_conflict_returns_409() {
         .http()
         .post("/v1/pages")
         .bearer_auth(&token)
+        .header("content-type", "application/vnd.api+json")
         .json(&document(
             "pages",
             json!({ "title": "One", "slug": "same", "body": "a" }),
@@ -189,6 +191,7 @@ async fn unique_slug_conflict_returns_409() {
         .http()
         .post("/v1/pages")
         .bearer_auth(&token)
+        .header("content-type", "application/vnd.api+json")
         .json(&document(
             "pages",
             json!({ "title": "Two", "slug": "same", "body": "b" }),
@@ -224,6 +227,7 @@ async fn read_only_resource_refuses_writes() {
         .http()
         .post("/v1/notes")
         .bearer_auth(&token)
+        .header("content-type", "application/vnd.api+json")
         .json(&document("notes", json!({ "title": "Nope" })))
         .send()
         .await

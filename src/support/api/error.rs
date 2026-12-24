@@ -44,6 +44,10 @@ impl ApiError {
         Self::new(StatusCode::BAD_REQUEST, "invalid_json", detail)
     }
 
+    pub fn unsupported_media_type(detail: impl Into<String>) -> Self {
+        Self::new(StatusCode::UNSUPPORTED_MEDIA_TYPE, "unsupported_media_type", detail)
+    }
+
     pub fn type_mismatch(detail: impl Into<String>) -> Self {
         Self::new(StatusCode::CONFLICT, "type_mismatch", detail)
     }
@@ -89,6 +93,7 @@ impl ApiError {
             StatusCode::NOT_FOUND => "Not Found",
             StatusCode::CONFLICT => "Conflict",
             StatusCode::UNPROCESSABLE_ENTITY => "Unprocessable Entity",
+            StatusCode::UNSUPPORTED_MEDIA_TYPE => "Unsupported Media Type",
             _ => "Error",
         }
     }

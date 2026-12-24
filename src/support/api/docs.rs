@@ -17,8 +17,8 @@ const JSON: &str = "application/json";
 
 const READ_ERRORS: &[&str] = &["400", "401", "403"];
 const GET_ERRORS: &[&str] = &["400", "401", "403", "404"];
-const CREATE_ERRORS: &[&str] = &["400", "401", "403", "409", "422"];
-const WRITE_ERRORS: &[&str] = &["400", "401", "403", "404", "409", "422"];
+const CREATE_ERRORS: &[&str] = &["400", "401", "403", "409", "415", "422"];
+const WRITE_ERRORS: &[&str] = &["400", "401", "403", "404", "409", "415", "422"];
 const DELETE_ERRORS: &[&str] = &["401", "403", "404"];
 
 pub(crate) const AUTH_SECTION: &str = "authentication";
@@ -386,7 +386,7 @@ pub(crate) async fn index() -> laravel::Result<IndexPage> {
                 id: "resources".to_string(),
                 index: "03",
                 label: "Resources".to_string(),
-                intro: "JSON:API record endpoints for each enabled resource.".to_string(),
+                intro: "JSON:API record endpoints for each enabled resource. `GET /v1` lists the enabled resources the caller can read and returns `application/vnd.api+json`. An unauthenticated caller with no anonymous resources receives 401.".to_string(),
                 href: "/docs".to_string(),
                 actions: Vec::new(),
                 resources,
@@ -411,7 +411,7 @@ pub(crate) async fn errors() -> laravel::Result<ErrorsPage> {
     Ok(ErrorsPage {
         nav,
         fields: error_fields(),
-        statuses: error_statuses(),
+        statuses: error_statuses(catalog.resources.first().map(Arc::as_ref)),
     })
 }
 
@@ -798,7 +798,7 @@ fn resource_actions(resource: &ResourceDef, names: &Names, base: &str) -> Vec<Do
             path: &collection,
             summary: format!("Create {phrase}"),
             description: format!(
-                "Creates {phrase}. Responds with 201 Created and a Location header of `/v1/{}/{{id}}`.",
+                "Creates {phrase}. Requires `Content-Type: application/vnd.api+json`. Responds with 201 Created and a Location header of `/v1/{}/{{id}}`.",
                 resource.name
             ),
             parameters: Vec::new(),
@@ -822,7 +822,7 @@ fn resource_actions(resource: &ResourceDef, names: &Names, base: &str) -> Vec<Do
             method: "PUT",
             path: &item,
             summary: format!("Replace {phrase}"),
-            description: "Replaces the record. Omitted fields without a default are cleared. Omitted fields the caller cannot read or write keep their values. The record id is the `{id}` path segment.".to_string(),
+            description: "Replaces the record. Omitted fields without a default are cleared. Omitted fields the caller cannot read or write keep their values. Requires `Content-Type: application/vnd.api+json`. The record id is the `{id}` path segment.".to_string(),
             parameters: Vec::new(),
             body: Some(RequestBody::new(
                 JSON_API,
@@ -844,7 +844,7 @@ fn resource_actions(resource: &ResourceDef, names: &Names, base: &str) -> Vec<Do
             method: "PATCH",
             path: &item,
             summary: format!("Update {phrase}"),
-            description: "Merges the attributes sent. At least one attribute is required. The record id is the `{id}` path segment.".to_string(),
+            description: "Merges the attributes sent. At least one attribute is required. Requires `Content-Type: application/vnd.api+json`. The record id is the `{id}` path segment.".to_string(),
             parameters: Vec::new(),
             body: Some(RequestBody::new(
                 JSON_API,
@@ -898,7 +898,7 @@ fn auth_actions(base: &str, options: &openapi::AuthOptions) -> Vec<DocsAction> {
                 method: "POST",
                 path: "/api/auth/token",
                 summary: "Issue an access token with email and password".to_string(),
-                description: "Exchange an email and password for a bearer token.".to_string(),
+                description: "Exchange an email and password for a bearer token. Requires a JSON Content-Type. Rate limited to 10 requests per minute.".to_string(),
                 parameters: Vec::new(),
                 body: Some(RequestBody::new(
                     JSON,
@@ -912,7 +912,7 @@ fn auth_actions(base: &str, options: &openapi::AuthOptions) -> Vec<DocsAction> {
                 response_body: Some(token_document()),
                 request_attributes: Vec::new(),
                 returns: token.clone(),
-                errors: &["400", "401", "422"],
+                errors: &["400", "401", "415", "422", "429"],
                 bearer: false,
             },
         ));
@@ -947,14 +947,14 @@ fn auth_actions(base: &str, options: &openapi::AuthOptions) -> Vec<DocsAction> {
                 method: "POST",
                 path: "/api/auth/token/session",
                 summary: "Issue an access token for the current web session (after SSO)".to_string(),
-                description: "Requires a web session cookie from the SSO/login UI. CSRF applies.".to_string(),
+                description: "Requires a web session cookie from the SSO/login UI. CSRF applies. A body without a JSON Content-Type returns 415.".to_string(),
                 parameters: Vec::new(),
                 body: Some(RequestBody::new(JSON, json!({ "name": "api" }))),
                 status: 201,
                 response_body: Some(token_document()),
                 request_attributes: Vec::new(),
                 returns: token,
-                errors: &["401"],
+                errors: &["401", "415"],
                 bearer: false,
             },
         ));
@@ -979,7 +979,7 @@ fn user_actions(base: &str, options: &openapi::AuthOptions) -> Vec<DocsAction> {
                 method: "POST",
                 path: "/api/users",
                 summary: "Create a user account".to_string(),
-                description: "Creates a user account when `CHARTER_ALLOW_SIGNUP` is enabled.".to_string(),
+                description: "Creates a user account when `CHARTER_ALLOW_SIGNUP` is enabled. Requires a JSON Content-Type. Rate limited to 10 requests per minute.".to_string(),
                 parameters: Vec::new(),
                 body: Some(RequestBody::new(
                     JSON,
@@ -993,7 +993,7 @@ fn user_actions(base: &str, options: &openapi::AuthOptions) -> Vec<DocsAction> {
                 response_body: Some(user_document()),
                 request_attributes: Vec::new(),
                 returns: user.clone(),
-                errors: &["400", "403", "409", "422"],
+                errors: &["400", "403", "409", "415", "422", "429"],
                 bearer: false,
             },
         ));
@@ -1026,7 +1026,9 @@ fn user_actions(base: &str, options: &openapi::AuthOptions) -> Vec<DocsAction> {
             method: "PATCH",
             path: "/api/user",
             summary: "Update the authenticated user's name and/or email".to_string(),
-            description: "Updates the authenticated user's name and/or email.".to_string(),
+            description:
+                "Updates the authenticated user's name and/or email. A body without a JSON Content-Type returns 415."
+                    .to_string(),
             parameters: Vec::new(),
             body: Some(RequestBody::new(
                 JSON,
@@ -1039,7 +1041,7 @@ fn user_actions(base: &str, options: &openapi::AuthOptions) -> Vec<DocsAction> {
             response_body: Some(user_document()),
             request_attributes: Vec::new(),
             returns: user,
-            errors: &["400", "401", "409", "422"],
+            errors: &["400", "401", "409", "415", "422"],
             bearer: true,
         },
     ));
@@ -1053,7 +1055,7 @@ fn user_actions(base: &str, options: &openapi::AuthOptions) -> Vec<DocsAction> {
                 method: "PUT",
                 path: "/api/user/password",
                 summary: "Change the authenticated user's password".to_string(),
-                description: "Changes the authenticated user's password.".to_string(),
+                description: "Changes the authenticated user's password. A wrong current password returns 422. 401 means the bearer token is missing, invalid, expired, or revoked. A body without a JSON Content-Type returns 415.".to_string(),
                 parameters: Vec::new(),
                 body: Some(RequestBody::new(
                     JSON,
@@ -1066,7 +1068,7 @@ fn user_actions(base: &str, options: &openapi::AuthOptions) -> Vec<DocsAction> {
                 response_body: None,
                 request_attributes: Vec::new(),
                 returns: empty_returns(),
-                errors: &["400", "401", "422"],
+                errors: &["400", "401", "415", "422"],
                 bearer: true,
             },
         ));
@@ -1513,99 +1515,7 @@ fn stored_value(field: &FieldDef) -> Value {
 }
 
 fn field_example(field: &FieldDef) -> Value {
-    if field.to_many {
-        return json!([openapi::EXAMPLE_UUID]);
-    }
-
-    match field.kind {
-        FieldKind::Boolean => json!(true),
-        FieldKind::Datetime => json!(openapi::EXAMPLE_TIMESTAMP),
-        FieldKind::Uuid | FieldKind::Relation => json!(openapi::EXAMPLE_UUID),
-        FieldKind::Enum => field
-            .enum_values
-            .first()
-            .map_or_else(|| json!(text_example(field)), |value| json!(value)),
-        FieldKind::Number | FieldKind::Timestamp => number_example(field),
-        FieldKind::Json => json!({}),
-        FieldKind::String | FieldKind::Text | FieldKind::Other => json!(text_example(field)),
-    }
-}
-
-fn text_example(field: &FieldDef) -> String {
-    let min_length = length_bound(field, "min_length").unwrap_or(0);
-    let max_length = length_bound(field, "max_length");
-    let mut sample = readable_label(&field.name.replace('_', " "));
-    if field.validations.contains_key("uppercase") {
-        sample.make_ascii_uppercase();
-    } else if field.validations.contains_key("lowercase") {
-        sample.make_ascii_lowercase();
-    }
-    if sample.is_empty() {
-        sample.push_str(if field.validations.contains_key("uppercase") {
-            "VALUE"
-        } else {
-            "value"
-        });
-    }
-
-    let pad = if field.validations.contains_key("uppercase") {
-        'A'
-    } else {
-        'a'
-    };
-    while sample.chars().count() < min_length {
-        sample.push(pad);
-    }
-
-    if let Some(max_length) = max_length.filter(|max| *max >= min_length) {
-        let count = sample.chars().count();
-        if count > max_length {
-            sample = sample.chars().take(max_length).collect();
-        }
-    }
-
-    sample
-}
-
-fn length_bound(field: &FieldDef, rule: &str) -> Option<usize> {
-    let length = field.validations.get(rule)?.as_u64()?;
-    usize::try_from(length).ok()
-}
-
-fn number_example(field: &FieldDef) -> Value {
-    if let Some(step) = numeric(field, "multiple_of").filter(|step| *step > 0.0) {
-        return json_number(step);
-    }
-
-    let minimum = numeric(field, "min_value").or_else(|| between(field, 0));
-    let maximum = numeric(field, "max_value").or_else(|| between(field, 1));
-    let value = match (minimum, maximum) {
-        (Some(minimum), Some(maximum)) if minimum <= maximum => minimum,
-        (Some(minimum), _) => minimum,
-        (None, Some(maximum)) => maximum.min(1.0),
-        (None, None) => 1.0,
-    };
-    json_number(value)
-}
-
-fn numeric(field: &FieldDef, rule: &str) -> Option<f64> {
-    field.validations.get(rule)?.as_f64()
-}
-
-fn between(field: &FieldDef, index: usize) -> Option<f64> {
-    field.validations.get("between")?.as_array()?.get(index)?.as_f64()
-}
-
-fn json_number(value: f64) -> Value {
-    if value.is_finite() {
-        let rounded = value.round();
-        // `i64::MAX as f64` rounds up to 2^63, so `<` excludes overflow while `i64::MIN as f64` (-2^63) is exact.
-        if (value - rounded).abs() < 1e-9 && (i64::MIN as f64..i64::MAX as f64).contains(&rounded) {
-            return json!(rounded as i64);
-        }
-    }
-
-    serde_json::Number::from_f64(value).map_or(json!(1), Value::Number)
+    openapi::attribute_example(field)
 }
 
 fn field_page(field: &FieldDef) -> DocsField {
@@ -1655,8 +1565,9 @@ fn field_docs(field: &FieldDef) -> Option<String> {
         parts.push(description);
     }
     let listed = parts.iter().any(|part| part.contains("One of "));
-    if field.kind == FieldKind::Enum && !field.enum_values.is_empty() && !listed {
-        parts.push(format!("One of {}.", field.enum_values.join(", ")));
+    let writable = openapi::writable_enum_values(field);
+    if field.kind == FieldKind::Enum && !writable.is_empty() && !listed {
+        parts.push(format!("One of {}.", writable.join(", ")));
     }
     if let Some(relation) = &field.relation {
         parts.push(format!(
@@ -1710,7 +1621,20 @@ fn error_fields() -> Vec<DocsField> {
     ]
 }
 
-fn error_statuses() -> Vec<ErrorStatus> {
+fn error_statuses(example_resource: Option<&ResourceDef>) -> Vec<ErrorStatus> {
+    let conflict = example_resource.map_or_else(
+        || "a posts record already holds that value for unique field(s) `slug`".to_string(),
+        |resource| {
+            let field = resource
+                .fields
+                .iter()
+                .find(|field| field.unique)
+                .map(|field| field.name.as_str())
+                .unwrap_or("id");
+            openapi::conflict_detail(&resource.name, field)
+        },
+    );
+
     vec![
         ErrorStatus {
             code: "400",
@@ -1729,7 +1653,7 @@ fn error_statuses() -> Vec<ErrorStatus> {
         ErrorStatus {
             code: "401",
             title: "Unauthorized",
-            summary: "The bearer token is missing, invalid, expired, or revoked. Issuing a token with the wrong email or password also returns 401. Code: unauthenticated.",
+            summary: "The bearer token is missing, invalid, expired, or revoked. Issuing a token with the wrong email or password also returns 401. A wrong current password on `PUT /api/user/password` returns 422, not 401. Code: unauthenticated.",
             example: pretty(&json!({
                 "errors": [{
                     "status": "401",
@@ -1774,14 +1698,27 @@ fn error_statuses() -> Vec<ErrorStatus> {
                     "status": "409",
                     "code": "conflict",
                     "title": "Conflict",
-                    "detail": "a posts record already holds that value for unique field(s) `slug`"
+                    "detail": conflict
+                }]
+            })),
+        },
+        ErrorStatus {
+            code: "415",
+            title: "Unsupported Media Type",
+            summary: "POST, PUT, and PATCH `/v1/{resource}` require `Content-Type: application/vnd.api+json`. `/api` writes with a body require a JSON Content-Type. Code: unsupported_media_type.",
+            example: pretty(&json!({
+                "errors": [{
+                    "status": "415",
+                    "code": "unsupported_media_type",
+                    "title": "Unsupported Media Type",
+                    "detail": "writes require Content-Type: application/vnd.api+json"
                 }]
             })),
         },
         ErrorStatus {
             code: "422",
             title: "Unprocessable Entity",
-            summary: "A field value failed validation. One response can list several errors. Codes include required, unknown_field, invalid_type, and invalid_value. Each error points at the field with source.pointer.",
+            summary: "A field value failed validation. One response can list several errors. Codes include required, unknown_field, invalid_type, and invalid_value. A wrong current password on `PUT /api/user/password` also returns 422. Each error points at the field with source.pointer.",
             example: pretty(&json!({
                 "errors": [{
                     "status": "422",
@@ -1789,6 +1726,19 @@ fn error_statuses() -> Vec<ErrorStatus> {
                     "title": "Unprocessable Entity",
                     "detail": "`title` is required",
                     "source": { "pointer": "/data/attributes/title" }
+                }]
+            })),
+        },
+        ErrorStatus {
+            code: "429",
+            title: "Too Many Requests",
+            summary: "The caller exceeded the rate limit on token issue or signup. Code: too_many_requests. Content-Type is `application/vnd.api+json`.",
+            example: pretty(&json!({
+                "errors": [{
+                    "status": "429",
+                    "code": "too_many_requests",
+                    "title": "Too Many Requests",
+                    "detail": "Too Many Attempts."
                 }]
             })),
         },

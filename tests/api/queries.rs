@@ -4,6 +4,8 @@ use laravel::testing::prelude::*;
 
 use crate::support::{ALL, posts};
 
+const JSON_API: &str = "application/vnd.api+json";
+
 async fn seeded(app: &Application) -> laravel::Result<String> {
     let api = posts(app, &[(Action::Read, ALL), (Action::Create, ALL)]).await?;
 
@@ -16,6 +18,7 @@ async fn seeded(app: &Application) -> laravel::Result<String> {
         app.post("/v1/posts")
             .token(&api.token)
             .json(json!({ "data": { "type": "posts", "attributes": { "title": title, "body": body, "views": views, "published": views > 20 } } }))
+            .header("content-type", JSON_API)
             .await
             .assert_created();
     }
@@ -148,6 +151,7 @@ async fn system_columns_stay_visible_and_fields_accepts_them(app: Application) -
     app.post("/v1/posts")
         .token(&api.token)
         .json(json!({ "data": { "type": "posts", "attributes": { "title": "alpha", "body": "secret" } } }))
+        .header("content-type", JSON_API)
         .await
         .assert_created();
 
@@ -232,6 +236,7 @@ async fn permission_filters_always_apply_on_top_of_client_filters(app: Applicati
         app.post("/v1/posts")
             .token(&api.token)
             .json(json!({ "data": { "type": "posts", "attributes": { "title": title, "published": published } } }))
+            .header("content-type", JSON_API)
             .await
             .assert_created();
     }
@@ -269,6 +274,7 @@ async fn an_at_most_permission_compares_numbers_by_value(app: Application) -> la
             .post("/v1/posts")
             .token(&api.token)
             .json(json!({ "data": { "type": "posts", "attributes": { "title": title, "views": views } } }))
+            .header("content-type", JSON_API)
             .await;
 
         created.assert_created();
@@ -289,12 +295,18 @@ async fn an_at_most_permission_compares_numbers_by_value(app: Application) -> la
     app.patch(forbidden)
         .token(&api.token)
         .json(rename.clone())
+        .header("content-type", JSON_API)
         .await
         .assert_not_found();
     app.delete(forbidden).token(&api.token).await.assert_not_found();
 
     app.get(allowed).token(&api.token).await.assert_ok();
-    app.patch(allowed).token(&api.token).json(rename).await.assert_ok();
+    app.patch(allowed)
+        .token(&api.token)
+        .json(rename)
+        .header("content-type", JSON_API)
+        .await
+        .assert_ok();
     app.delete(allowed).token(&api.token).await.assert_no_content();
 
     Ok(())
@@ -319,6 +331,7 @@ async fn titles_admitted_by(app: &Application, operator: &str) -> laravel::Resul
         app.post("/v1/posts")
             .token(&api.token)
             .json(json!({ "data": { "type": "posts", "attributes": { "title": title, "views": views } } }))
+            .header("content-type", JSON_API)
             .await
             .assert_created();
     }

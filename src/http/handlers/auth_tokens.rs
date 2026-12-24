@@ -1,3 +1,5 @@
+//! Access-token issue and revoke endpoints under `/api/token` and `/api/auth/token`.
+
 use laravel::hash;
 use laravel::prelude::*;
 use serde_json::json;
@@ -23,18 +25,30 @@ pub async fn store(request: Request) -> laravel::Result<Response> {
         return Ok(error.into_response());
     }
 
+    if let Some(response) = reject_non_json_write(&request) {
+        return Ok(response);
+    }
+
     let input: IssueToken = match request.parse() {
         Ok(input) => input,
         Err(_) => return Ok(ApiError::invalid_json("body must be a JSON object").into_response()),
     };
 
-    let (Some(email), Some(password)) = (input.email, input.password) else {
-        return Ok(ApiErrors::from(vec![
-            ApiError::validation("required", "email", "email is required").pointer("/email"),
-            ApiError::validation("required", "password", "password is required").pointer("/password"),
-        ])
-        .into_response());
-    };
+    let mut errors = Vec::new();
+    if input.email.is_none() {
+        errors.push(ApiError::validation("required", "email", "email is required").pointer("/email"));
+    }
+    if input.password.is_none() {
+        errors.push(ApiError::validation("required", "password", "password is required").pointer("/password"));
+    }
+    if !errors.is_empty() {
+        return Ok(ApiErrors::from(errors).into_response());
+    }
+
+    let email = input.email.expect("BUG: email is present after required-field checks");
+    let password = input
+        .password
+        .expect("BUG: password is present after required-field checks");
 
     let Some(user) = User::query()
         .filter(User::email.eq(normalize_email(&email)))
@@ -95,4 +109,22 @@ async fn token_response(user: &User, name: &str) -> laravel::Result<Response> {
 
 fn invalid_credentials() -> Response {
     ApiError::unauthenticated("email or password is incorrect").into_response()
+}
+
+fn reject_non_json_write(request: &Request) -> Option<Response> {
+    let has_body = request.content().is_some_and(|body| !body.is_empty());
+    if !has_body || is_json_content_type(request) {
+        return None;
+    }
+
+    Some(ApiError::unsupported_media_type("Content-Type must be application/json").into_response())
+}
+
+fn is_json_content_type(request: &Request) -> bool {
+    let Some(content_type) = request.header("content-type") else {
+        return false;
+    };
+    let media_type = content_type.split(';').next().unwrap_or(content_type).trim();
+
+    media_type.eq_ignore_ascii_case("application/json") || media_type.to_ascii_lowercase().ends_with("+json")
 }

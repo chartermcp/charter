@@ -58,9 +58,27 @@ async fn the_resources_seeder_binds_eight_fields_with_valid_rules_to_each_resour
             "{} should have a table",
             resource.name
         );
+        for name in identifying_fields(&resource.name) {
+            let field = bound
+                .iter()
+                .find(|field| field.model.name == *name)
+                .unwrap_or_else(|| panic!("{} is missing identifying field {name}", resource.name));
+            assert!(field.join.searchable, "{}.{name} should be searchable", resource.name);
+        }
     }
 
     Ok(())
+}
+
+fn identifying_fields(resource: &str) -> &'static [&'static str] {
+    match resource {
+        "articles" => &["title"],
+        "products" => &["name", "sku"],
+        "customers" => &["full_name", "email"],
+        "tickets" => &["subject"],
+        "orders" => &["notes", "reference"],
+        other => panic!("unexpected resource {other}"),
+    }
 }
 
 async fn connection_has_table(name: &str) -> laravel::Result<bool> {

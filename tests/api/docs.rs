@@ -44,7 +44,13 @@ async fn an_empty_registry_still_renders_the_index(app: Application) {
         .equals("spec.yaml", "/openapi.yaml");
     let description = page.prop("description").and_then(Value::as_str).expect("description");
     assert!(description.contains("JSON:API"), "{description}");
+    assert!(description.contains("GET /v1"), "{description}");
     assert!(!description.contains("CHARTER_AUTH_MODE=sso"), "{description}");
+    let resources_intro = page
+        .prop("sections.2.intro")
+        .and_then(Value::as_str)
+        .expect("resources intro");
+    assert!(resources_intro.contains("GET /v1"), "{resources_intro}");
 }
 
 #[laravel::test]
@@ -107,12 +113,36 @@ async fn the_errors_page_documents_each_status(app: Application) {
         .iter()
         .map(|status| status["code"].as_str().expect("code"))
         .collect::<Vec<_>>();
-    assert_eq!(codes, ["400", "401", "403", "404", "409", "422"]);
+    assert_eq!(codes, ["400", "401", "403", "404", "409", "415", "422", "429"]);
 
     let unprocessable = statuses.iter().find(|status| status["code"] == "422").expect("422");
     let example = unprocessable["example"].as_str().expect("example");
     assert!(example.contains("\"pointer\": \"/data/attributes/title\""), "{example}");
     assert!(example.contains("\"code\": \"required\""), "{example}");
+    let unauthorized = statuses.iter().find(|status| status["code"] == "401").expect("401");
+    assert!(
+        unauthorized["summary"]
+            .as_str()
+            .is_some_and(|text| text.contains("wrong current password") && text.contains("422")),
+        "{}",
+        unauthorized["summary"]
+    );
+    let unsupported = statuses.iter().find(|status| status["code"] == "415").expect("415");
+    assert!(
+        unsupported["example"]
+            .as_str()
+            .is_some_and(|example| example.contains("unsupported_media_type")),
+        "{}",
+        unsupported["example"]
+    );
+    let throttled = statuses.iter().find(|status| status["code"] == "429").expect("429");
+    assert!(
+        throttled["example"]
+            .as_str()
+            .is_some_and(|example| example.contains("too_many_requests")),
+        "{}",
+        throttled["example"]
+    );
 
     let fields = page.prop("fields").expect("fields").as_array().expect("fields");
     assert!(
@@ -212,6 +242,23 @@ async fn each_action_has_its_own_uri(app: Application) -> laravel::Result<()> {
     assert_eq!(issue.prop("action.id"), Some(&json!("issue-token")));
     let body = request_json(issue.prop("action").expect("action"));
     assert!(body["email"].is_string());
+    assert_eq!(
+        issue.prop("action").expect("action")["errors"],
+        json!(["400", "401", "415", "422", "429"])
+    );
+
+    let password = app.get("/docs/user/update-password").await.assert_ok().assert_inertia();
+    assert!(
+        password.prop("action").expect("action")["description"]
+            .as_str()
+            .is_some_and(|text| text.contains("422") && text.contains("bearer token") && text.contains("401")),
+        "{}",
+        password.prop("action").expect("action")["description"]
+    );
+    assert_eq!(
+        password.prop("action").expect("action")["errors"],
+        json!(["400", "401", "415", "422"])
+    );
 
     assert_eq!(profile.prop("parent.id"), Some(&json!("user")));
     assert_eq!(profile.prop("action.path"), Some(&json!("/api/user")));
@@ -278,7 +325,7 @@ async fn a_writable_resource_documents_each_action(app: Application) -> laravel:
     assert!(curl.contains("application/vnd.api+json"));
     assert_eq!(
         create.prop("action").expect("action")["errors"],
-        json!(["400", "401", "403", "409", "422"])
+        json!(["400", "401", "403", "409", "415", "422"])
     );
     assert!(
         create.prop("action").expect("action")["returns"]["summary"]
@@ -453,6 +500,10 @@ async fn password_signup_is_documented(app: Application) {
     let sign_up = app.get("/docs/user/sign-up").await.assert_ok().assert_inertia();
     assert_eq!(sign_up.prop("action.path"), Some(&json!("/api/users")));
     assert_eq!(sign_up.prop("action.method"), Some(&json!("POST")));
+    assert_eq!(
+        sign_up.prop("action").expect("action")["errors"],
+        json!(["400", "403", "409", "415", "422", "429"])
+    );
 }
 
 #[laravel::test(app = with_sso_and_signup)]
@@ -472,6 +523,144 @@ async fn sso_docs_use_the_session_token(app: Application) {
     assert!(find_action(user, "sign-up").is_none());
     assert!(find_action(user, "update-password").is_none());
     assert!(action(user, "get").is_object());
+}
+
+#[laravel::test]
+async fn create_examples_follow_field_validations(app: Application) -> laravel::Result<()> {
+    // Arrange
+    let articles = Resource::factory()
+        .state(|resource, _| resource.name("articles"))
+        .create()
+        .await?;
+
+    let status = Field::factory()
+        .state(|field, _| {
+            field
+                .name("status")
+                .field_type("enum")
+                .enum_values(Some(json!(["draft", "published", "archived"])))
+        })
+        .create()
+        .await?;
+    attach(
+        &articles,
+        &status,
+        Binding {
+            required: true,
+            validations: Some(json!({ "one_of": ["published", "archived"] })),
+            ..Binding::default()
+        },
+    )
+    .await?;
+
+    let email = Field::factory()
+        .state(|field, _| field.name("email").field_type("string"))
+        .create()
+        .await?;
+    attach(
+        &articles,
+        &email,
+        Binding {
+            required: true,
+            validations: Some(json!({ "email": true })),
+            ..Binding::default()
+        },
+    )
+    .await?;
+
+    let website = Field::factory()
+        .state(|field, _| field.name("website").field_type("string"))
+        .create()
+        .await?;
+    attach(
+        &articles,
+        &website,
+        Binding {
+            required: true,
+            validations: Some(json!({ "url": true })),
+            ..Binding::default()
+        },
+    )
+    .await?;
+
+    let sku = Field::factory()
+        .state(|field, _| field.name("sku").field_type("string"))
+        .create()
+        .await?;
+    attach(
+        &articles,
+        &sku,
+        Binding {
+            required: true,
+            unique: true,
+            validations: Some(json!({ "regex": "^[A-Z]{3}-[0-9]{4}$" })),
+            ..Binding::default()
+        },
+    )
+    .await?;
+
+    let due_at = Field::factory()
+        .state(|field, _| field.name("due_at").field_type("datetime"))
+        .create()
+        .await?;
+    attach(
+        &articles,
+        &due_at,
+        Binding {
+            required: true,
+            validations: Some(json!({ "after_today": true })),
+            ..Binding::default()
+        },
+    )
+    .await?;
+
+    // Act
+    let page = app.get("/docs/articles").await.assert_ok().assert_inertia();
+    let create = app.get("/docs/articles/create").await.assert_ok().assert_inertia();
+
+    // Assert
+    let status = page
+        .prop("resource.fields")
+        .expect("fields")
+        .as_array()
+        .expect("fields")
+        .iter()
+        .find(|field| field["name"] == "status")
+        .expect("status");
+    assert!(
+        status["description"]
+            .as_str()
+            .is_some_and(|text| text.contains("One of published, archived.") && !text.contains("draft")),
+        "{}",
+        status["description"]
+    );
+
+    let created = request_json(create.prop("action").expect("action"));
+    assert_eq!(created["data"]["attributes"]["email"], "ada@example.com");
+    assert_eq!(created["data"]["attributes"]["website"], "https://example.com");
+    assert_eq!(created["data"]["attributes"]["sku"], "ABC-1234");
+    assert_eq!(created["data"]["attributes"]["status"], "published");
+    let due = created["data"]["attributes"]["due_at"].as_str().expect("due_at");
+    assert_ne!(due, "2020-01-01T00:00:00Z");
+
+    let errors = app.get("/docs/errors").await.assert_ok().assert_inertia();
+    let conflict = errors
+        .prop("statuses")
+        .expect("statuses")
+        .as_array()
+        .expect("statuses")
+        .iter()
+        .find(|status| status["code"] == "409")
+        .expect("409");
+    assert!(
+        conflict["example"]
+            .as_str()
+            .is_some_and(|example| example.contains("an articles record")),
+        "{}",
+        conflict["example"]
+    );
+
+    Ok(())
 }
 
 async fn seed() -> laravel::Result<()> {

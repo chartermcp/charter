@@ -3,6 +3,8 @@ use laravel::testing::prelude::*;
 use serde_json::json;
 
 use super::connect;
+use super::connect_as;
+use super::records::{grant_everything, resources, user_with_role};
 
 #[laravel::test]
 async fn writes_made_through_a_tool_are_recorded_with_the_mcp_source(_app: Application) -> laravel::Result<()> {
@@ -95,6 +97,84 @@ async fn the_ledger_can_be_searched_viewed_and_summarized(_app: Application) -> 
         .call("ledger_view", json!({ "id": "not hex" }))
         .await
         .assert_error_contains("is not a ledger entry id");
+
+    Ok(())
+}
+
+async fn record_entries(action: &str) -> laravel::Result<Vec<LedgerEntry>> {
+    LedgerEntry::query().filter(LedgerEntry::action.eq(action)).get().await
+}
+
+#[laravel::test]
+async fn creating_updating_and_deleting_a_record_appends_mcp_ledger_rows(app: Application) -> laravel::Result<()> {
+    let resources = resources(&app, &[("posts", false)]).await?;
+    let (user, role) = user_with_role("editor").await?;
+    grant_everything(&role, &resources[0]).await?;
+    let client = connect_as(&user).await;
+
+    let created = client
+        .call(
+            "create_record",
+            json!({ "resource": "posts", "attributes": { "title": "Hello", "views": 3 } }),
+        )
+        .await;
+    let id = created.assert_ok()["data"]["id"].as_str().expect("id").to_string();
+
+    let created_entry = record_entries("record.created").await?;
+    assert_eq!(created_entry.len(), 1);
+    assert_eq!(created_entry[0].context["source"], "mcp");
+    assert_eq!(created_entry[0].object.as_ref().unwrap()["id"], id);
+    assert_eq!(created_entry[0].object.as_ref().unwrap()["label"], "posts");
+    assert_eq!(created_entry[0].data["attributes"]["title"], "Hello");
+    assert_eq!(created_entry[0].subject.as_ref().unwrap()["id"], user.id.to_string());
+
+    client
+        .call(
+            "update_record",
+            json!({ "resource": "posts", "id": id, "attributes": { "views": 4 } }),
+        )
+        .await
+        .assert_ok();
+
+    let updated_entry = record_entries("record.updated").await?;
+    assert_eq!(updated_entry.len(), 1);
+    assert_eq!(updated_entry[0].context["source"], "mcp");
+    assert_eq!(updated_entry[0].data["attributes"]["views"], 4);
+    assert_eq!(updated_entry[0].subject.as_ref().unwrap()["id"], user.id.to_string());
+
+    client
+        .call("delete_record", json!({ "resource": "posts", "id": id }))
+        .await
+        .assert_ok();
+
+    let deleted_entry = record_entries("record.deleted").await?;
+    assert_eq!(deleted_entry.len(), 1);
+    assert_eq!(deleted_entry[0].context["source"], "mcp");
+    assert_eq!(deleted_entry[0].object.as_ref().unwrap()["id"], id);
+    assert_eq!(deleted_entry[0].data["attributes"]["title"], "Hello");
+    assert_eq!(deleted_entry[0].subject.as_ref().unwrap()["id"], user.id.to_string());
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_rejected_mcp_write_does_not_append_a_ledger_row(app: Application) -> laravel::Result<()> {
+    let resources = resources(&app, &[("posts", false)]).await?;
+    let (user, role) = user_with_role("editor").await?;
+    grant_everything(&role, &resources[0]).await?;
+    let client = connect_as(&user).await;
+
+    client
+        .call(
+            "create_record",
+            json!({ "resource": "posts", "attributes": { "views": 3 } }),
+        )
+        .await
+        .assert_error();
+
+    assert!(record_entries("record.created").await?.is_empty());
+    assert!(record_entries("record.updated").await?.is_empty());
+    assert!(record_entries("record.deleted").await?.is_empty());
 
     Ok(())
 }
