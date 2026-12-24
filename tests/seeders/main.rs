@@ -1,6 +1,7 @@
 use app::models::{AccessToken, Field, LedgerEntry, Permission, Resource, Role, User};
 use app::seeders;
 use app::support::authz::{Action, grants_all_fields, resolve_for_user};
+use laravel::hash;
 use laravel::model::create;
 use laravel::testing::prelude::*;
 use laravel::time::ToSpan;
@@ -64,6 +65,43 @@ async fn the_resources_seeder_binds_eight_fields_with_valid_rules_to_each_resour
 
 async fn connection_has_table(name: &str) -> laravel::Result<bool> {
     laravel::db::default_connection()?.schema().has_table(name).await
+}
+
+#[laravel::test]
+async fn the_users_seeder_creates_the_directory_with_the_shared_password(app: Application) -> laravel::Result<()> {
+    app.seed(seeders::users).await;
+    seeders::users().await?;
+
+    assert_eq!(User::query().count().await?, 182);
+    assert_eq!(
+        User::query()
+            .filter(User::email_verified_at.is_not_null())
+            .count()
+            .await?,
+        152
+    );
+
+    let admin = User::query()
+        .filter(User::email.eq("alex@chartermcp.com"))
+        .first_or_fail()
+        .await?;
+    let password = admin
+        .password
+        .as_ref()
+        .ok_or_else(|| laravel::Error::msg("seeded admin is missing a password"))?;
+    assert!(hash::check("password123", password).await);
+
+    let other = User::query()
+        .filter(User::email.ne("alex@chartermcp.com"))
+        .first_or_fail()
+        .await?;
+    let other_password = other
+        .password
+        .as_ref()
+        .ok_or_else(|| laravel::Error::msg("seeded user is missing a password"))?;
+    assert!(hash::check("password123", other_password).await);
+
+    Ok(())
 }
 
 #[laravel::test]

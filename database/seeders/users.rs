@@ -1,6 +1,7 @@
 use fastrand::Rng;
 use laravel::db;
 use laravel::db::seeder;
+use laravel::hash::{self, PasswordHash};
 use laravel::model::create;
 use laravel::prelude::*;
 use laravel::str::Uuid;
@@ -38,14 +39,16 @@ const ROLE_CYCLE: [&str; 8] = ["user", "user", "editor", "viewer", "user", "edit
 pub async fn users() -> laravel::Result<()> {
     super::roles().await?;
 
-    ensure_admin().await?;
+    let password = hash::make(PASSWORD).await?;
+
+    ensure_admin(&password).await?;
 
     let mut rng = Rng::with_seed(182);
     let mut index = 0;
 
     while User::query().count().await? < USER_COUNT {
         let verified = verified_count().await? < VERIFIED_COUNT;
-        let user = create_person(index, verified, &mut rng).await?;
+        let user = create_person(index, verified, &password, &mut rng).await?;
         let role = role_named(ROLE_CYCLE[index % ROLE_CYCLE.len()]).await?;
         user.roles().attach(&role).await?;
         backdate(user.id, age_seconds(&mut rng)).await?;
@@ -55,7 +58,7 @@ pub async fn users() -> laravel::Result<()> {
     backdate_fresh(&mut rng).await
 }
 
-async fn ensure_admin() -> laravel::Result<User> {
+async fn ensure_admin(password: &PasswordHash) -> laravel::Result<User> {
     if let Some(user) = User::query().filter(User::email.eq(ADMIN_EMAIL)).first().await? {
         attach_admin(&user).await?;
         return Ok(user);
@@ -67,7 +70,7 @@ async fn ensure_admin() -> laravel::Result<User> {
         name: ADMIN_NAME,
         email: ADMIN_EMAIL,
         email_verified_at: laravel::now(),
-        password: PASSWORD,
+        password,
         provider: None::<laravel::auth::social::Provider>,
         provider_id: None::<String>,
     })
@@ -89,7 +92,7 @@ async fn attach_admin(user: &User) -> laravel::Result<()> {
     Ok(())
 }
 
-async fn create_person(index: usize, verified: bool, rng: &mut Rng) -> laravel::Result<User> {
+async fn create_person(index: usize, verified: bool, password: &PasswordHash, rng: &mut Rng) -> laravel::Result<User> {
     let first = FIRST_NAMES[index % FIRST_NAMES.len()];
     let last = LAST_NAMES[(index / FIRST_NAMES.len() + index) % LAST_NAMES.len()];
     let domain = DOMAINS[rng.usize(..DOMAINS.len())];
@@ -99,7 +102,7 @@ async fn create_person(index: usize, verified: bool, rng: &mut Rng) -> laravel::
         name: format!("{first} {last}"),
         email,
         email_verified_at: verified.then(laravel::now),
-        password: PASSWORD,
+        password,
         provider: None::<laravel::auth::social::Provider>,
         provider_id: None::<String>,
     })
