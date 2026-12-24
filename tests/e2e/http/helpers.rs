@@ -89,6 +89,7 @@ pub async fn create_post(world: &World, token: &str, attributes: Value) -> Strin
         .http()
         .post("/v1/posts")
         .bearer_auth(token)
+        .header("content-type", "application/vnd.api+json")
         .json(&document("posts", attributes))
         .send()
         .await

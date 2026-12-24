@@ -195,14 +195,15 @@ async fn record_counts_match_the_rows_the_user_can_list(app: Application) -> lar
         .equals("pagination.total", 1);
     assert_record_count(&app, &library.user, 1).await;
 
-    // The count describes the resource, so a search that finds nothing leaves it alone...
+    // The count describes the resource. Search is a no-op when no field is searchable.
     app.get("/console/resources/authors/records?search=nobody")
         .acting_as(&library.user)
         .await
         .assert_ok()
         .assert_inertia()
-        .has_count("records", 0)
-        .equals("resource.recordCount", 1);
+        .has_count("records", 1)
+        .equals("resource.recordCount", 1)
+        .equals("queryError", Value::Null);
 
     Ok(())
 }
@@ -279,6 +280,41 @@ async fn editing_a_record_keeps_its_hidden_relation_without_naming_it(app: Appli
         .assert_inertia()
         .equals("record.attributes.title", "Final")
         .equals("record.attributes.author", hidden.to_string());
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn editing_includes_the_current_relation_outside_the_hundred_newest(app: Application) -> laravel::Result<()> {
+    let library = library().await?;
+    permissions::grant(
+        &library.role,
+        &library.authors,
+        Action::Read,
+        reading(&[ALL_FIELDS], None),
+    )
+    .await?;
+    let oldest = insert("authors", json!({ "name": "Oldest author", "rank": 1 }), 120).await?;
+    for index in 0..100 {
+        insert("authors", json!({ "name": format!("Recent {index}"), "rank": 1 }), 0).await?;
+    }
+    let book = insert("books", json!({ "title": "Draft", "author": oldest }), 0).await?;
+
+    let page = app
+        .get(format!("/console/resources/books/records/{book}"))
+        .acting_as(&library.user)
+        .await
+        .assert_ok()
+        .assert_inertia();
+
+    let options = page.page().props["relationOptions"]["authors"]
+        .as_array()
+        .expect("author options");
+    assert!(
+        options.iter().any(|option| option["id"] == oldest.to_string()
+            && option["label"] == format!("Oldest author ({})", &oldest.to_string()[..8])),
+        "current author should be listed with a real label"
+    );
 
     Ok(())
 }

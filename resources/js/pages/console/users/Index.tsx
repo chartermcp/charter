@@ -22,11 +22,19 @@ interface Props {
     adminRole: string;
 }
 
+function defaultBulkRoleId(roles: RoleOption[], adminRole: string): string {
+    const userRole = roles.find((role) => role.name === 'user');
+    if (userRole) {
+        return userRole.id;
+    }
+    return roles.find((role) => role.name !== adminRole)?.id ?? '';
+}
+
 export default function UsersIndex({ users, roles, adminRole }: Props) {
     const [search, setSearch] = useState('');
     const [chipFilter, setChipFilter] = useState<string>('all');
     const [selectedIds, setSelectedIds] = useState<string[]>([]);
-    const [bulkRoleId, setBulkRoleId] = useState<string>(roles[0]?.id ?? '');
+    const [bulkRoleId, setBulkRoleId] = useState<string>(() => defaultBulkRoleId(roles, adminRole));
     const [overflowOpen, setOverflowOpen] = useState(false);
 
     const [drawerOpen, setDrawerOpen] = useState(false);
@@ -247,9 +255,11 @@ export default function UsersIndex({ users, roles, adminRole }: Props) {
                             <>
                                 <select
                                     value={bulkRoleId}
+                                    aria-label="Role to assign or remove"
                                     onChange={(event) => setBulkRoleId(event.target.value)}
                                     className="focus-ring h-8 rounded-[8px] border border-line-strong bg-input-bg px-2.5 font-mono text-[12.5px] text-foreground"
                                 >
+                                    {!bulkRoleId && <option value="">Select a role</option>}
                                     {roles.map((role) => (
                                         <option key={role.id} value={role.id}>
                                             {role.name}

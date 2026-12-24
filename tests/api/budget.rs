@@ -6,6 +6,8 @@ use laravel::testing::prelude::*;
 
 use crate::support::{ALL, posts};
 
+const JSON_API: &str = "application/vnd.api+json";
+
 fn record_statements() -> Arc<Mutex<Vec<String>>> {
     let statements = Arc::new(Mutex::new(Vec::new()));
     let sink = statements.clone();
@@ -55,9 +57,11 @@ async fn a_request_costs_one_statement_once_the_token_is_cached(app: Application
         .post("/v1/posts")
         .token(&api.token)
         .json(json!({ "data": { "type": "posts", "attributes": { "title": "one" } } }))
+        .header("content-type", JSON_API)
         .await;
     created.assert_created();
-    assert_eq!(count(&statements), 1, "create");
+    // write + user lookup + role lookup + ledger insert
+    assert_eq!(count(&statements), 4, "create");
 
     let id = created.json()["data"]["id"].as_str().expect("id").to_string();
 
@@ -67,15 +71,18 @@ async fn a_request_costs_one_statement_once_the_token_is_cached(app: Application
     app.patch(format!("/v1/posts/{id}"))
         .token(&api.token)
         .json(json!({ "data": { "type": "posts", "id": id, "attributes": { "views": 1 } } }))
+        .header("content-type", JSON_API)
         .await
         .assert_ok();
-    assert_eq!(count(&statements), 1, "update");
+    // write + user lookup + role lookup + ledger insert
+    assert_eq!(count(&statements), 4, "update");
 
     app.delete(format!("/v1/posts/{id}"))
         .token(&api.token)
         .await
         .assert_no_content();
-    assert_eq!(count(&statements), 1, "delete");
+    // live-row read + delete + user lookup + role lookup + ledger insert
+    assert_eq!(count(&statements), 5, "delete");
 
     // refused requests never reach the database
     app.get("/v1/posts?_sort=body")

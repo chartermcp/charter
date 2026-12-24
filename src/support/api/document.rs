@@ -71,6 +71,29 @@ pub fn collection(resource: &ResourceDef, rows: &[Row], query: &ListQuery) -> la
     Ok(respond(StatusCode::OK, &page(resource, rows, query)?))
 }
 
+/// The `/v1` collection root: enabled resources the caller may read.
+pub fn index(resources: &[&ResourceDef]) -> Response {
+    let data = resources
+        .iter()
+        .map(|resource| {
+            json!({
+                "type": "resources",
+                "id": resource.name,
+                "attributes": { "name": resource.name },
+                "links": { "related": format!("/v1/{}", resource.name) },
+            })
+        })
+        .collect::<Vec<_>>();
+
+    respond(
+        StatusCode::OK,
+        &json!({
+            "data": data,
+            "links": { "self": "/v1" },
+        }),
+    )
+}
+
 /// The document of a single record, or `None` when no row matched the id and the caller's row filters.
 pub fn found(resource: &ResourceDef, row: Option<&Row>) -> laravel::Result<Option<Value>> {
     let data = row.map(|row| object(resource, row)).transpose()?.flatten();
@@ -148,7 +171,15 @@ fn conflict(resource: &ResourceDef, attributes: &Map<String, Value>) -> ApiError
         .join(", ");
 
     ApiError::conflict(format!(
-        "a {} record already holds that value for unique field(s) {fields}",
+        "{} {} record already holds that value for unique field(s) {fields}",
+        indefinite_article(&resource.name),
         resource.name
     ))
+}
+
+fn indefinite_article(name: &str) -> &'static str {
+    match name.chars().next() {
+        Some('a' | 'e' | 'i' | 'o' | 'u' | 'A' | 'E' | 'I' | 'O' | 'U') => "an",
+        _ => "a",
+    }
 }

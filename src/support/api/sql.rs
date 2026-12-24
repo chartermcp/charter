@@ -170,9 +170,30 @@ fn order_by(sort: Option<&Sort>) -> String {
 }
 
 fn push_client_filter(sql: &mut Sql, filter: &ClientFilter) {
-    let column = column_sql(&filter.column);
+    sql.push(" AND (");
+    push_filter_clause(sql, filter);
+    sql.push(")");
+}
+
+fn push_any_filter(sql: &mut Sql, filters: &[ClientFilter]) {
+    if filters.is_empty() {
+        return;
+    }
 
     sql.push(" AND (");
+    for (index, filter) in filters.iter().enumerate() {
+        if index > 0 {
+            sql.push(" OR ");
+        }
+        sql.push("(");
+        push_filter_clause(sql, filter);
+        sql.push(")");
+    }
+    sql.push(")");
+}
+
+fn push_filter_clause(sql: &mut Sql, filter: &ClientFilter) {
+    let column = column_sql(&filter.column);
 
     match (&filter.operand, filter.op) {
         (Operand::None, Op::IsNull) => {
@@ -204,8 +225,6 @@ fn push_client_filter(sql: &mut Sql, filter: &ClientFilter) {
             sql.push(")");
         }
     }
-
-    sql.push(")");
 }
 
 fn operator(op: Op) -> &'static str {
@@ -224,6 +243,17 @@ fn operator(op: Op) -> &'static str {
 
 /// One row of a list: a `total` that is present even when the page is empty, then the page.
 pub fn list(resource: &ResourceDef, query: &ListQuery, filters: &[Filter], claims: &Claims) -> Sql {
+    list_matching(resource, query, filters, claims, &[])
+}
+
+/// Like [`list`], plus an OR group used by console search across readable searchable fields.
+pub(crate) fn list_matching(
+    resource: &ResourceDef,
+    query: &ListQuery,
+    filters: &[Filter],
+    claims: &Claims,
+    search_any: &[ClientFilter],
+) -> Sql {
     let mut sql = Sql::new();
     let order = order_by(query.sort.as_ref());
 
@@ -236,6 +266,7 @@ pub fn list(resource: &ResourceDef, query: &ListQuery, filters: &[Filter], claim
     for filter in &query.filters {
         push_client_filter(&mut sql, filter);
     }
+    push_any_filter(&mut sql, search_any);
 
     sql.push(&format!(
         "), page AS (SELECT filtered.*, row_number() OVER (ORDER BY {order}) AS rn FROM filtered ORDER BY {order} LIMIT "

@@ -98,6 +98,83 @@ async fn credentials_are_exchanged_for_a_token_that_can_be_revoked(app: Applicat
 }
 
 #[laravel::test]
+async fn token_issue_reports_only_the_missing_credential(app: Application) -> laravel::Result<()> {
+    let email_only = app
+        .post("/api/auth/token")
+        .json(json!({ "email": "member@example.com" }))
+        .await;
+    email_only
+        .assert_unprocessable()
+        .assert_json(json!({ "errors": [{ "code": "required", "detail": "password is required" }] }));
+    assert_eq!(email_only.json()["errors"].as_array().map(Vec::len), Some(1));
+
+    let password_only = app
+        .post("/api/auth/token")
+        .json(json!({ "password": "password" }))
+        .await;
+    password_only
+        .assert_unprocessable()
+        .assert_json(json!({ "errors": [{ "code": "required", "detail": "email is required" }] }));
+    assert_eq!(password_only.json()["errors"].as_array().map(Vec::len), Some(1));
+
+    let empty = app.post("/api/auth/token").json(json!({})).await;
+    empty.assert_unprocessable().assert_json_count_at("errors", 2);
+    empty.assert_json(json!({
+        "errors": [
+            { "detail": "email is required" },
+            { "detail": "password is required" },
+        ]
+    }));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn token_issue_requires_a_json_content_type(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let body = json!({ "email": user.email, "password": "password" }).to_string();
+
+    app.post("/api/auth/token")
+        .body(body.clone())
+        .await
+        .assert_unsupported_media_type()
+        .assert_header("content-type", "application/vnd.api+json")
+        .assert_json(json!({
+            "errors": [{ "status": "415", "code": "unsupported_media_type" }]
+        }));
+
+    app.post("/api/auth/token")
+        .header("content-type", "text/plain")
+        .body(body)
+        .await
+        .assert_unsupported_media_type()
+        .assert_json(json!({
+            "errors": [{ "status": "415", "code": "unsupported_media_type" }]
+        }));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn token_issue_throttle_returns_json_api_errors(app: Application) -> laravel::Result<()> {
+    for _ in 0..10 {
+        app.post("/api/auth/token").json(json!({})).await.assert_unprocessable();
+    }
+
+    app.post("/api/auth/token")
+        .json(json!({}))
+        .await
+        .assert_too_many_requests()
+        .assert_header("content-type", "application/vnd.api+json")
+        .assert_header_present("retry-after")
+        .assert_json(json!({
+            "errors": [{ "status": "429", "code": "too_many_requests" }]
+        }));
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn a_token_needs_a_positive_lifetime(_app: Application) -> laravel::Result<()> {
     let user = User::factory().create().await?;
 

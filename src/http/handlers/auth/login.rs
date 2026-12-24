@@ -68,5 +68,7 @@ pub async fn store(auth: Auth<User>, login: ValidRequest<Login>) -> laravel::Res
         return Ok(Redirect::intended(crate::http::handlers::console::index, ()));
     }
 
+    super::forget_inaccessible_console_intent(login.request().session()?);
+
     Ok(Redirect::intended(home::show, ()))
 }

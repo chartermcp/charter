@@ -41,6 +41,10 @@ pub async fn store(request: Request) -> laravel::Result<Response> {
         return Ok(error.into_response());
     }
 
+    if let Some(response) = reject_non_json_write(&request) {
+        return Ok(response);
+    }
+
     let input: SignUp = match request.parse() {
         Ok(input) => input,
         Err(_) => return Ok(ApiError::invalid_json("body must be a JSON object").into_response()),
@@ -99,9 +103,9 @@ pub async fn store(request: Request) -> laravel::Result<Response> {
         return Ok(ApiErrors::from(errors).into_response());
     }
 
-    let (Some(name), Some(email), Some(password)) = (name, email, password) else {
-        return Ok(ApiErrors::from(errors).into_response());
-    };
+    let name = name.expect("BUG: name is present after required-field checks");
+    let email = email.expect("BUG: email is present after required-field checks");
+    let password = password.expect("BUG: password is present after required-field checks");
 
     if let Err(error) = User::ensure_email_available(&email, None).await {
         return Ok(ApiError::conflict(error.to_string()).into_response());
@@ -129,6 +133,10 @@ pub async fn show(request: Request) -> laravel::Result<Response> {
 /// Update the authenticated user's name and/or email.
 pub async fn update(request: Request) -> laravel::Result<Response> {
     let user = current_user(&request).await?;
+
+    if let Some(response) = reject_non_json_write(&request) {
+        return Ok(response);
+    }
 
     let input: UpdateProfile = match request.parse() {
         Ok(input) => input,
@@ -206,6 +214,10 @@ pub async fn update_password(request: Request) -> laravel::Result<Response> {
 
     let mut user = current_user(&request).await?;
 
+    if let Some(response) = reject_non_json_write(&request) {
+        return Ok(response);
+    }
+
     let input: ChangePassword = match request.parse() {
         Ok(input) => input,
         Err(_) => return Ok(ApiError::invalid_json("body must be a JSON object").into_response()),
@@ -246,9 +258,8 @@ pub async fn update_password(request: Request) -> laravel::Result<Response> {
         return Ok(ApiErrors::from(errors).into_response());
     }
 
-    let (Some(current), Some(password)) = (current, password) else {
-        return Ok(ApiErrors::from(errors).into_response());
-    };
+    let current = current.expect("BUG: current password is present after required-field checks");
+    let password = password.expect("BUG: password is present after required-field checks");
 
     ledger::source(Source::Api);
     ledger::acting_as(&user).await?;
@@ -258,7 +269,9 @@ pub async fn update_password(request: Request) -> laravel::Result<Response> {
         Err(error) => {
             let message = error.to_string();
             if message.contains("incorrect") {
-                Ok(ApiError::unauthenticated(message).into_response())
+                Ok(ApiError::validation("invalid", "current_password", message)
+                    .pointer("/current_password")
+                    .into_response())
             } else {
                 Ok(ApiError::bad_request(message).into_response())
             }
@@ -289,4 +302,22 @@ async fn user_json(user: &User) -> laravel::Result<serde_json::Value> {
             "name": role.name,
         })).collect::<Vec<_>>(),
     }))
+}
+
+fn reject_non_json_write(request: &Request) -> Option<Response> {
+    let has_body = request.content().is_some_and(|body| !body.is_empty());
+    if !has_body || is_json_content_type(request) {
+        return None;
+    }
+
+    Some(ApiError::unsupported_media_type("Content-Type must be application/json").into_response())
+}
+
+fn is_json_content_type(request: &Request) -> bool {
+    let Some(content_type) = request.header("content-type") else {
+        return false;
+    };
+    let media_type = content_type.split(';').next().unwrap_or(content_type).trim();
+
+    media_type.eq_ignore_ascii_case("application/json") || media_type.to_ascii_lowercase().ends_with("+json")
 }

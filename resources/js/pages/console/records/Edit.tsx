@@ -171,6 +171,27 @@ function isToMany(field: RecordFieldMeta): boolean {
     return field.relationType === 'many-to-many' || field.relationType === 'one-to-many';
 }
 
+function fieldControlId(name: string): string {
+    return `record-field-${name}`;
+}
+
+function relationValueId(value: unknown): string {
+    if (typeof value === 'string') {
+        return value.trim();
+    }
+    if (typeof value === 'number') {
+        return String(value);
+    }
+    return '';
+}
+
+function findRelationOption(options: RelationOption[], id: string): RelationOption | undefined {
+    return (
+        options.find((option) => option.id === id) ??
+        options.find((option) => option.id.toLowerCase() === id.toLowerCase())
+    );
+}
+
 function fromUtcInput(value: string): string {
     return value === '' ? '' : new Date(`${value}Z`).toISOString();
 }
@@ -403,13 +424,15 @@ export default function RecordEdit({
         const disabled = !canSave || !field.writable;
         const val = values[field.name];
         const label = field.displayName || field.name;
+        const controlId = fieldControlId(field.name);
+        const labelId = `${controlId}-label`;
 
         const header = (
             <div className="flex items-center justify-between gap-2">
-                <span className="text-[13px] font-medium text-soft">
+                <label id={labelId} htmlFor={controlId} className="text-[13px] font-medium text-soft">
                     {label}
                     {!field.required && <span className="ml-1.5 font-normal text-faint">Optional</span>}
-                </span>
+                </label>
                 <span className="font-mono text-[11px] text-faint">{field.name}</span>
             </div>
         );
@@ -448,6 +471,7 @@ export default function RecordEdit({
                     <div key={field.name} className="space-y-1.5">
                         {header}
                         <textarea
+                            id={controlId}
                             rows={5}
                             disabled={disabled}
                             value={typeof val === 'string' ? val : ''}
@@ -463,13 +487,19 @@ export default function RecordEdit({
                     <div key={field.name} className="space-y-1.5">
                         {header}
                         {field.enumValues.length > 0 && field.enumValues.length <= 5 ? (
-                            <div className="flex flex-wrap gap-1.5 rounded-[10px] border border-line bg-surface-subtle p-1">
+                            <div
+                                role="radiogroup"
+                                aria-labelledby={labelId}
+                                className="flex flex-wrap gap-1.5 rounded-[10px] border border-line bg-surface-subtle p-1"
+                            >
                                 {field.enumValues.map((option) => {
                                     const active = val === option;
                                     return (
                                         <button
                                             key={option}
                                             type="button"
+                                            role="radio"
+                                            aria-checked={active}
                                             disabled={disabled}
                                             onClick={() => setFieldValue(field.name, option)}
                                             className={`focus-ring rounded-[7px] px-3 py-1.5 font-mono text-[12.5px] font-medium transition-colors disabled:opacity-60 ${
@@ -485,6 +515,7 @@ export default function RecordEdit({
                             </div>
                         ) : (
                             <select
+                                id={controlId}
                                 disabled={disabled}
                                 value={typeof val === 'string' ? val : ''}
                                 onChange={(event) => setFieldValue(field.name, event.target.value)}
@@ -509,14 +540,18 @@ export default function RecordEdit({
                         className="flex items-center justify-between gap-4 rounded-[10px] border border-line bg-surface-subtle px-4 py-3"
                     >
                         <div className="space-y-0.5">
-                            <span className="block text-[13.5px] font-medium text-foreground">{label}</span>
+                            <span id={labelId} className="block text-[13.5px] font-medium text-foreground">
+                                {label}
+                            </span>
                             {field.description && (
                                 <span className="block text-[12px] text-muted">{field.description}</span>
                             )}
                         </div>
                         <button
                             type="button"
+                            id={controlId}
                             role="switch"
+                            aria-labelledby={labelId}
                             aria-checked={Boolean(val)}
                             disabled={disabled}
                             onClick={() => setFieldValue(field.name, !val)}
@@ -538,6 +573,7 @@ export default function RecordEdit({
                     <div key={field.name} className="space-y-1.5">
                         {header}
                         <input
+                            id={controlId}
                             type="datetime-local"
                             disabled={disabled}
                             max="9999-12-31T23:59"
@@ -556,6 +592,7 @@ export default function RecordEdit({
                     <div key={field.name} className="space-y-1.5">
                         {header}
                         <input
+                            id={controlId}
                             type="number"
                             step="any"
                             disabled={disabled}
@@ -573,6 +610,7 @@ export default function RecordEdit({
                         {header}
                         <div className="flex gap-2">
                             <input
+                                id={controlId}
                                 type="text"
                                 disabled={disabled}
                                 value={typeof val === 'string' ? val : ''}
@@ -599,7 +637,9 @@ export default function RecordEdit({
                 return (
                     <div key={field.name} className="space-y-1.5">
                         <div className="flex items-center justify-between gap-2">
-                            <span className="text-[13px] font-medium text-soft">{label}</span>
+                            <label id={labelId} htmlFor={controlId} className="text-[13px] font-medium text-soft">
+                                {label}
+                            </label>
                             <button
                                 type="button"
                                 disabled={disabled}
@@ -625,6 +665,7 @@ export default function RecordEdit({
                             </button>
                         </div>
                         <textarea
+                            id={controlId}
                             rows={6}
                             disabled={disabled}
                             value={draft}
@@ -646,17 +687,23 @@ export default function RecordEdit({
                 const isMulti = isToMany(field);
 
                 if (isMulti) {
-                    const selected = Array.isArray(val) ? (val as string[]) : [];
-                    const unlisted = selected.filter((id) => !options.some((opt) => opt.id === id)).length;
+                    const selected = Array.isArray(val) ? val.map((item) => relationValueId(item)).filter(Boolean) : [];
+                    const unlisted = selected.filter((id) => !findRelationOption(options, id)).length;
                     return (
                         <div key={field.name} className="space-y-1.5">
                             {header}
-                            <div className="max-h-48 space-y-1 overflow-y-auto rounded-[10px] border border-line bg-surface-subtle p-2.5">
+                            <div
+                                role="group"
+                                aria-labelledby={labelId}
+                                className="max-h-48 space-y-1 overflow-y-auto rounded-[10px] border border-line bg-surface-subtle p-2.5"
+                            >
                                 {options.length === 0 ? (
                                     <p className="text-[12.5px] text-muted">No {target} records available.</p>
                                 ) : (
                                     options.map((opt) => {
-                                        const checked = selected.includes(opt.id);
+                                        const checked = selected.some(
+                                            (id) => id === opt.id || id.toLowerCase() === opt.id.toLowerCase(),
+                                        );
                                         return (
                                             <label
                                                 key={opt.id}
@@ -691,20 +738,22 @@ export default function RecordEdit({
                     );
                 }
 
-                const current = typeof val === 'string' ? val : '';
-                const isUnlisted = current !== '' && !options.some((opt) => opt.id === current);
+                const current = relationValueId(val);
+                const listed = current !== '' ? findRelationOption(options, current) : undefined;
+                const selectValue = listed?.id ?? current;
 
                 return (
                     <div key={field.name} className="space-y-1.5">
                         {header}
                         <select
+                            id={controlId}
                             disabled={disabled}
-                            value={current}
+                            value={selectValue}
                             onChange={(event) => setFieldValue(field.name, event.target.value)}
                             className="focus-ring h-9 w-full rounded-[9px] border border-line-strong bg-input-bg px-3 text-[13.5px] text-foreground disabled:opacity-60"
                         >
                             <option value="">None ({target})</option>
-                            {isUnlisted && <option value={current}>{current} (not listed)</option>}
+                            {current !== '' && !listed && <option value={current}>{current} (not listed)</option>}
                             {options.map((opt) => (
                                 <option key={opt.id} value={opt.id}>
                                     {opt.label}
@@ -721,6 +770,7 @@ export default function RecordEdit({
                     <div key={field.name} className="space-y-1.5">
                         {header}
                         <input
+                            id={controlId}
                             type="text"
                             disabled={disabled}
                             value={toInputString(val)}

@@ -94,3 +94,35 @@ async fn password_login_redirects_admins_to_console_and_members_to_account(app: 
 
     Ok(())
 }
+
+#[laravel::test]
+async fn member_login_after_console_redirects_to_account(app: Application) -> laravel::Result<()> {
+    let member = User::factory().create().await?;
+
+    let guest = app.get("/console").await;
+    guest.assert_redirect_to("/login");
+
+    app.post("/login")
+        .with_cookies_from(&guest)
+        .json(json!({ "email": member.email, "password": "password" }))
+        .await
+        .assert_redirect_to("/account");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn admin_login_after_console_redirects_to_console(app: Application) -> laravel::Result<()> {
+    let (admin, _) = create_admin().await?;
+
+    let guest = app.get("/console").await;
+    guest.assert_redirect_to("/login");
+
+    app.post("/login")
+        .with_cookies_from(&guest)
+        .json(json!({ "email": admin.email, "password": "password" }))
+        .await
+        .assert_redirect_to("/console");
+
+    Ok(())
+}

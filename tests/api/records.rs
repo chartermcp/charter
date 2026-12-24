@@ -5,6 +5,8 @@ use laravel::testing::prelude::*;
 
 use crate::support::{ALL, names, posts};
 
+const JSON_API: &str = "application/vnd.api+json";
+
 fn everything() -> Vec<(Action, &'static [&'static str])> {
     vec![
         (Action::Read, ALL),
@@ -19,6 +21,7 @@ async fn create(app: &Application, token: &str, body: serde_json::Value) -> Stri
         .post("/v1/posts")
         .token(token)
         .json(json!({ "data": { "type": "posts", "attributes": body } }))
+        .header("content-type", JSON_API)
         .await;
 
     response.assert_created();
@@ -45,6 +48,7 @@ async fn a_record_goes_through_the_whole_lifecycle(app: Application) -> laravel:
     app.patch(format!("/v1/posts/{id}"))
         .token(&api.token)
         .json(json!({ "data": { "type": "posts", "id": id, "attributes": { "views": 4 } } }))
+        .header("content-type", JSON_API)
         .await
         .assert_ok()
         .assert_json(json!({ "data": { "attributes": { "title": "Hello", "views": 4 } } }));
@@ -52,6 +56,7 @@ async fn a_record_goes_through_the_whole_lifecycle(app: Application) -> laravel:
     app.put(format!("/v1/posts/{id}"))
         .token(&api.token)
         .json(json!({ "data": { "type": "posts", "id": id, "attributes": { "title": "Replaced" } } }))
+        .header("content-type", JSON_API)
         .await
         .assert_ok()
         .assert_json(json!({ "data": { "attributes": { "title": "Replaced", "views": null } } }));
@@ -106,6 +111,7 @@ async fn a_role_without_the_action_gets_an_explicit_forbidden(app: Application) 
     app.post("/v1/posts")
         .token(&api.token)
         .json(json!({ "data": { "type": "posts", "attributes": { "title": "x" } } }))
+        .header("content-type", JSON_API)
         .await
         .assert_forbidden()
         .assert_json(json!({ "errors": [{
@@ -156,6 +162,7 @@ async fn an_all_fields_grant_allows_every_field_on_the_resource(app: Application
     app.post("/v1/posts")
         .token(&api.token)
         .json(json!({ "data": { "type": "posts", "attributes": { "title": "Hello", "body": "secret", "views": 4 } } }))
+        .header("content-type", JSON_API)
         .await
         .assert_created()
         .assert_json(json!({ "data": { "attributes": { "title": "Hello", "body": "secret", "views": 4 } } }));
@@ -180,6 +187,7 @@ async fn fields_outside_the_role_are_refused_when_reading_and_writing(app: Appli
     app.post("/v1/posts")
         .token(&api.token)
         .json(json!({ "data": { "type": "posts", "attributes": { "title": "x", "views": 9 } } }))
+        .header("content-type", JSON_API)
         .await
         .assert_forbidden();
 
@@ -187,6 +195,7 @@ async fn fields_outside_the_role_are_refused_when_reading_and_writing(app: Appli
     app.post("/v1/posts")
         .token(&api.token)
         .json(json!({ "data": { "type": "posts", "attributes": { "title": "x", "body": "secret" } } }))
+        .header("content-type", JSON_API)
         .await
         .assert_created()
         .assert_json_missing_path("data.attributes.body");
@@ -201,6 +210,7 @@ async fn invalid_bodies_report_problems_with_a_pointer(app: Application) -> lara
     app.post("/v1/posts")
         .token(&api.token)
         .json(json!({ "data": { "type": "posts", "attributes": { "title": "x", "nope": 1 } } }))
+        .header("content-type", JSON_API)
         .await
         .assert_unprocessable()
         .assert_json(
@@ -210,6 +220,7 @@ async fn invalid_bodies_report_problems_with_a_pointer(app: Application) -> lara
     app.post("/v1/posts")
         .token(&api.token)
         .json(json!({ "data": { "type": "posts", "attributes": { "views": "many" } } }))
+        .header("content-type", JSON_API)
         .await
         .assert_unprocessable()
         .assert_json_count_at("errors", 2);
@@ -224,6 +235,7 @@ async fn invalid_bodies_report_problems_with_a_pointer(app: Application) -> lara
     app.post("/v1/posts")
         .token(&api.token)
         .json(json!({ "data": { "type": "comments", "attributes": { "title": "x" } } }))
+        .header("content-type", JSON_API)
         .await
         .assert_status(409);
 
@@ -241,6 +253,7 @@ async fn read_only_resources_refuse_writes(app: Application) -> laravel::Result<
     app.post("/v1/posts")
         .token(&api.token)
         .json(json!({ "data": { "type": "posts", "attributes": { "title": "x" } } }))
+        .header("content-type", JSON_API)
         .await
         .assert_forbidden();
     app.get("/v1/posts").token(&api.token).await.assert_ok();
@@ -257,9 +270,14 @@ async fn unique_fields_conflict_with_an_explicit_error(app: Application) -> lara
     app.post("/v1/posts")
         .token(&api.token)
         .json(json!({ "data": { "type": "posts", "attributes": { "title": "two", "views": 7 } } }))
+        .header("content-type", JSON_API)
         .await
         .assert_status(409)
-        .assert_json(json!({ "errors": [{ "status": "409", "code": "conflict" }] }));
+        .assert_json(json!({ "errors": [{
+            "status": "409",
+            "code": "conflict",
+            "detail": "a posts record already holds that value for unique field(s) `views`",
+        }] }));
 
     Ok(())
 }
@@ -285,6 +303,7 @@ async fn permission_checks_fill_and_guard_written_values(app: Application) -> la
     app.post("/v1/posts")
         .token(&api.token)
         .json(json!({ "data": { "type": "posts", "attributes": { "title": "draft" } } }))
+        .header("content-type", JSON_API)
         .await
         .assert_created()
         .assert_json(json!({ "data": { "attributes": { "published": false } } }));
@@ -292,6 +311,7 @@ async fn permission_checks_fill_and_guard_written_values(app: Application) -> la
     app.post("/v1/posts")
         .token(&api.token)
         .json(json!({ "data": { "type": "posts", "attributes": { "title": "live", "published": true } } }))
+        .header("content-type", JSON_API)
         .await
         .assert_created()
         .assert_json(json!({ "data": { "attributes": { "published": false } } }));
@@ -299,6 +319,7 @@ async fn permission_checks_fill_and_guard_written_values(app: Application) -> la
     app.post("/v1/posts")
         .token(&api.token)
         .json(json!({ "data": { "type": "posts", "attributes": { "title": "other" } } }))
+        .header("content-type", JSON_API)
         .await
         .assert_forbidden();
 
@@ -335,6 +356,7 @@ async fn anonymous_callers_use_the_public_role_on_open_resources(app: Applicatio
 
     app.post("/v1/posts")
         .json(json!({ "data": { "type": "posts", "attributes": { "title": "x" } } }))
+        .header("content-type", JSON_API)
         .await
         .assert_forbidden();
 
@@ -379,6 +401,7 @@ async fn the_same_body_is_validated_against_the_callers_own_permission(app: Appl
     app.post("/v1/posts")
         .token(&api.token)
         .json(body.clone())
+        .header("content-type", JSON_API)
         .await
         .assert_created();
 
@@ -386,11 +409,13 @@ async fn the_same_body_is_validated_against_the_callers_own_permission(app: Appl
     app.post("/v1/posts")
         .token(&other_token)
         .json(body)
+        .header("content-type", JSON_API)
         .await
         .assert_forbidden();
     app.post("/v1/posts")
         .token(&other_token)
         .json(json!({ "data": { "type": "posts", "attributes": { "body": "text" } } }))
+        .header("content-type", JSON_API)
         .await
         .assert_unprocessable()
         .assert_json(json!({ "errors": [{ "code": "required", "source": { "pointer": "/data/attributes/title" } }] }));
@@ -461,11 +486,13 @@ async fn updates_keep_omitted_fields_the_caller_cannot_read(app: Application) ->
     app.patch(&path)
         .token(&api.token)
         .json(title("Patched"))
+        .header("content-type", JSON_API)
         .await
         .assert_ok();
     app.put(&path)
         .token(&api.token)
         .json(title("Replaced"))
+        .header("content-type", JSON_API)
         .await
         .assert_ok()
         .assert_json(json!({ "data": { "attributes": { "title": "Replaced", "views": null } } }));
@@ -474,6 +501,7 @@ async fn updates_keep_omitted_fields_the_caller_cannot_read(app: Application) ->
     app.put(&path)
         .token(&api.token)
         .json(json!({ "data": { "type": "posts", "id": id, "attributes": { "title": "Replaced", "body": null } } }))
+        .header("content-type", JSON_API)
         .await
         .assert_ok();
 
@@ -489,6 +517,107 @@ async fn updates_keep_omitted_fields_the_caller_cannot_read(app: Application) ->
         .await
         .assert_ok()
         .assert_json(json!({ "data": { "attributes": kept } }));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn writes_without_the_jsonapi_content_type_are_unsupported(app: Application) -> laravel::Result<()> {
+    let api = posts(&app, &everything()).await?;
+    let body = json!({ "data": { "type": "posts", "attributes": { "title": "Hello" } } }).to_string();
+    let unsupported = json!({ "errors": [{
+        "status": "415",
+        "code": "unsupported_media_type",
+        "title": "Unsupported Media Type",
+        "detail": "writes require Content-Type: application/vnd.api+json",
+    }] });
+
+    app.post("/v1/posts")
+        .token(&api.token)
+        .body(body.clone())
+        .await
+        .assert_status(415)
+        .assert_header("content-type", JSON_API)
+        .assert_json(unsupported.clone());
+
+    app.post("/v1/posts")
+        .token(&api.token)
+        .json(json!({ "data": { "type": "posts", "attributes": { "title": "Hello" } } }))
+        .await
+        .assert_status(415)
+        .assert_header("content-type", JSON_API)
+        .assert_json(unsupported.clone());
+
+    app.post("/v1/posts")
+        .token(&api.token)
+        .header("content-type", "text/plain")
+        .body(body)
+        .await
+        .assert_status(415)
+        .assert_header("content-type", JSON_API)
+        .assert_json(unsupported);
+
+    let id = create(&app, &api.token, json!({ "title": "Hello" })).await;
+    let path = format!("/v1/posts/{id}");
+
+    app.patch(&path)
+        .token(&api.token)
+        .json(json!({ "data": { "type": "posts", "id": id, "attributes": { "title": "Patched" } } }))
+        .await
+        .assert_status(415);
+
+    app.put(&path)
+        .token(&api.token)
+        .header("content-type", "text/plain")
+        .body(json!({ "data": { "type": "posts", "id": id, "attributes": { "title": "Replaced" } } }).to_string())
+        .await
+        .assert_status(415);
+
+    app.post("/v1/posts")
+        .token(&api.token)
+        .header("content-type", "application/vnd.api+json; charset=utf-8")
+        .body(json!({ "data": { "type": "posts", "attributes": { "title": "Charset" } } }).to_string())
+        .await
+        .assert_created();
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn unauthenticated_get_v1_is_a_jsonapi_unauthorized(app: Application) -> laravel::Result<()> {
+    posts(&app, &everything()).await?;
+
+    app.get("/v1")
+        .await
+        .assert_unauthorized()
+        .assert_header("content-type", JSON_API)
+        .assert_json(json!({ "errors": [{
+            "status": "401",
+            "code": "unauthenticated",
+            "detail": "send a credential as `Authorization: Bearer <token>`",
+        }] }));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn get_v1_lists_enabled_resources_the_caller_can_read(app: Application) -> laravel::Result<()> {
+    let api = posts(&app, &everything()).await?;
+
+    app.get("/v1")
+        .token(&api.token)
+        .await
+        .assert_ok()
+        .assert_header("content-type", JSON_API)
+        .assert_json(json!({
+            "data": [{
+                "type": "resources",
+                "id": "posts",
+                "attributes": { "name": "posts" },
+                "links": { "related": "/v1/posts" },
+            }],
+            "links": { "self": "/v1" },
+        }));
 
     Ok(())
 }

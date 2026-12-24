@@ -16,6 +16,7 @@ async fn posts_go_through_create_show_list_patch_put_and_delete() {
         .http()
         .post("/v1/posts")
         .bearer_auth(&token)
+        .header("content-type", "application/vnd.api+json")
         .json(&document(
             "posts",
             json!({
@@ -53,6 +54,7 @@ async fn posts_go_through_create_show_list_patch_put_and_delete() {
         .http()
         .patch(&path)
         .bearer_auth(&token)
+        .header("content-type", "application/vnd.api+json")
         .json(&document_with_id("posts", &id, json!({ "title": "Patched" })))
         .send()
         .await
@@ -63,6 +65,7 @@ async fn posts_go_through_create_show_list_patch_put_and_delete() {
         .http()
         .put(&path)
         .bearer_auth(&token)
+        .header("content-type", "application/vnd.api+json")
         .json(&document_with_id(
             "posts",
             &id,

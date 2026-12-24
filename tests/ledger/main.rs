@@ -1,3 +1,5 @@
+mod records;
+
 use app::models::{Field, LedgerEntry, Permission, Resource, Role, User};
 use app::support::authz::Action;
 use app::support::ledger::{self, Link, Source};

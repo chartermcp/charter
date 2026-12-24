@@ -1,7 +1,6 @@
 import { Link, router } from '@inertiajs/react';
 import { useEffect, useState } from 'react';
 
-import { ConsoleButton } from '../../../components/console/ConsoleButton';
 import { FilterInput } from '../../../components/console/FilterInput';
 import { PageHeader } from '../../../components/console/PageHeader';
 import { PaginationFooter } from '../../../components/console/PaginationFooter';
@@ -53,6 +52,48 @@ interface Props {
     pagination: PaginationMeta;
 }
 
+const IDENTIFYING_FIELD_NAMES = new Set(['title', 'name', 'subject', 'sku', 'slug', 'email', 'label', 'full_name']);
+const VISIBLE_COLUMN_LIMIT = 5;
+
+function visibleRecordColumns(fields: RecordFieldMeta[]): RecordFieldMeta[] {
+    const selected = new Set<string>();
+
+    for (const field of fields) {
+        if (field.searchable) {
+            selected.add(field.name);
+        }
+    }
+    for (const field of fields) {
+        if (IDENTIFYING_FIELD_NAMES.has(field.name)) {
+            selected.add(field.name);
+        }
+    }
+    for (const field of fields) {
+        if (selected.size >= VISIBLE_COLUMN_LIMIT) {
+            break;
+        }
+        selected.add(field.name);
+    }
+
+    if (selected.size > VISIBLE_COLUMN_LIMIT) {
+        const ranked = [...fields].sort((left, right) => columnRank(left) - columnRank(right));
+        const limited = new Set(ranked.slice(0, VISIBLE_COLUMN_LIMIT).map((field) => field.name));
+        return fields.filter((field) => limited.has(field.name));
+    }
+
+    return fields.filter((field) => selected.has(field.name));
+}
+
+function columnRank(field: RecordFieldMeta): number {
+    if (field.searchable) {
+        return 0;
+    }
+    if (IDENTIFYING_FIELD_NAMES.has(field.name)) {
+        return 1;
+    }
+    return 2;
+}
+
 function summarizeCell(value: unknown): string {
     if (value === null || value === undefined) {
         return '—';
@@ -82,7 +123,10 @@ export default function RecordsIndex({
 }: Props) {
     const [search, setSearch] = useState(filters.search);
 
-    const visibleColumns = fields.slice(0, 5);
+    const visibleColumns = visibleRecordColumns(fields);
+    const canEditRecords = !resource.readOnly && capabilities.canUpdate;
+    const hasSearch = Boolean(search.trim() || filters.search.trim());
+    const resourceHasRecords = pagination.total > 0 || resource.recordCount > 0;
 
     const navigate = (params: Record<string, string | number | undefined>) => {
         router.get(
@@ -149,7 +193,11 @@ export default function RecordsIndex({
                         {resource.readOnly && <StatusPill label="Read-only" tone="readonly" />}
                     </>
                 }
-                subtitle="Browse, search, and edit live records using your active role permissions."
+                subtitle={
+                    canEditRecords
+                        ? 'Browse, search, and edit live records using your active role permissions.'
+                        : 'Browse and search live records using your active role permissions.'
+                }
             />
 
             <div className="mt-5 flex flex-wrap items-center justify-between gap-3">
@@ -208,11 +256,13 @@ export default function RecordsIndex({
                     <div className="px-6 py-14 text-center">
                         <p className="text-[14px] font-medium text-foreground">No records found</p>
                         <p className="mt-1 text-[13px] text-muted">
-                            {search
+                            {hasSearch
                                 ? 'No records matched your search filter.'
-                                : `Create your first record in ${resource.name} to see it here.`}
+                                : resourceHasRecords
+                                  ? 'No records on this page.'
+                                  : `Create your first record in ${resource.name} to see it here.`}
                         </p>
-                        {capabilities.canCreate && !search && (
+                        {capabilities.canCreate && !hasSearch && !resourceHasRecords && (
                             <div className="mt-4">
                                 <Link
                                     href={`/console/resources/${encodeURIComponent(resource.name)}/records/create`}
@@ -318,14 +368,6 @@ export default function RecordsIndex({
                     </>
                 )}
             </div>
-
-            {search && (
-                <div className="mt-3 flex justify-end">
-                    <ConsoleButton variant="ghost" size="sm" onClick={() => setSearch('')}>
-                        Reset search
-                    </ConsoleButton>
-                </div>
-            )}
         </ConsoleLayout>
     );
 }

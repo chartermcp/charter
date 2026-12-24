@@ -45,3 +45,22 @@ async fn json_requests_continue_receiving_json_errors(app: Application) -> larav
 
     Ok(())
 }
+
+#[laravel::test]
+async fn web_login_throttle_keeps_a_browser_error_response(app: Application) -> laravel::Result<()> {
+    for _ in 0..10 {
+        app.post("/login")
+            .form([("email", "nobody@example.com"), ("password", "wrong-password")])
+            .await;
+    }
+
+    let response = app
+        .post("/login")
+        .form([("email", "nobody@example.com"), ("password", "wrong-password")])
+        .await;
+
+    response.assert_too_many_requests();
+    assert_ne!(response.header("content-type"), Some("application/vnd.api+json"));
+
+    Ok(())
+}

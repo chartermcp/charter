@@ -1,16 +1,19 @@
-//! Append-only ledger shared by the console, and later the API and MCP server.
+//! Append-only ledger shared by the console, the API and the MCP server.
 //!
 //! Model writes reach the log through the `Created`, `Updated` and `Deleted` events the framework
 //! dispatches for every model instance write, so entry points need no ledger code of their own.
-//! Writes that skip those events (pivot rows) call [`record_link`].
+//! Writes that skip those events call [`record_link`] for pivot rows and [`record_change`] for
+//! dynamic resource records.
 
 use laravel::context;
 use laravel::event::{Dispatcher, Event};
 use laravel::model::{Created, Deleted, Model, Updated, create};
+use laravel::str::Uuid;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
 use crate::models::{AccessToken, AiProviderKey, Field, LedgerEntry, Permission, Resource, Role, User};
+use crate::support::registry::ResourceDef;
 
 const ACTOR_KEY: &str = "ledger.actor";
 const SOURCE_KEY: &str = "ledger.source";
@@ -67,6 +70,24 @@ impl Link {
     }
 }
 
+/// A create, update or soft-delete of a dynamic resource record.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RecordChange {
+    Created,
+    Updated,
+    Deleted,
+}
+
+impl RecordChange {
+    const fn verb(self) -> &'static str {
+        match self {
+            Self::Created => "created",
+            Self::Updated => "updated",
+            Self::Deleted => "deleted",
+        }
+    }
+}
+
 /// An entry to append. The actor, source and time are filled in by [`record`].
 #[must_use = "an entry is only recorded by passing it to `record`"]
 pub struct Entry {
@@ -99,6 +120,16 @@ impl Entry {
 
     pub fn data(mut self, data: Value) -> Self {
         self.data = data;
+        self
+    }
+
+    pub fn object(mut self, object: Value) -> Self {
+        self.object = Some(object);
+        self
+    }
+
+    pub fn scoped(mut self, key: impl Into<String>, id: impl Into<String>) -> Self {
+        self.scope.insert(key.into(), Value::String(id.into()));
         self
     }
 }
@@ -196,6 +227,59 @@ fn log_recorded(entry: &LedgerEntry) {
 
 fn str_at<'a>(value: Option<&'a Value>, key: &str) -> Option<&'a str> {
     value?.get(key)?.as_str()
+}
+
+/// Record a write to a resource record that skipped model events.
+///
+/// Actions are `record.created`, `record.updated` and `record.deleted`. The resource name is the
+/// object label and `scope.resource`; secret-looking attributes are redacted.
+pub async fn record_change(
+    change: RecordChange,
+    resource: &ResourceDef,
+    record_id: Uuid,
+    attributes: &Map<String, Value>,
+) -> laravel::Result<()> {
+    let id = record_id.to_string();
+    let entry = Entry::new(format!("record.{}", change.verb()))
+        .object(json!({ "type": "record", "id": id, "label": resource.name }))
+        .scoped("record_id", &id)
+        .scoped("resource", &resource.name)
+        .scoped("resource_id", resource.id.to_string())
+        .data(json!({
+            "resource": resource.name,
+            "attributes": redact_attributes(attributes),
+        }));
+
+    record(entry).await?;
+
+    Ok(())
+}
+
+fn redact_attributes(attributes: &Map<String, Value>) -> Value {
+    let mut public = Map::new();
+
+    for (name, value) in attributes {
+        let stored = if is_secret_attribute(name) {
+            json!(REDACTED)
+        } else {
+            value.clone()
+        };
+        public.insert(name.clone(), stored);
+    }
+
+    Value::Object(public)
+}
+
+fn is_secret_attribute(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+
+    name == "password"
+        || name == "secret"
+        || name == "token"
+        || name.contains("password")
+        || name.contains("secret")
+        || name.ends_with("_token")
+        || name.ends_with("api_key")
 }
 
 /// Record that `right` was linked to or unlinked from `left`, such as a role assigned to a user.

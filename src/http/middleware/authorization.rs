@@ -46,7 +46,9 @@ impl From<laravel::Error> for Failure {
 }
 
 async fn authorize(request: &mut Request) -> Result<Authorized, Failure> {
-    let (name, raw_id) = target(request.path()).ok_or_else(|| ApiError::not_found("no such endpoint"))?;
+    let (name, raw_id) = target(request.path())
+        .map(|(name, raw_id)| (name.to_owned(), raw_id.map(str::to_owned)))
+        .ok_or_else(|| ApiError::not_found("no such endpoint"))?;
     let action = action_of(request.method().as_str());
 
     let principal = match request.bearer_token() {
@@ -57,9 +59,12 @@ async fn authorize(request: &mut Request) -> Result<Authorized, Failure> {
         ),
         None => None,
     };
+    if let Some(principal) = principal.clone() {
+        request.extensions_mut().insert(principal);
+    }
 
     let snapshot = laravel::resolve::<Registry>().await?.snapshot().await?;
-    let resource = snapshot.resource(name).filter(|resource| resource.enabled);
+    let resource = snapshot.resource(&name).filter(|resource| resource.enabled);
 
     let (resource, caller) = match (principal, resource) {
         (Some(principal), Some(resource)) => (resource, Caller::of(&principal)),
@@ -70,7 +75,7 @@ async fn authorize(request: &mut Request) -> Result<Authorized, Failure> {
         }
     };
 
-    let id = raw_id.map(|raw| record_id(&resource, raw)).transpose()?;
+    let id = raw_id.as_deref().map(|raw| record_id(&resource, raw)).transpose()?;
     let grant = Grant::check(resource, action, caller, id.is_some())?;
 
     let authorized = match (action, id) {
@@ -115,9 +120,22 @@ fn action_of(method: &str) -> Action {
 }
 
 async fn load_body(request: &mut Request) -> Result<(), Failure> {
+    if !is_jsonapi_content_type(request.header("content-type")) {
+        return Err(ApiError::unsupported_media_type("writes require Content-Type: application/vnd.api+json").into());
+    }
+
     match request.load_input().await {
         Ok(_) => Ok(()),
         Err(error) if error.status() == StatusCode::PAYLOAD_TOO_LARGE => Err(Failure::Server(error)),
         Err(error) => Err(ApiError::invalid_json(error.to_string()).into()),
     }
+}
+
+fn is_jsonapi_content_type(value: Option<&str>) -> bool {
+    let Some(value) = value else {
+        return false;
+    };
+    let media = value.split(';').next().unwrap_or("").trim();
+
+    media.eq_ignore_ascii_case("application/vnd.api+json")
 }

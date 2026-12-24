@@ -7,6 +7,8 @@ use std::sync::Arc;
 use serde_json::{Map, Value, json};
 
 use super::query::{self, Column, Op, SystemColumn};
+use laravel::time::{Dates, ToSpan};
+
 use crate::config::charter::{AuthMode, Charter};
 use crate::support::registry::{FieldDef, FieldKind, OnDelete, Relation, ResourceDef};
 
@@ -22,9 +24,16 @@ pub(crate) fn document(resources: &[&ResourceDef], base: &str) -> Value {
     enabled.sort_by(|left, right| left.name.cmp(&right.name));
 
     let names = resource_names(&enabled);
-    let mut paths = Map::with_capacity(enabled.len() * 2 + 8);
-    let mut tags = Vec::with_capacity(enabled.len() + 1);
+    let mut paths = Map::with_capacity(enabled.len() * 2 + 9);
+    let mut tags = Vec::with_capacity(enabled.len() + 2);
     let mut schemas = shared_schemas();
+    let example_resource = enabled.first().copied();
+
+    paths.insert("/v1".into(), json!({ "get": resource_index_operation() }));
+    tags.push(json!({
+        "name": "Resources",
+        "description": "The `/v1` collection root and enabled resource records.",
+    }));
 
     auth_paths(&mut paths);
     tags.push(json!({
@@ -83,7 +92,7 @@ pub(crate) fn document(resources: &[&ResourceDef], base: &str) -> Value {
             "parameters": {
                 "RecordId": id_parameter(),
             },
-            "responses": shared_responses(),
+            "responses": shared_responses(example_resource),
             "schemas": schemas,
         }
     })
@@ -105,7 +114,7 @@ pub(crate) fn origin() -> String {
 #[must_use]
 pub(crate) fn info_description() -> String {
     let mut description = String::from(
-        "Charter's HTTP API returns JSON:API documents for resource records. Token and self-service account endpoints are under `/api`.",
+        "Charter's HTTP API returns JSON:API documents for resource records. `GET /v1` lists the enabled resources the caller can read. Token and self-service account endpoints are under `/api`.",
     );
     if auth_options().mode == AuthMode::Sso {
         description.push_str(
@@ -248,11 +257,22 @@ fn to_pascal(name: &str) -> String {
     pascal
 }
 
-fn article(label: &str) -> &'static str {
-    match label.as_bytes().first() {
-        Some(b'a' | b'e' | b'i' | b'o' | b'u') => "an",
+pub(crate) fn indefinite_article(name: &str) -> &'static str {
+    match name.chars().next() {
+        Some('a' | 'e' | 'i' | 'o' | 'u' | 'A' | 'E' | 'I' | 'O' | 'U') => "an",
         _ => "a",
     }
+}
+
+fn article(label: &str) -> &'static str {
+    indefinite_article(label)
+}
+
+pub(crate) fn conflict_detail(resource: &str, field: &str) -> String {
+    format!(
+        "{} {resource} record already holds that value for unique field(s) `{field}`",
+        indefinite_article(resource)
+    )
 }
 
 fn tag(resource: &ResourceDef, names: &Names) -> Value {
@@ -265,7 +285,54 @@ fn tag(resource: &ResourceDef, names: &Names) -> Value {
 }
 
 fn shared_schemas() -> Map<String, Value> {
-    let mut schemas = Map::with_capacity(3);
+    let mut schemas = Map::with_capacity(5);
+    schemas.insert(
+        "ResourceIndexItem".into(),
+        json!({
+            "type": "object",
+            "description": "One enabled resource the caller can read.",
+            "required": ["type", "id", "attributes", "links"],
+            "properties": {
+                "type": { "const": "resources" },
+                "id": { "type": "string", "description": "Resource name." },
+                "attributes": {
+                    "type": "object",
+                    "required": ["name"],
+                    "properties": {
+                        "name": { "type": "string" }
+                    }
+                },
+                "links": {
+                    "type": "object",
+                    "required": ["related"],
+                    "properties": {
+                        "related": { "type": "string", "description": "`/v1/{resource}`" }
+                    }
+                }
+            }
+        }),
+    );
+    schemas.insert(
+        "ResourceIndex".into(),
+        json!({
+            "type": "object",
+            "description": "Enabled resources the caller can read.",
+            "required": ["data", "links"],
+            "properties": {
+                "data": {
+                    "type": "array",
+                    "items": { "$ref": "#/components/schemas/ResourceIndexItem" }
+                },
+                "links": {
+                    "type": "object",
+                    "required": ["self"],
+                    "properties": {
+                        "self": { "type": "string", "examples": ["/v1"] }
+                    }
+                }
+            }
+        }),
+    );
     schemas.insert(
         "PaginationMeta".into(),
         json!({
@@ -601,10 +668,11 @@ fn field_schema(field: &FieldDef, nullable: bool) -> Value {
             }
             FieldKind::Enum => {
                 core.insert("type".into(), json!("string"));
-                if !field.enum_values.is_empty() {
+                let values = writable_enum_values(field);
+                if !values.is_empty() {
                     core.insert(
                         "enum".into(),
-                        Value::Array(field.enum_values.iter().cloned().map(Value::String).collect()),
+                        Value::Array(values.into_iter().map(Value::String).collect()),
                     );
                 }
             }
@@ -640,43 +708,312 @@ fn add_field_example(schema: &mut Map<String, Value>, field: &FieldDef) {
         return;
     }
 
+    schema.insert("examples".into(), json!([attribute_example(field)]));
+}
+
+/// Values writes accept: `enum_values` ∩ binding `one_of` when `one_of` is present.
+#[must_use]
+pub(crate) fn writable_enum_values(field: &FieldDef) -> Vec<String> {
+    let Some(allowed) = field.validations.get("one_of").and_then(Value::as_array) else {
+        return field.enum_values.clone();
+    };
+
+    field
+        .enum_values
+        .iter()
+        .filter(|value| allowed.iter().any(|item| item.as_str() == Some(value.as_str())))
+        .cloned()
+        .collect()
+}
+
+/// A value that should pass this field's write validations.
+#[must_use]
+pub(crate) fn attribute_example(field: &FieldDef) -> Value {
+    if field.to_many {
+        return json!([EXAMPLE_UUID]);
+    }
+
     match field.kind {
-        FieldKind::Boolean => {
-            schema.insert("examples".into(), json!([true]));
-        }
-        FieldKind::Datetime => insert_example(schema, EXAMPLE_TIMESTAMP),
-        FieldKind::Uuid | FieldKind::Relation => insert_example(schema, EXAMPLE_UUID),
-        FieldKind::Enum => {
-            if let Some(first) = field.enum_values.first() {
-                insert_example(schema, first);
-            }
-        }
-        FieldKind::String
-        | FieldKind::Text
-        | FieldKind::Number
-        | FieldKind::Timestamp
-        | FieldKind::Json
-        | FieldKind::Other => {}
+        FieldKind::Boolean => json!(true),
+        FieldKind::Datetime => json!(datetime_example(field)),
+        FieldKind::Uuid | FieldKind::Relation => json!(EXAMPLE_UUID),
+        FieldKind::Enum => writable_enum_values(field)
+            .first()
+            .map_or_else(|| json!(text_example(field)), |value| json!(value)),
+        FieldKind::Number | FieldKind::Timestamp => number_example(field),
+        FieldKind::Json => json!({}),
+        FieldKind::String | FieldKind::Text | FieldKind::Other => json!(text_example(field)),
     }
 }
 
-/// Skip a stock example when a constraint would reject it.
-fn insert_example(schema: &mut Map<String, Value>, example: &str) {
-    if schema.contains_key("pattern") {
-        return;
+fn datetime_example(field: &FieldDef) -> String {
+    let now = laravel::now();
+    let at = if field.validations.contains_key("after_today") {
+        now.plus(1.days())
+    } else if field.validations.contains_key("before_today") {
+        now.minus(1.days())
+    } else if field.validations.contains_key("today_or_after") || field.validations.contains_key("today_or_before") {
+        now
+    } else {
+        return EXAMPLE_TIMESTAMP.to_string();
+    };
+
+    at.format("%Y-%m-%dT%H:%M:%SZ")
+}
+
+fn text_example(field: &FieldDef) -> String {
+    if field.validations.contains_key("email") {
+        return "ada@example.com".to_string();
     }
-    let len = u64::try_from(example.len()).unwrap_or(u64::MAX);
-    if let Some(min) = schema.get("minLength").and_then(Value::as_u64)
-        && len < min
-    {
-        return;
+    if field.validations.contains_key("url") {
+        return "https://example.com".to_string();
     }
-    if let Some(max) = schema.get("maxLength").and_then(Value::as_u64)
-        && len > max
-    {
-        return;
+    if let Some(pattern) = field.validations.get("regex").and_then(Value::as_str) {
+        return regex_example(pattern);
     }
-    schema.insert("examples".into(), json!([example]));
+
+    let min_length = length_bound(field, "min_length").unwrap_or(0);
+    let max_length = length_bound(field, "max_length");
+    let mut sample = if field.unique {
+        format!("example-{}", field.name.replace('_', "-"))
+    } else {
+        readable_sample(&field.name)
+    };
+    if field.validations.contains_key("uppercase") {
+        sample.make_ascii_uppercase();
+    } else if field.validations.contains_key("lowercase") || field.validations.contains_key("alpha_dash") {
+        sample.make_ascii_lowercase();
+    }
+    if field.validations.contains_key("alpha") {
+        sample.retain(|character| character.is_ascii_alphabetic());
+    } else if field.validations.contains_key("alpha_num") {
+        sample.retain(|character| character.is_ascii_alphanumeric());
+    } else if field.validations.contains_key("alpha_dash") {
+        sample.retain(|character| character.is_ascii_alphanumeric() || character == '-' || character == '_');
+    }
+    if sample.is_empty() {
+        sample.push_str(if field.validations.contains_key("uppercase") {
+            "VALUE"
+        } else {
+            "value"
+        });
+    }
+
+    let pad = if field.validations.contains_key("uppercase") {
+        'A'
+    } else {
+        'a'
+    };
+    while sample.chars().count() < min_length {
+        sample.push(pad);
+    }
+
+    if let Some(max_length) = max_length.filter(|max| *max >= min_length) {
+        let count = sample.chars().count();
+        if count > max_length {
+            sample = sample.chars().take(max_length).collect();
+        }
+    }
+
+    sample
+}
+
+fn readable_sample(name: &str) -> String {
+    let mut chars = name.replace('_', " ").chars().collect::<Vec<_>>();
+    if let Some(first) = chars.first_mut() {
+        first.make_ascii_uppercase();
+    }
+    chars.into_iter().collect()
+}
+
+fn length_bound(field: &FieldDef, rule: &str) -> Option<usize> {
+    let length = field.validations.get(rule)?.as_u64()?;
+    usize::try_from(length).ok()
+}
+
+fn number_example(field: &FieldDef) -> Value {
+    if let Some(step) = numeric(field, "multiple_of").filter(|step| *step > 0.0) {
+        return json_number(step);
+    }
+
+    let minimum = numeric(field, "min_value").or_else(|| between(field, 0));
+    let maximum = numeric(field, "max_value").or_else(|| between(field, 1));
+    let value = match (minimum, maximum) {
+        (Some(minimum), Some(maximum)) if minimum <= maximum => minimum,
+        (Some(minimum), _) => minimum,
+        (None, Some(maximum)) => maximum.min(1.0),
+        (None, None) => 1.0,
+    };
+    json_number(value)
+}
+
+fn numeric(field: &FieldDef, rule: &str) -> Option<f64> {
+    field.validations.get(rule)?.as_f64()
+}
+
+fn between(field: &FieldDef, index: usize) -> Option<f64> {
+    field.validations.get("between")?.as_array()?.get(index)?.as_f64()
+}
+
+fn json_number(value: f64) -> Value {
+    if value.is_finite() {
+        let rounded = value.round();
+        if (value - rounded).abs() < 1e-9 && (i64::MIN as f64..i64::MAX as f64).contains(&rounded) {
+            return json!(rounded as i64);
+        }
+    }
+
+    serde_json::Number::from_f64(value).map_or(json!(1), Value::Number)
+}
+
+fn regex_example(pattern: &str) -> String {
+    match pattern {
+        "^[A-Z]{3}-[0-9]{4}$" => "ABC-1234".to_string(),
+        r"^\+?[0-9 ()-]{7,20}$" => "555-0100".to_string(),
+        _ => generate_regex_sample(pattern).unwrap_or_else(|| "example".to_string()),
+    }
+}
+
+/// Build a sample from a small subset of regex syntax used by field bindings.
+fn generate_regex_sample(pattern: &str) -> Option<String> {
+    let chars = pattern.chars().collect::<Vec<_>>();
+    let mut index = 0;
+    if chars.first() == Some(&'^') {
+        index = 1;
+    }
+    let mut sample = String::new();
+    while index < chars.len() {
+        if chars[index] == '$' && index + 1 == chars.len() {
+            break;
+        }
+        let (piece, next) = regex_piece(&chars, index)?;
+        sample.push_str(&piece);
+        index = next;
+    }
+    Some(sample)
+}
+
+fn regex_piece(chars: &[char], index: usize) -> Option<(String, usize)> {
+    let (atom, mut next) = regex_atom(chars, index)?;
+    let (min, max, after) = regex_quantifier(chars, next);
+    next = after;
+    let count = min.max(1).min(max.unwrap_or(min.max(1)));
+    let count = if min == 0 { 0 } else { count };
+    Some((atom.repeat(count), next))
+}
+
+fn regex_quantifier(chars: &[char], index: usize) -> (usize, Option<usize>, usize) {
+    match chars.get(index) {
+        Some('?') => (0, Some(1), index + 1),
+        Some('*') => (0, None, index + 1),
+        Some('+') => (1, None, index + 1),
+        Some('{') => parse_braces(chars, index).unwrap_or((1, Some(1), index)),
+        _ => (1, Some(1), index),
+    }
+}
+
+fn parse_braces(chars: &[char], index: usize) -> Option<(usize, Option<usize>, usize)> {
+    let mut cursor = index + 1;
+    let start = cursor;
+    while chars.get(cursor).is_some_and(char::is_ascii_digit) {
+        cursor += 1;
+    }
+    let min = chars.get(start..cursor)?.iter().collect::<String>().parse().ok()?;
+    let max = if chars.get(cursor) == Some(&',') {
+        cursor += 1;
+        let max_start = cursor;
+        while chars.get(cursor).is_some_and(char::is_ascii_digit) {
+            cursor += 1;
+        }
+        if cursor == max_start {
+            None
+        } else {
+            Some(chars.get(max_start..cursor)?.iter().collect::<String>().parse().ok()?)
+        }
+    } else {
+        Some(min)
+    };
+    if chars.get(cursor) != Some(&'}') {
+        return None;
+    }
+    Some((min, max, cursor + 1))
+}
+
+fn regex_atom(chars: &[char], index: usize) -> Option<(String, usize)> {
+    match chars.get(index)? {
+        '\\' => {
+            let escaped = *chars.get(index + 1)?;
+            Some((escaped.to_string(), index + 2))
+        }
+        '[' => regex_class(chars, index),
+        '(' => {
+            let mut depth = 1;
+            let mut cursor = index + 1;
+            while cursor < chars.len() && depth > 0 {
+                match chars[cursor] {
+                    '\\' => cursor += 2,
+                    '(' => {
+                        depth += 1;
+                        cursor += 1;
+                    }
+                    ')' => {
+                        depth -= 1;
+                        cursor += 1;
+                    }
+                    _ => cursor += 1,
+                }
+            }
+            let inner = chars.get(index + 1..cursor.saturating_sub(1))?;
+            let generated = generate_regex_sample(&inner.iter().collect::<String>())?;
+            Some((generated, cursor))
+        }
+        '.' => Some(("x".to_string(), index + 1)),
+        '|' => Some((String::new(), index + 1)),
+        other => Some((other.to_string(), index + 1)),
+    }
+}
+
+fn regex_class(chars: &[char], index: usize) -> Option<(String, usize)> {
+    let mut cursor = index + 1;
+    let negated = chars.get(cursor) == Some(&'^');
+    if negated {
+        cursor += 1;
+    }
+    let mut allowed = Vec::new();
+    while cursor < chars.len() && chars[cursor] != ']' {
+        if chars[cursor] == '\\' {
+            allowed.push(*chars.get(cursor + 1)?);
+            cursor += 2;
+            continue;
+        }
+        if chars.get(cursor + 1) == Some(&'-') && chars.get(cursor + 2).is_some_and(|end| *end != ']') {
+            let start = chars[cursor];
+            let end = chars[cursor + 2];
+            for code in start as u32..=end as u32 {
+                if let Some(character) = char::from_u32(code) {
+                    allowed.push(character);
+                }
+            }
+            cursor += 3;
+            continue;
+        }
+        allowed.push(chars[cursor]);
+        cursor += 1;
+    }
+    if chars.get(cursor) != Some(&']') {
+        return None;
+    }
+    let pick = if negated { 'x' } else { preferred_class_char(&allowed)? };
+    Some((pick.to_string(), cursor + 1))
+}
+
+fn preferred_class_char(allowed: &[char]) -> Option<char> {
+    const PREFERRED: &[char] = &['A', 'B', 'C', '1', '2', '3', 'a', '0', '-', ' '];
+    PREFERRED
+        .iter()
+        .copied()
+        .find(|candidate| allowed.contains(candidate))
+        .or_else(|| allowed.first().copied())
 }
 
 fn apply_rules(schema: &mut Map<String, Value>, field: &FieldDef) {
@@ -719,6 +1056,13 @@ pub(crate) fn field_description(field: &FieldDef) -> Option<String> {
         parts.push(Cow::Borrowed("Values must be unique."));
     }
     for (name, args) in &field.validations {
+        if name == "one_of" && field.kind == FieldKind::Enum {
+            let values = writable_enum_values(field);
+            if !values.is_empty() {
+                parts.push(Cow::Owned(format!("One of {}.", values.join(", "))));
+            }
+            continue;
+        }
         if let Some(note) = rule_note(name, args) {
             parts.push(note);
         }
@@ -780,6 +1124,27 @@ fn relation_extension(relation: &Relation) -> Value {
         extension.insert("onDelete".into(), json!(on_delete.as_str()));
     }
     Value::Object(extension)
+}
+
+fn resource_index_operation() -> Value {
+    json!({
+        "operationId": "listResources",
+        "tags": ["Resources"],
+        "summary": "List readable resources",
+        "description": "Returns a JSON:API index of enabled resources the caller can read. Content-Type is `application/vnd.api+json`. An unauthenticated caller with no anonymous resources receives 401.",
+        "security": [{ "bearerAuth": [] }, {}],
+        "responses": {
+            "200": {
+                "description": "Enabled resources the caller can read.",
+                "content": {
+                    "application/vnd.api+json": {
+                        "schema": { "$ref": "#/components/schemas/ResourceIndex" }
+                    }
+                }
+            },
+            "401": { "$ref": "#/components/responses/Unauthenticated" }
+        }
+    })
 }
 
 fn list_operation(resource: &ResourceDef, names: &Names) -> Value {
@@ -847,53 +1212,58 @@ fn get_operation(resource: &ResourceDef, names: &Names) -> Value {
 }
 
 fn create_operation(resource: &ResourceDef, names: &Names) -> Value {
-    let mut responses = auth_responses(&[
-        (ErrorCode::BadRequest, "bad_request or invalid_json."),
-        (ErrorCode::Conflict, "type_mismatch or conflict."),
-        (
-            ErrorCode::Unprocessable,
-            "unknown_field, required, invalid_type, or invalid_value.",
-        ),
-    ]);
+    let mut responses = write_error_responses(resource);
     responses.insert("201".into(), created(&resource.name, names));
 
     json!({
         "operationId": format!("create{}", names.singular_pascal),
         "tags": [names.plural_pascal],
         "summary": format!("Create {}", names.singular_phrase()),
-        "description": format!("Creates {}.", names.singular_phrase()),
+        "description": format!(
+            "Creates {}. Requires `Content-Type: application/vnd.api+json`.",
+            names.singular_phrase()
+        ),
         "security": security(resource),
-        "requestBody": body(&format!("Create{}Request", names.singular_pascal)),
+        "requestBody": body_with_example(
+            &format!("Create{}Request", names.singular_pascal),
+            write_document(resource, false, false),
+        ),
         "responses": responses,
     })
 }
 
 fn replace_operation(resource: &ResourceDef, names: &Names) -> Value {
-    let mut responses = write_responses();
+    let mut responses = write_responses(resource);
     responses.insert("200".into(), json_api("Replaced record.", &names.schema("Document")));
 
     json!({
         "operationId": format!("replace{}", names.singular_pascal),
         "tags": [names.plural_pascal],
         "summary": format!("Replace {}", names.singular_phrase()),
-        "description": "Replaces the record. Omitted fields without a default are cleared. Omitted fields the caller cannot read or write keep their values.",
+        "description": "Replaces the record. Omitted fields without a default are cleared. Omitted fields the caller cannot read or write keep their values. Requires `Content-Type: application/vnd.api+json`.",
         "security": security(resource),
-        "requestBody": body(&format!("Replace{}Request", names.singular_pascal)),
+        "requestBody": body_with_example(
+            &format!("Replace{}Request", names.singular_pascal),
+            write_document(resource, true, false),
+        ),
         "responses": responses,
     })
 }
 
 fn patch_operation(resource: &ResourceDef, names: &Names) -> Value {
-    let mut responses = write_responses();
+    let mut responses = write_responses(resource);
     responses.insert("200".into(), json_api("Updated record.", &names.schema("Document")));
 
     json!({
         "operationId": format!("update{}", names.singular_pascal),
         "tags": [names.plural_pascal],
         "summary": format!("Update {}", names.singular_phrase()),
-        "description": "Merges the attributes sent. At least one attribute is required.",
+        "description": "Merges the attributes sent. At least one attribute is required. Requires `Content-Type: application/vnd.api+json`.",
         "security": security(resource),
-        "requestBody": body(&format!("Update{}Request", names.singular_pascal)),
+        "requestBody": body_with_example(
+            &format!("Update{}Request", names.singular_pascal),
+            write_document(resource, true, true),
+        ),
         "responses": responses,
     })
 }
@@ -913,17 +1283,80 @@ fn delete_operation(resource: &ResourceDef, names: &Names) -> Value {
     })
 }
 
-fn write_responses() -> Map<String, Value> {
+fn write_responses(resource: &ResourceDef) -> Map<String, Value> {
+    let mut responses = write_error_responses(resource);
+    responses.insert("404".into(), ref_response("NotFound"));
+    responses
+}
+
+fn write_error_responses(resource: &ResourceDef) -> Map<String, Value> {
     let mut responses = auth_responses(&[
         (ErrorCode::BadRequest, "bad_request or invalid_json."),
-        (ErrorCode::Conflict, "type_mismatch or conflict."),
+        (
+            ErrorCode::UnsupportedMediaType,
+            "writes require Content-Type: application/vnd.api+json.",
+        ),
         (
             ErrorCode::Unprocessable,
             "unknown_field, required, invalid_type, or invalid_value.",
         ),
     ]);
-    responses.insert("404".into(), ref_response("NotFound"));
+    let field = resource
+        .fields
+        .iter()
+        .find(|field| field.unique)
+        .map(|field| field.name.as_str())
+        .unwrap_or("id");
+    responses.insert(
+        "409".into(),
+        json!({
+            "description": "type_mismatch or conflict.",
+            "content": {
+                "application/vnd.api+json": {
+                    "schema": { "$ref": "#/components/schemas/ErrorDocument" },
+                    "example": error_document(
+                        "409",
+                        "conflict",
+                        "Conflict",
+                        &conflict_detail(&resource.name, field),
+                        None,
+                    ),
+                }
+            }
+        }),
+    );
     responses
+}
+
+fn write_document(resource: &ResourceDef, with_id: bool, patch: bool) -> Value {
+    let mut attributes = Map::new();
+    if patch {
+        if let Some(field) = resource
+            .fields
+            .iter()
+            .find(|field| field.required)
+            .or_else(|| resource.fields.first())
+        {
+            attributes.insert(field.name.clone(), attribute_example(field));
+        }
+    } else {
+        for field in &resource.fields {
+            if field.required || field.default_value.is_some() {
+                attributes.insert(
+                    field.name.clone(),
+                    field.default_value.clone().unwrap_or_else(|| attribute_example(field)),
+                );
+            }
+        }
+    }
+
+    let mut data = Map::new();
+    data.insert("type".into(), json!(resource.name));
+    if with_id {
+        data.insert("id".into(), json!(EXAMPLE_UUID));
+    }
+    data.insert("attributes".into(), Value::Object(attributes));
+    json!({ "data": data })
 }
 
 fn created(resource: &str, names: &Names) -> Value {
@@ -949,8 +1382,9 @@ enum ErrorCode {
     Unauthenticated,
     Forbidden,
     NotFound,
-    Conflict,
+    UnsupportedMediaType,
     Unprocessable,
+    TooManyRequests,
 }
 
 impl ErrorCode {
@@ -960,8 +1394,9 @@ impl ErrorCode {
             Self::Unauthenticated => "401",
             Self::Forbidden => "403",
             Self::NotFound => "404",
-            Self::Conflict => "409",
+            Self::UnsupportedMediaType => "415",
             Self::Unprocessable => "422",
+            Self::TooManyRequests => "429",
         }
     }
 
@@ -989,11 +1424,11 @@ impl ErrorCode {
                 None,
             ),
             Self::NotFound => error_document("404", "not_found", "Not Found", "No posts record matched that id", None),
-            Self::Conflict => error_document(
-                "409",
-                "conflict",
-                "Conflict",
-                "a posts record already holds that value for unique field(s) `slug`",
+            Self::UnsupportedMediaType => error_document(
+                "415",
+                "unsupported_media_type",
+                "Unsupported Media Type",
+                "writes require Content-Type: application/vnd.api+json",
                 None,
             ),
             Self::Unprocessable => error_document(
@@ -1003,12 +1438,31 @@ impl ErrorCode {
                 "`title` is required",
                 Some(json!({ "pointer": "/data/attributes/title" })),
             ),
+            Self::TooManyRequests => error_document(
+                "429",
+                "too_many_requests",
+                "Too Many Requests",
+                "Too Many Attempts.",
+                None,
+            ),
         }
     }
 }
 
-fn shared_responses() -> Map<String, Value> {
-    let mut responses = Map::with_capacity(6);
+fn shared_responses(example_resource: Option<&ResourceDef>) -> Map<String, Value> {
+    let mut responses = Map::with_capacity(8);
+    let conflict_example = example_resource.map_or_else(
+        || "a posts record already holds that value for unique field(s) `slug`".to_string(),
+        |resource| {
+            let field = resource
+                .fields
+                .iter()
+                .find(|field| field.unique)
+                .map(|field| field.name.as_str())
+                .unwrap_or("id");
+            conflict_detail(&resource.name, field)
+        },
+    );
     responses.insert(
         "BadRequest".into(),
         error_body(
@@ -1039,14 +1493,51 @@ fn shared_responses() -> Map<String, Value> {
     );
     responses.insert(
         "Conflict".into(),
+        json!({
+            "description": "A unique value is already taken, or `data.type` / `data.id` does not match.",
+            "content": {
+                "application/vnd.api+json": {
+                    "schema": { "$ref": "#/components/schemas/ErrorDocument" },
+                    "example": error_document("409", "conflict", "Conflict", &conflict_example, None),
+                }
+            }
+        }),
+    );
+    responses.insert(
+        "UnsupportedMediaType".into(),
         error_body(
-            "A unique value is already taken, or `data.type` / `data.id` does not match.",
-            ErrorCode::Conflict,
+            "POST, PUT, and PATCH `/v1/{resource}` require `Content-Type: application/vnd.api+json`.",
+            ErrorCode::UnsupportedMediaType,
         ),
+    );
+    responses.insert(
+        "JsonUnsupportedMediaType".into(),
+        json!({
+            "description": "`/api` writes with a body require a JSON Content-Type.",
+            "content": {
+                "application/vnd.api+json": {
+                    "schema": { "$ref": "#/components/schemas/ErrorDocument" },
+                    "example": error_document(
+                        "415",
+                        "unsupported_media_type",
+                        "Unsupported Media Type",
+                        "Content-Type must be application/json",
+                        None,
+                    ),
+                }
+            }
+        }),
     );
     responses.insert(
         "UnprocessableEntity".into(),
         error_body("A field value failed validation.", ErrorCode::Unprocessable),
+    );
+    responses.insert(
+        "TooManyRequests".into(),
+        error_body(
+            "The caller exceeded the rate limit. Code: too_many_requests.",
+            ErrorCode::TooManyRequests,
+        ),
     );
     responses
 }
@@ -1085,12 +1576,13 @@ fn json_api(description: &str, schema: &str) -> Value {
     })
 }
 
-fn body(schema: &str) -> Value {
+fn body_with_example(schema: &str, example: Value) -> Value {
     json!({
         "required": true,
         "content": {
             "application/vnd.api+json": {
-                "schema": { "$ref": format!("#/components/schemas/{schema}") }
+                "schema": { "$ref": format!("#/components/schemas/{schema}") },
+                "example": example,
             }
         }
     })
@@ -1314,6 +1806,7 @@ fn auth_paths(paths: &mut Map<String, Value>) {
                     "tags": ["Auth"],
                     "operationId": "issueToken",
                     "summary": "Issue an access token with email and password",
+                    "description": "Requires a JSON Content-Type. Rate limited to 10 requests per minute.",
                     "requestBody": {
                         "required": true,
                         "content": {
@@ -1333,7 +1826,9 @@ fn auth_paths(paths: &mut Map<String, Value>) {
                         },
                         "400": { "$ref": "#/components/responses/BadRequest" },
                         "401": { "$ref": "#/components/responses/Unauthenticated" },
+                        "415": { "$ref": "#/components/responses/JsonUnsupportedMediaType" },
                         "422": { "$ref": "#/components/responses/UnprocessableEntity" },
+                        "429": { "$ref": "#/components/responses/TooManyRequests" },
                     }
                 },
                 "delete": {
@@ -1371,7 +1866,7 @@ fn auth_paths(paths: &mut Map<String, Value>) {
                     "tags": ["Auth"],
                     "operationId": "issueTokenFromSession",
                     "summary": "Issue an access token for the current web session (after SSO)",
-                    "description": "Requires a web session cookie from the SSO/login UI. CSRF applies.",
+                    "description": "Requires a web session cookie from the SSO/login UI. CSRF applies. A body without a JSON Content-Type returns 415.",
                     "requestBody": {
                         "required": false,
                         "content": {
@@ -1395,6 +1890,7 @@ fn auth_paths(paths: &mut Map<String, Value>) {
                             }
                         },
                         "401": { "$ref": "#/components/responses/Unauthenticated" },
+                        "415": { "$ref": "#/components/responses/JsonUnsupportedMediaType" },
                     }
                 }
             }),
@@ -1409,6 +1905,7 @@ fn auth_paths(paths: &mut Map<String, Value>) {
                     "tags": ["Auth"],
                     "operationId": "signUp",
                     "summary": "Create a user account",
+                    "description": "Requires a JSON Content-Type. Rate limited to 10 requests per minute.",
                     "requestBody": {
                         "required": true,
                         "content": {
@@ -1429,7 +1926,9 @@ fn auth_paths(paths: &mut Map<String, Value>) {
                         "400": { "$ref": "#/components/responses/BadRequest" },
                         "403": { "$ref": "#/components/responses/Forbidden" },
                         "409": { "$ref": "#/components/responses/Conflict" },
+                        "415": { "$ref": "#/components/responses/JsonUnsupportedMediaType" },
                         "422": { "$ref": "#/components/responses/UnprocessableEntity" },
+                        "429": { "$ref": "#/components/responses/TooManyRequests" },
                     }
                 }
             }),
@@ -1484,6 +1983,7 @@ fn auth_paths(paths: &mut Map<String, Value>) {
                 "400": { "$ref": "#/components/responses/BadRequest" },
                 "401": { "$ref": "#/components/responses/Unauthenticated" },
                 "409": { "$ref": "#/components/responses/Conflict" },
+                "415": { "$ref": "#/components/responses/JsonUnsupportedMediaType" },
                 "422": { "$ref": "#/components/responses/UnprocessableEntity" },
             }
         }),
@@ -1498,6 +1998,7 @@ fn auth_paths(paths: &mut Map<String, Value>) {
                     "tags": ["Auth"],
                     "operationId": "changePassword",
                     "summary": "Change the authenticated user's password",
+                    "description": "Changes the authenticated user's password. A wrong `current_password` returns 422. 401 means the bearer token is missing, invalid, expired, or revoked. A body without a JSON Content-Type returns 415.",
                     "security": [{ "bearerAuth": [] }],
                     "requestBody": {
                         "required": true,
@@ -1511,7 +2012,22 @@ fn auth_paths(paths: &mut Map<String, Value>) {
                         "204": { "description": "Password updated." },
                         "400": { "$ref": "#/components/responses/BadRequest" },
                         "401": { "$ref": "#/components/responses/Unauthenticated" },
-                        "422": { "$ref": "#/components/responses/UnprocessableEntity" },
+                        "415": { "$ref": "#/components/responses/JsonUnsupportedMediaType" },
+                        "422": {
+                            "description": "Validation failed, including a wrong current password.",
+                            "content": {
+                                "application/vnd.api+json": {
+                                    "schema": { "$ref": "#/components/schemas/ErrorDocument" },
+                                    "example": error_document(
+                                        "422",
+                                        "invalid",
+                                        "Unprocessable Entity",
+                                        "current password is incorrect",
+                                        Some(json!({ "pointer": "/current_password" })),
+                                    ),
+                                }
+                            }
+                        },
                     }
                 }
             }),
