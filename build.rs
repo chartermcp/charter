@@ -3,6 +3,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 fn main() {
+    println!("cargo::rerun-if-changed=build.rs");
     println!("cargo::rerun-if-changed=database/migrations");
     println!("cargo::rerun-if-changed=database/schema");
     println!("cargo::rerun-if-changed=resources/views");
@@ -51,15 +52,16 @@ fn collect(directory: &Path, prefix: &str, files: &mut Vec<(String, PathBuf)>) {
         let Some(name) = name.to_str() else {
             panic!("`{}` isn't valid UTF-8", entry.path().display());
         };
-        if name.starts_with('.') {
-            continue;
-        }
 
         let relative = if prefix.is_empty() {
             name.to_owned()
         } else {
             format!("{prefix}/{name}")
         };
+        if should_skip_embed(&relative, name) {
+            continue;
+        }
+
         let path = entry.path();
         if path.is_dir() {
             collect(&path, &relative, files);
@@ -67,4 +69,10 @@ fn collect(directory: &Path, prefix: &str, files: &mut Vec<(String, PathBuf)>) {
             files.push((relative, path));
         }
     }
+}
+
+/// Runtime pages need views, Vite output, favicons, and the brand assets the UI serves.
+/// GitHub-only art, Vite's HMR marker, sourcemaps, and dotfiles stay out of the binary.
+fn should_skip_embed(relative: &str, name: &str) -> bool {
+    name.starts_with('.') || name == "hot" || name.ends_with(".map") || relative == "brand/charter-mark-github.png"
 }

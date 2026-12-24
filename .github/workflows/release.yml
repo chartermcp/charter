@@ -2,12 +2,15 @@
 #
 # Pushing `vX.Y.Z` (including alpha/beta) publishes:
 #   1. static Linux musl and macOS binaries, with the HTML UI packed in
-#   2. a multi-arch image on GHCR assembled from those Linux binaries
-#   3. a GitHub Release with tarballs and SHA256SUMS
+#   2. a GitHub Release with tarballs, SHA256SUMS, and a cosign bundle
+#   3. a multi-arch image on GHCR assembled from those Linux binaries
 #   4. the Homebrew cask on chartermcp/homebrew-charter for stable, alpha, and beta
 #
 # Required for a full install path:
 #   HOMEBREW_TAP_GITHUB_TOKEN — contents:write on chartermcp/homebrew-charter
+#
+# Publish jobs use the `release` GitHub Environment. Add required reviewers
+# there, and restrict `v*` tag creation to release managers.
 
 name: Release
 
@@ -27,11 +30,14 @@ env:
     CARGO_NET_RETRY: 10
     CARGO_BUILD_BUILD_DIR: "{workspace-root}/target"
     IMAGE_NAME: ghcr.io/${{ github.repository }}
+    RUST_VERSION: "1.101.0"
+    ZIG_VERSION: "0.16.0"
+    ZIG_SHA256: "70e49664a74374b48b51e6f3fdfbf437f6395d42509050588bd49abe52ba3d00"
 
 jobs:
     guard:
         name: Verify the tag is releasable
-        runs-on: ubuntu-latest
+        runs-on: ubuntu-24.04
         timeout-minutes: 10
         permissions:
             contents: read
@@ -41,15 +47,17 @@ jobs:
             prerelease: ${{ steps.version.outputs.prerelease }}
             promote: ${{ steps.version.outputs.promote }}
         steps:
-            - uses: actions/checkout@v7
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
               with:
                   fetch-depth: 0
+                  persist-credentials: false
 
             - name: Tag version matches Cargo.toml
               id: version
               env:
                   TAG: ${{ github.ref_name }}
               run: |
+                  set -euo pipefail
                   case "$TAG" in
                       v[0-9]*) ;;
                       *)
@@ -59,6 +67,11 @@ jobs:
                   esac
 
                   version="${TAG#v}"
+                  if ! grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$' <<< "$version"; then
+                      echo "Tag $TAG is not a strict semantic version."
+                      exit 1
+                  fi
+
                   manifest=$(grep -m1 '^version = ' Cargo.toml | cut -d'"' -f2)
                   if [ "$version" != "$manifest" ]; then
                       echo "Tag $TAG implies version $version, but Cargo.toml says $manifest."
@@ -85,14 +98,18 @@ jobs:
                   } >> "$GITHUB_OUTPUT"
                   echo "Releasing $version (prerelease=$prerelease, promote=$promote)."
 
-            - name: Tag is on the default branch
+            - name: Tag is the default branch tip
               env:
                   TAG: ${{ github.ref_name }}
                   DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
               run: |
+                  set -euo pipefail
                   git fetch --no-tags origin "$DEFAULT_BRANCH"
-                  if ! git merge-base --is-ancestor "$TAG" "origin/$DEFAULT_BRANCH"; then
-                      echo "$TAG does not point at a commit on $DEFAULT_BRANCH."
+                  tip=$(git rev-parse "origin/$DEFAULT_BRANCH")
+                  sha=$(git rev-list -n1 "$TAG^{commit}")
+                  if [ "$sha" != "$tip" ]; then
+                      echo "$TAG points at $sha, but $DEFAULT_BRANCH is at $tip."
+                      echo "Release tags must point at the current default-branch tip."
                       exit 1
                   fi
 
@@ -101,14 +118,19 @@ jobs:
                   GH_TOKEN: ${{ github.token }}
                   TAG: ${{ github.ref_name }}
                   REPO: ${{ github.repository }}
+                  DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
               run: |
+                  set -euo pipefail
                   SHA=$(git rev-list -n1 "$TAG^{commit}")
-                  echo "Checking CI for $SHA."
-                  passed=$(gh api \
-                      "repos/$REPO/actions/runs?head_sha=$SHA&status=success" \
-                      --jq '[.workflow_runs[] | select(.name == "CI")] | length')
+                  echo "Checking CI for $SHA on $DEFAULT_BRANCH."
+                  passed=$(gh api --method GET "repos/$REPO/actions/workflows/ci.yml/runs" \
+                      -f head_sha="$SHA" \
+                      -f branch="$DEFAULT_BRANCH" \
+                      -f event=push \
+                      -f status=success \
+                      --jq '.total_count')
                   if [ "$passed" -eq 0 ]; then
-                      echo "No successful CI run found for $SHA."
+                      echo "No successful CI push run found for $SHA on $DEFAULT_BRANCH."
                       echo "Wait for CI on the default branch to finish, or investigate why it failed."
                       exit 1
                   fi
@@ -117,19 +139,21 @@ jobs:
     frontend:
         name: Frontend
         needs: guard
-        runs-on: ubuntu-latest
+        runs-on: ubuntu-24.04
         timeout-minutes: 20
         permissions:
             contents: read
         steps:
-            - uses: actions/checkout@v7
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
               with:
                   persist-credentials: false
+                  sparse-checkout: |
+                      resources
+                      public
 
-            - uses: actions/setup-node@v7
+            - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
               with:
                   node-version: 24
-                  cache: npm
 
             - name: Install dependencies
               run: npm ci
@@ -141,10 +165,27 @@ jobs:
               run: test -f public/build/manifest.json
 
             - name: Pack built assets
-              run: tar -C public -czf frontend-build.tar.gz build
+              run: |
+                  set -euo pipefail
+                  maps=$(find public/build -name '*.map')
+                  if [ -n "$maps" ]; then
+                      echo "Vite emitted sourcemaps; release assets ship without them." >&2
+                      printf '%s\n' "$maps" >&2
+                      exit 1
+                  fi
+                  tar -C public -czf frontend-build.tar.gz build
+                  tar -tzf frontend-build.tar.gz | while IFS= read -r member; do
+                      case "$member" in
+                          build | build/*) ;;
+                          *)
+                              echo "unexpected frontend archive member: $member" >&2
+                              exit 1
+                              ;;
+                      esac
+                  done
 
             - name: Upload built assets
-              uses: actions/upload-artifact@v7
+              uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
               with:
                   name: frontend-build
                   path: frontend-build.tar.gz
@@ -164,65 +205,96 @@ jobs:
                 include:
                     - id: linux-amd64
                       target: x86_64-unknown-linux-musl
-                      os: ubuntu-latest
+                      os: ubuntu-24.04
                       zigbuild: true
                       docker_arch: amd64
                     - id: linux-arm64
                       target: aarch64-unknown-linux-musl
-                      os: ubuntu-latest
+                      os: ubuntu-24.04
                       zigbuild: true
                       docker_arch: arm64
                     - id: darwin-arm64
                       target: aarch64-apple-darwin
-                      os: macos-latest
+                      os: macos-15
                       zigbuild: false
                       docker_arch: ""
                     - id: darwin-amd64
                       target: x86_64-apple-darwin
-                      os: macos-latest
+                      os: macos-15
                       zigbuild: false
                       docker_arch: ""
         steps:
-            - uses: actions/checkout@v7
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
               with:
                   persist-credentials: false
+                  sparse-checkout-cone-mode: false
+                  sparse-checkout: |
+                      /Cargo.toml
+                      /Cargo.lock
+                      /build.rs
+                      /rust-toolchain.toml
+                      /.env.example
+                      /.cargo/config.toml
+                      /src/
+                      /database/
+                      /resources/views/
+                      /public/
+                      /docs/cli-errors.md
 
-            - uses: actions/download-artifact@v8
+            - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
               with:
                   name: frontend-build
                   path: incoming-frontend
 
             - name: Unpack built assets
               run: |
-                  tar -C public -xzf incoming-frontend/frontend-build.tar.gz
+                  set -euo pipefail
+                  python3 - <<'PY'
+                  import tarfile
+
+                  with tarfile.open("incoming-frontend/frontend-build.tar.gz") as archive:
+                      for member in archive.getmembers():
+                          name = member.name
+                          parts = name.split("/")
+                          if name.startswith("/") or ".." in parts:
+                              raise SystemExit(f"unsafe archive path: {name}")
+                          if name != "build" and not name.startswith("build/"):
+                              raise SystemExit(f"unexpected archive member: {name}")
+                          if name.endswith(".map"):
+                              raise SystemExit(f"sourcemap in frontend archive: {name}")
+                      archive.extractall("public", filter="data")
+                  PY
                   test -f public/build/manifest.json
+                  rm -f public/hot public/brand/charter-mark-github.png
+                  find public -name '*.map' -delete
 
-            - uses: dtolnay/rust-toolchain@stable
+            - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
               with:
+                  toolchain: ${{ env.RUST_VERSION }}
                   targets: ${{ matrix.target }}
-
-            - uses: Swatinem/rust-cache@v2
-              with:
-                  cache-on-failure: true
-                  key: release-${{ matrix.target }}
 
             - name: Install zig
               if: matrix.zigbuild
-              uses: mlugg/setup-zig@v2
-              with:
-                  version: 0.16.0
+              env:
+                  ZIG_VERSION: ${{ env.ZIG_VERSION }}
+                  ZIG_SHA256: ${{ env.ZIG_SHA256 }}
+              run: |
+                  set -euo pipefail
+                  curl -fsSL -o zig.tar.xz "https://ziglang.org/download/${ZIG_VERSION}/zig-x86_64-linux-${ZIG_VERSION}.tar.xz"
+                  echo "${ZIG_SHA256}  zig.tar.xz" | sha256sum --check
+                  tar -xf zig.tar.xz
+                  echo "$PWD/zig-x86_64-linux-${ZIG_VERSION}" >> "$GITHUB_PATH"
 
             - name: Install cargo-zigbuild
               if: matrix.zigbuild
-              uses: taiki-e/install-action@v2
-              with:
-                  tool: cargo-zigbuild@0.23.0
+              run: cargo install cargo-zigbuild --version 0.23.0 --locked
 
             - name: Build
               env:
                   TARGET: ${{ matrix.target }}
                   ZIGBUILD: ${{ matrix.zigbuild }}
               run: |
+                  set -euo pipefail
                   if [ "$ZIGBUILD" = "true" ]; then
                       cargo zigbuild --release --locked --target "$TARGET"
                   else
@@ -230,6 +302,18 @@ jobs:
                   fi
                   bin="target/$TARGET/release/charter"
                   test -x "$bin"
+                  embed=$(find "target/$TARGET/release/build" -path '*/out/frontend_embed.rs' -print -quit)
+                  test -n "$embed"
+                  if grep -q 'charter-mark-github.png' "$embed"; then
+                      echo "release binary embedded GitHub-only brand art" >&2
+                      exit 1
+                  fi
+                  if grep -Eq '\.map"|/hot"' "$embed"; then
+                      echo "release binary embedded a sourcemap or Vite hot file" >&2
+                      exit 1
+                  fi
+                  grep -q 'alpine-lake.jpeg' "$embed"
+                  grep -q 'build/manifest.json' "$embed"
                   info=$(file "$bin")
                   echo "$info"
                   case "$info" in
@@ -247,13 +331,14 @@ jobs:
                   TARGET: ${{ matrix.target }}
                   ARCH: ${{ matrix.docker_arch }}
               run: |
+                  set -euo pipefail
                   mkdir -p image
                   cp "target/$TARGET/release/charter" "image/charter-$ARCH"
                   chmod +x "image/charter-$ARCH"
 
             - name: Upload image binary
               if: matrix.docker_arch != ''
-              uses: actions/upload-artifact@v7
+              uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
               with:
                   name: charter-${{ matrix.target }}
                   path: image/charter-${{ matrix.docker_arch }}
@@ -264,93 +349,41 @@ jobs:
               env:
                   TARGET: ${{ matrix.target }}
               run: |
+                  set -euo pipefail
                   mkdir -p "prebuilt/$TARGET"
                   cp "target/$TARGET/release/charter" "prebuilt/$TARGET/charter"
                   chmod +x "prebuilt/$TARGET/charter"
 
             - name: Upload prebuilt binary artifact
-              uses: actions/upload-artifact@v7
+              uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
               with:
                   name: prebuilt-${{ matrix.target }}
                   path: prebuilt/${{ matrix.target }}/charter
                   if-no-files-found: error
                   retention-days: 7
 
-    image:
-        name: Publish image to GHCR
-        needs: [guard, binaries]
-        runs-on: ubuntu-latest
-        timeout-minutes: 20
-        permissions:
-            contents: read
-            packages: write
-        steps:
-            - uses: actions/checkout@v7
-              with:
-                  persist-credentials: false
-
-            - name: Download the linux binaries
-              uses: actions/download-artifact@v8
-              with:
-                  pattern: charter-*-unknown-linux-musl
-                  path: artifacts
-                  merge-multiple: true
-
-            - name: Stage dist/
-              run: |
-                  mkdir -p dist
-                  find artifacts -type f \( -name 'charter-amd64' -o -name 'charter-arm64' \) -exec cp {} dist/ \;
-                  chmod +x dist/charter-amd64 dist/charter-arm64
-                  test -x dist/charter-amd64
-                  test -x dist/charter-arm64
-                  ./dist/charter-amd64 --version
-
-            - name: Set up buildx
-              uses: docker/setup-buildx-action@v4
-
-            - name: Log in to GHCR
-              uses: docker/login-action@v4
-              with:
-                  registry: ghcr.io
-                  username: ${{ github.actor }}
-                  password: ${{ github.token }}
-
-            - name: Compute tags and labels
-              id: meta
-              uses: docker/metadata-action@v6
-              with:
-                  images: ${{ env.IMAGE_NAME }}
-                  flavor: |
-                      latest=false
-                  tags: |
-                      type=semver,pattern={{version}}
-                      type=semver,pattern={{major}}.{{minor}},enable=${{ needs.guard.outputs.prerelease == 'false' }}
-                      type=semver,pattern={{major}},enable=${{ needs.guard.outputs.prerelease == 'false' }}
-                      type=raw,value=latest,enable=${{ needs.guard.outputs.prerelease == 'false' }}
-
-            - name: Build and push
-              uses: docker/build-push-action@v7
-              with:
-                  context: .
-                  platforms: linux/amd64,linux/arm64
-                  push: true
-                  tags: ${{ steps.meta.outputs.tags }}
-                  labels: ${{ steps.meta.outputs.labels }}
-
     release:
         name: Publish GitHub Release
-        needs: [guard, binaries, image]
-        runs-on: ubuntu-latest
+        needs: [guard, binaries]
+        runs-on: ubuntu-24.04
         timeout-minutes: 20
+        environment: release
         permissions:
             contents: write
+            id-token: write
+            attestations: write
+            artifact-metadata: write
         steps:
-            - uses: actions/checkout@v7
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
               with:
                   persist-credentials: false
+                  sparse-checkout-cone-mode: false
+                  sparse-checkout: |
+                      /LICENSE.md
+                      /CHANGELOG.md
 
             - name: Download prebuilt binaries
-              uses: actions/download-artifact@v8
+              uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
               with:
                   pattern: prebuilt-*
                   path: incoming
@@ -359,7 +392,7 @@ jobs:
               env:
                   VERSION: ${{ needs.guard.outputs.version }}
               run: |
-                  set -eu
+                  set -euo pipefail
                   mkdir -p dist stage
                   found=0
                   for dir in incoming/prebuilt-*; do
@@ -371,6 +404,10 @@ jobs:
                           echo "no charter binary in $dir" >&2
                           exit 1
                       fi
+                      if [ -L "$bin" ]; then
+                          echo "refusing symlink binary in $dir" >&2
+                          exit 1
+                      fi
                       wrap="charter-${VERSION}-${target}"
                       rm -rf "stage/$wrap"
                       mkdir -p "stage/$wrap"
@@ -378,6 +415,13 @@ jobs:
                       chmod +x "stage/$wrap/charter"
                       cp LICENSE.md "stage/$wrap/LICENSE.md"
                       tar -C stage -czf "dist/${wrap}.tar.gz" "$wrap"
+                      members=$(tar -tzf "dist/${wrap}.tar.gz" | sed 's:/$::' | sort)
+                      expected=$(printf '%s\n' "$wrap" "$wrap/LICENSE.md" "$wrap/charter" | sort)
+                      if [ "$members" != "$expected" ]; then
+                          echo "unexpected contents in ${wrap}.tar.gz:" >&2
+                          printf '%s\n' "$members" >&2
+                          exit 1
+                      fi
                       found=$((found + 1))
                   done
                   if [ "$found" -ne 4 ]; then
@@ -388,10 +432,27 @@ jobs:
                   (cd dist && sha256sum charter-*.tar.gz > SHA256SUMS)
                   cat dist/SHA256SUMS
 
+            - name: Attest release archives
+              uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+              with:
+                  subject-path: |
+                      dist/charter-*.tar.gz
+                      dist/SHA256SUMS
+
+            - name: Install cosign
+              uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+
+            - name: Sign SHA256SUMS
+              run: |
+                  set -euo pipefail
+                  cosign sign-blob --yes --bundle dist/SHA256SUMS.sigstore.json dist/SHA256SUMS
+
             - name: Extract release notes
               env:
                   VERSION: ${{ needs.guard.outputs.version }}
+                  PRERELEASE: ${{ needs.guard.outputs.prerelease }}
               run: |
+                  set -euo pipefail
                   awk -v v="$VERSION" '
                       index($0, "## [" v "]") == 1 { found = 1; next }
                       found && /^## \[/ { exit }
@@ -402,7 +463,7 @@ jobs:
                       printf 'Charter %s\n' "$VERSION" > release-notes.md
                   fi
                   {
-                      if [ "${{ needs.guard.outputs.prerelease }}" = "true" ]; then
+                      if [ "$PRERELEASE" = "true" ]; then
                           echo "> **Prerelease.** The config format, the REST and MCP surfaces, and the CLI may still change before 1.0.0."
                           echo
                       fi
@@ -410,6 +471,16 @@ jobs:
                       echo
                       echo '```'
                       echo "docker pull ${IMAGE_NAME}:${VERSION}"
+                      echo '```'
+                      echo
+                      echo "## Verifying these artifacts"
+                      echo
+                      echo '```sh'
+                      echo "gh attestation verify charter-${VERSION}-x86_64-unknown-linux-musl.tar.gz --repo ${GITHUB_REPOSITORY}"
+                      echo "cosign verify-blob SHA256SUMS --bundle SHA256SUMS.sigstore.json \\"
+                      echo "  --certificate-identity-regexp '^https://github.com/${GITHUB_REPOSITORY}/\\.github/workflows/release\\.yml@' \\"
+                      echo "  --certificate-oidc-issuer https://token.actions.githubusercontent.com"
+                      echo "sha256sum --check --ignore-missing SHA256SUMS"
                       echo '```'
                       echo
                       cat release-notes.md
@@ -421,30 +492,147 @@ jobs:
                   TAG: ${{ github.ref_name }}
                   PRERELEASE: ${{ needs.guard.outputs.prerelease }}
               run: |
-                  set -eu
+                  set -euo pipefail
+                  if gh release view "$TAG" >/dev/null 2>&1; then
+                      echo "Release $TAG already exists; refusing to replace published assets."
+                      exit 1
+                  fi
                   args=(--title "$TAG" --notes-file release-body.md --verify-tag)
                   if [ "$PRERELEASE" = "true" ]; then
                       args+=(--prerelease)
                   fi
-                  if gh release view "$TAG" >/dev/null 2>&1; then
-                      gh release edit "$TAG" --title "$TAG" --notes-file release-body.md
-                  else
-                      gh release create "$TAG" "${args[@]}"
-                  fi
-                  gh release upload "$TAG" dist/charter-*.tar.gz dist/SHA256SUMS --clobber
+                  gh release create "$TAG" "${args[@]}"
+                  gh release upload "$TAG" dist/charter-*.tar.gz dist/SHA256SUMS dist/SHA256SUMS.sigstore.json
+
+    image:
+        name: Publish image to GHCR
+        needs: [guard, binaries, release]
+        runs-on: ubuntu-24.04
+        timeout-minutes: 20
+        environment: release
+        permissions:
+            contents: read
+            packages: write
+            id-token: write
+            attestations: write
+            artifact-metadata: write
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  persist-credentials: false
+                  sparse-checkout-cone-mode: false
+                  sparse-checkout: |
+                      /Dockerfile
+                      /.dockerignore
+
+            - name: Download the linux binaries
+              uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+              with:
+                  pattern: charter-*-unknown-linux-musl
+                  path: artifacts
+                  merge-multiple: true
+
+            - name: Stage dist/
+              run: |
+                  set -euo pipefail
+                  mkdir -p dist
+                  find artifacts -type f \( -name 'charter-amd64' -o -name 'charter-arm64' \) -exec cp {} dist/ \;
+                  for arch in amd64 arm64; do
+                      path="dist/charter-$arch"
+                      if [ -L "$path" ]; then
+                          echo "refusing symlink $path" >&2
+                          exit 1
+                      fi
+                      test -f "$path"
+                      chmod +x "$path"
+                      test -x "$path"
+                      info=$(file "$path")
+                      echo "$info"
+                      case "$info" in
+                          *ELF*executable*) ;;
+                          *)
+                              echo "expected an ELF executable for $path" >&2
+                              exit 1
+                              ;;
+                      esac
+                  done
+                  case "$(file dist/charter-amd64)" in
+                      *x86-64*|*x86_64*) ;;
+                      *)
+                          echo "charter-amd64 is not an x86_64 binary" >&2
+                          exit 1
+                          ;;
+                  esac
+                  case "$(file dist/charter-arm64)" in
+                      *aarch64*) ;;
+                      *)
+                          echo "charter-arm64 is not an aarch64 binary" >&2
+                          exit 1
+                          ;;
+                  esac
+
+            - name: Set up buildx
+              uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+            - name: Log in to GHCR
+              uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+              with:
+                  registry: ghcr.io
+                  username: ${{ github.actor }}
+                  password: ${{ github.token }}
+
+            - name: Compute tags and labels
+              id: meta
+              uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+              with:
+                  images: ${{ env.IMAGE_NAME }}
+                  flavor: |
+                      latest=false
+                  tags: |
+                      type=semver,pattern={{version}}
+                      type=semver,pattern={{major}}.{{minor}},enable=${{ needs.guard.outputs.prerelease == 'false' }}
+                      type=semver,pattern={{major}},enable=${{ needs.guard.outputs.prerelease == 'false' }}
+                      type=raw,value=latest,enable=${{ needs.guard.outputs.prerelease == 'false' }}
+
+            - name: Build and push
+              id: push
+              uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+              with:
+                  context: .
+                  platforms: linux/amd64,linux/arm64
+                  push: true
+                  tags: ${{ steps.meta.outputs.tags }}
+                  labels: ${{ steps.meta.outputs.labels }}
+
+            - name: Attest the image
+              uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+              with:
+                  subject-name: ${{ env.IMAGE_NAME }}
+                  subject-digest: ${{ steps.push.outputs.digest }}
+                  push-to-registry: true
+
+            - name: Install cosign
+              uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+
+            - name: Sign the image
+              env:
+                  DIGEST: ${{ steps.push.outputs.digest }}
+              run: |
+                  set -euo pipefail
+                  cosign sign --yes "${IMAGE_NAME}@${DIGEST}"
 
     homebrew:
         name: Publish Homebrew cask
         needs: [guard, release]
         if: needs.guard.outputs.promote == 'true'
-        runs-on: ubuntu-latest
+        runs-on: ubuntu-24.04
         timeout-minutes: 10
+        environment: release
         permissions:
             contents: read
         steps:
-            - uses: actions/checkout@v7
-              with:
-                  persist-credentials: false
+            # The cask is rendered from the published GitHub Release assets.
+            # No application source is required.
 
             # Re-download the published tarballs so the cask checksums match
             # the GitHub Release assets exactly.
@@ -453,16 +641,17 @@ jobs:
                   GH_TOKEN: ${{ github.token }}
                   TAG: ${{ github.ref_name }}
               run: |
+                  set -euo pipefail
                   mkdir -p dist
-                  gh release download "$TAG" --pattern 'charter-*.tar.gz' --dir dist
+                  gh release download "$TAG" --pattern 'charter-*.tar.gz' --pattern SHA256SUMS --dir dist
+                  (cd dist && sha256sum --check --ignore-missing SHA256SUMS)
 
             - name: Render the cask
               env:
-                  TAG: ${{ github.ref_name }}
                   VERSION: ${{ needs.guard.outputs.version }}
                   REPO: ${{ github.repository }}
               run: |
-                  set -eu
+                  set -euo pipefail
                   base="https://github.com/${REPO}/releases/download/v#{version}"
 
                   sha() {
@@ -528,11 +717,10 @@ jobs:
                   TAG: ${{ github.ref_name }}
                   VERSION: ${{ needs.guard.outputs.version }}
               run: |
-                  set -eu
+                  set -euo pipefail
                   if [ -z "${HOMEBREW_TAP_GITHUB_TOKEN:-}" ]; then
-                      echo "HOMEBREW_TAP_GITHUB_TOKEN is not set; skipping the tap update."
-                      echo "Add a PAT with contents:write on chartermcp/homebrew-charter to publish the cask."
-                      exit 0
+                      echo "HOMEBREW_TAP_GITHUB_TOKEN is required to publish the cask."
+                      exit 1
                   fi
 
                   urls=$(grep -oE 'https://[^" ]+' homebrew/charter.rb | sort -u)
@@ -550,9 +738,9 @@ jobs:
                   done
 
                   work=$(mktemp -d)
-                  export GH_TOKEN="$HOMEBREW_TAP_GITHUB_TOKEN"
-                  gh auth setup-git
-                  git clone --depth 1 https://github.com/chartermcp/homebrew-charter.git "$work"
+                  auth=$(printf 'x-access-token:%s' "$HOMEBREW_TAP_GITHUB_TOKEN" | base64 | tr -d '\n')
+                  git -c "http.extraHeader=Authorization: basic ${auth}" \
+                      clone --depth 1 https://github.com/chartermcp/homebrew-charter.git "$work"
                   mkdir -p "$work/Casks"
                   cp homebrew/charter.rb "$work/Casks/charter.rb"
                   git -C "$work" config user.name "github-actions[bot]"
@@ -563,4 +751,5 @@ jobs:
                       exit 0
                   fi
                   git -C "$work" commit -m "charter ${TAG}"
-                  git -C "$work" push origin HEAD
+                  git -C "$work" -c "http.extraHeader=Authorization: basic ${auth}" push origin HEAD
+                  unset HOMEBREW_TAP_GITHUB_TOKEN auth
