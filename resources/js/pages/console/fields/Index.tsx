@@ -35,6 +35,7 @@ export default function FieldsIndex({ fields, contentTypes, relationTypes, onDel
         relation_resource: relationTargets[0] ?? '',
         relation_type: relationTypes[0] ?? 'many-to-one',
         relation_on_delete: 'restrict',
+        sensitive: false,
     });
 
     const filtered = useMemo(() => {
@@ -65,6 +66,7 @@ export default function FieldsIndex({ fields, contentTypes, relationTypes, onDel
             relation_resource: relationTargets[0] ?? '',
             relation_type: relationTypes[0] ?? 'many-to-one',
             relation_on_delete: 'restrict',
+            sensitive: false,
         });
         form.clearErrors();
         setDrawerOpen(true);
@@ -82,6 +84,7 @@ export default function FieldsIndex({ fields, contentTypes, relationTypes, onDel
             relation_resource: rel?.resource ?? relationTargets[0] ?? '',
             relation_type: rel?.type ?? relationTypes[0] ?? 'many-to-one',
             relation_on_delete: rel?.onDelete ?? 'restrict',
+            sensitive: field.fieldType === 'relation' ? false : field.sensitive,
         });
         form.clearErrors();
         setDrawerOpen(true);
@@ -196,6 +199,11 @@ export default function FieldsIndex({ fields, contentTypes, relationTypes, onDel
                                                         {field.displayName}
                                                     </span>
                                                 )}
+                                                {field.sensitive && (
+                                                    <span className="rounded-[6px] border border-line bg-surface-subtle px-1.5 py-0.5 text-[11px] text-muted">
+                                                        sensitive
+                                                    </span>
+                                                )}
                                             </div>
                                             {field.description && (
                                                 <p className="mt-0.5 line-clamp-1 text-[12px] text-faint">
@@ -280,7 +288,14 @@ export default function FieldsIndex({ fields, contentTypes, relationTypes, onDel
                         <span className="font-medium text-soft">Field type</span>
                         <select
                             value={form.data.field_type}
-                            onChange={(event) => form.setData('field_type', event.target.value)}
+                            onChange={(event) => {
+                                const fieldType = event.target.value;
+                                form.setData({
+                                    ...form.data,
+                                    field_type: fieldType,
+                                    sensitive: fieldType === 'relation' ? false : form.data.sensitive,
+                                });
+                            }}
                             className="focus-ring h-9 w-full rounded-[9px] border border-line-strong bg-input-bg px-3 font-mono text-[13px] text-foreground"
                         >
                             {contentTypes.map((type) => (
@@ -330,6 +345,23 @@ export default function FieldsIndex({ fields, contentTypes, relationTypes, onDel
                                 }
                                 placeholder="draft, review, published, archived"
                                 className="focus-ring h-9 w-full rounded-[9px] border border-line-strong bg-input-bg px-3 font-mono text-[13px] text-foreground"
+                            />
+                        </label>
+                    )}
+
+                    {form.data.field_type !== 'relation' && (
+                        <label className="flex items-center justify-between gap-3 rounded-[10px] border border-line bg-surface-subtle px-3.5 py-2.5 text-[13px]">
+                            <span>
+                                <span className="block font-medium text-foreground">Sensitive</span>
+                                <span className="text-[12px] text-muted">
+                                    Encrypt at rest and mask the value on reads
+                                </span>
+                            </span>
+                            <input
+                                type="checkbox"
+                                checked={form.data.sensitive}
+                                onChange={(event) => form.setData('sensitive', event.target.checked)}
+                                className="size-4 accent-foreground"
                             />
                         </label>
                     )}

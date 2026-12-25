@@ -2,6 +2,7 @@
 
 use std::borrow::Cow;
 use std::collections::HashMap;
+use std::fmt::Write as _;
 use std::sync::Arc;
 
 use serde_json::{Map, Value, json};
@@ -11,6 +12,7 @@ use laravel::time::{Dates, ToSpan};
 
 use crate::config::charter::{AuthMode, Charter};
 use crate::support::registry::{FieldDef, FieldKind, OnDelete, Relation, ResourceDef};
+use crate::support::sensitive::MASK;
 
 pub(crate) const EXAMPLE_UUID: &str = "00000000-0000-4000-8000-000000000000";
 pub(crate) const EXAMPLE_TIMESTAMP: &str = "2020-01-01T00:00:00Z";
@@ -91,6 +93,9 @@ pub(crate) fn document(resources: &[&ResourceDef], base: &str) -> Value {
             },
             "parameters": {
                 "RecordId": id_parameter(),
+                "Reveal": reveal_parameter("reveal"),
+                "RevealSensitive": reveal_parameter("reveal_sensitive"),
+                "RevealSecrets": reveal_header(),
             },
             "responses": shared_responses(example_resource),
             "schemas": schemas,
@@ -121,6 +126,11 @@ pub(crate) fn info_description() -> String {
             " Password login is disabled (`CHARTER_AUTH_MODE=sso`); use the web UI social-login flow, then create a token from `/account` or `POST /api/auth/token/session`.",
         );
     }
+    write!(
+        description,
+        " Charter masks a sensitive field as `{MASK}` when a value is stored, and returns `null` when the field is empty. To read the plaintext, send `?reveal=true`, `?reveal_sensitive=true`, or `X-Reveal-Secrets: true`. The caller must be allowed to read the field, and `CHARTER_REVEAL_SECRETS` must be true. If that variable is false or unset, Charter ignores the reveal request."
+    )
+    .expect("BUG: fmt::Write for String is infallible");
     description
 }
 
@@ -547,7 +557,7 @@ fn attributes(resource: &ResourceDef, mode: Attrs) -> Value {
     let mut required = Vec::new();
 
     for field in &resource.fields {
-        properties.insert(field.name.clone(), field_schema(field, !field.required));
+        properties.insert(field.name.clone(), field_schema(field, mode));
         if matches!(mode, Attrs::Write) && field.required && field.default_value.is_none() {
             required.push(json!(field.name));
         }
@@ -634,7 +644,46 @@ fn request_document(data: &str) -> Value {
     })
 }
 
-fn field_schema(field: &FieldDef, nullable: bool) -> Value {
+fn field_schema(field: &FieldDef, mode: Attrs) -> Value {
+    let response = matches!(mode, Attrs::Response);
+    let nullable = !field.required;
+    let mut core = typed_schema(field);
+
+    apply_rules(&mut core, field);
+    if !(response && field.sensitive) {
+        add_field_example(&mut core, field);
+    }
+
+    let mut extras = Map::new();
+    if let Some(display) = &field.display_name {
+        extras.insert("title".into(), json!(display));
+    }
+    if let Some(description) = field_schema_description(field, mode) {
+        extras.insert("description".into(), json!(description));
+    }
+    if field.sensitive {
+        extras.insert("x-charter-sensitive".into(), json!(true));
+    }
+    if let Some(relation) = &field.relation {
+        extras.insert("x-charter-relation".into(), relation_extension(relation));
+    }
+
+    if response && field.sensitive {
+        extras.insert("examples".into(), json!([MASK]));
+        extras.insert("anyOf".into(), sensitive_read_any_of(core));
+        return Value::Object(extras);
+    }
+
+    if nullable {
+        extras.insert("anyOf".into(), json!([Value::Object(core), { "type": "null" }]));
+        return Value::Object(extras);
+    }
+
+    core.extend(extras);
+    Value::Object(core)
+}
+
+fn typed_schema(field: &FieldDef) -> Map<String, Value> {
     let mut core = Map::new();
 
     if field.to_many {
@@ -647,60 +696,66 @@ fn field_schema(field: &FieldDef, nullable: bool) -> Value {
                 "examples": [EXAMPLE_UUID]
             }),
         );
-    } else {
-        match field.kind {
-            FieldKind::String | FieldKind::Text => {
-                core.insert("type".into(), json!("string"));
-            }
-            FieldKind::Number | FieldKind::Timestamp => {
-                core.insert("type".into(), json!("number"));
-            }
-            FieldKind::Boolean => {
-                core.insert("type".into(), json!("boolean"));
-            }
-            FieldKind::Datetime => {
-                core.insert("type".into(), json!("string"));
-                core.insert("format".into(), json!("date-time"));
-            }
-            FieldKind::Uuid | FieldKind::Relation => {
-                core.insert("type".into(), json!("string"));
-                core.insert("format".into(), json!("uuid"));
-            }
-            FieldKind::Enum => {
-                core.insert("type".into(), json!("string"));
-                let values = writable_enum_values(field);
-                if !values.is_empty() {
-                    core.insert(
-                        "enum".into(),
-                        Value::Array(values.into_iter().map(Value::String).collect()),
-                    );
-                }
-            }
-            FieldKind::Json | FieldKind::Other => {}
+        return core;
+    }
+
+    match field.kind {
+        FieldKind::String | FieldKind::Text => {
+            core.insert("type".into(), json!("string"));
         }
+        FieldKind::Number | FieldKind::Timestamp => {
+            core.insert("type".into(), json!("number"));
+        }
+        FieldKind::Boolean => {
+            core.insert("type".into(), json!("boolean"));
+        }
+        FieldKind::Datetime => {
+            core.insert("type".into(), json!("string"));
+            core.insert("format".into(), json!("date-time"));
+        }
+        FieldKind::Uuid | FieldKind::Relation => {
+            core.insert("type".into(), json!("string"));
+            core.insert("format".into(), json!("uuid"));
+        }
+        FieldKind::Enum => {
+            core.insert("type".into(), json!("string"));
+            let values = writable_enum_values(field);
+            if !values.is_empty() {
+                core.insert(
+                    "enum".into(),
+                    Value::Array(values.into_iter().map(Value::String).collect()),
+                );
+            }
+        }
+        FieldKind::Json | FieldKind::Other => {}
     }
 
-    apply_rules(&mut core, field);
-    add_field_example(&mut core, field);
+    core
+}
 
-    let mut extras = Map::new();
-    if let Some(display) = &field.display_name {
-        extras.insert("title".into(), json!(display));
-    }
-    if let Some(description) = field_description(field) {
-        extras.insert("description".into(), json!(description));
-    }
-    if let Some(relation) = &field.relation {
-        extras.insert("x-charter-relation".into(), relation_extension(relation));
-    }
+/// Default reads return the mask string or null. Revealed reads keep the original field type.
+fn sensitive_read_any_of(revealed: Map<String, Value>) -> Value {
+    json!([
+        {
+            "type": "string",
+            "const": MASK,
+            "description": "Returned instead of the stored value unless the read is revealed.",
+        },
+        Value::Object(revealed),
+        { "type": "null" }
+    ])
+}
 
-    if nullable {
-        extras.insert("anyOf".into(), json!([Value::Object(core), { "type": "null" }]));
-        return Value::Object(extras);
+fn field_schema_description(field: &FieldDef, mode: Attrs) -> Option<String> {
+    let mut description = field_description(field).unwrap_or_default();
+    if field.sensitive && !matches!(mode, Attrs::Response) {
+        if !description.is_empty() {
+            description.push(' ');
+        }
+        write!(description, "Send the plaintext value. Charter refuses `{MASK}`.")
+            .expect("BUG: fmt::Write for String is infallible");
     }
-
-    core.extend(extras);
-    Value::Object(core)
+    (!description.is_empty()).then_some(description)
 }
 
 fn add_field_example(schema: &mut Map<String, Value>, field: &FieldDef) {
@@ -1055,6 +1110,9 @@ pub(crate) fn field_description(field: &FieldDef) -> Option<String> {
     if field.unique {
         parts.push(Cow::Borrowed("Values must be unique."));
     }
+    if field.sensitive {
+        parts.push(Cow::Owned(sensitive_read_note()));
+    }
     for (name, args) in &field.validations {
         if name == "one_of" && field.kind == FieldKind::Enum {
             let values = writable_enum_values(field);
@@ -1111,6 +1169,16 @@ fn rule_note(name: &str, args: &Value) -> Option<Cow<'static, str>> {
         "one_of" => Cow::Owned(one_of_sentence(args)),
         _ => return None,
     })
+}
+
+fn sensitive_read_note() -> String {
+    format!(
+        "This field is sensitive. A default read returns `{MASK}` when a value is stored, or `null` when it is empty. A revealed read returns the stored value. Reveal needs read permission on the field, `?reveal=true` or `X-Reveal-Secrets: true`, and `CHARTER_REVEAL_SECRETS=true`."
+    )
+}
+
+fn has_sensitive(resource: &ResourceDef) -> bool {
+    resource.fields.iter().any(|field| field.sensitive)
 }
 
 fn relation_extension(relation: &Relation) -> Value {
@@ -1170,6 +1238,7 @@ fn list_operation(resource: &ResourceDef, names: &Names) -> Value {
     })
 }
 
+#[must_use]
 pub(crate) fn list_description(resource: &ResourceDef) -> String {
     let limit = format!(
         "A list accepts at most {} filters. `include` is not accepted.",
@@ -1186,14 +1255,43 @@ pub(crate) fn list_description(resource: &ResourceDef) -> String {
     if resource.read_only {
         description.push_str("\n\nThis resource is read-only.");
     }
+    if has_sensitive(resource) {
+        description.push_str("\n\n");
+        description.push_str(&sensitive_read_note());
+        description.push_str(
+            " You cannot sort by a sensitive field. Charter refuses filters that compare its value. `is_null` and `is_not_null` still work.",
+        );
+    }
     description
 }
 
+/// Query and header parameters accepted when reading one record.
+#[must_use]
+pub(crate) fn get_parameters(resource: &ResourceDef) -> Vec<Value> {
+    let mut parameters = vec![fields_parameter(resource)];
+    parameters.extend(reveal_parameters(resource));
+    parameters
+}
+
+#[must_use]
+pub(crate) fn get_description(resource: &ResourceDef, label: &str) -> String {
+    if has_sensitive(resource) {
+        format!(
+            "Returns one {label}. Query parameters are `fields`, `reveal`, and `reveal_sensitive`. {}",
+            sensitive_read_note()
+        )
+    } else {
+        format!("Returns one {label}. `fields` is the only accepted query parameter.")
+    }
+}
+
 fn get_operation(resource: &ResourceDef, names: &Names) -> Value {
-    let mut responses = auth_responses(&[(
-        ErrorCode::BadRequest,
-        "invalid_query_param. A single record accepts `fields` only.",
-    )]);
+    let bad_request = if has_sensitive(resource) {
+        "invalid_query_param. A single record accepts `fields`, `reveal` and `reveal_sensitive`."
+    } else {
+        "invalid_query_param. A single record accepts `fields` only."
+    };
+    let mut responses = auth_responses(&[(ErrorCode::BadRequest, bad_request)]);
     responses.insert("404".into(), ref_response("NotFound"));
     responses.insert("200".into(), json_api("One record.", &names.schema("Document")));
 
@@ -1201,12 +1299,9 @@ fn get_operation(resource: &ResourceDef, names: &Names) -> Value {
         "operationId": format!("get{}", names.singular_pascal),
         "tags": [names.plural_pascal],
         "summary": format!("Get {}", names.singular_phrase()),
-        "description": format!(
-            "Returns one {}. `fields` is the only accepted query parameter.",
-            names.label_singular
-        ),
+        "description": get_description(resource, &names.label_singular),
         "security": security(resource),
-        "parameters": [fields_parameter(resource)],
+        "parameters": get_parameters(resource),
         "responses": responses,
     })
 }
@@ -1604,7 +1699,7 @@ fn security(resource: &ResourceDef) -> Value {
 }
 
 pub(crate) fn list_parameters(resource: &ResourceDef) -> Vec<Value> {
-    let mut parameters = Vec::with_capacity(4 + (resource.fields.len() + 3) * Op::ALL.len());
+    let mut parameters = Vec::with_capacity(7 + (resource.fields.len() + 3) * Op::ALL.len());
     parameters.extend([
         json!({
             "name": "_limit",
@@ -1636,6 +1731,7 @@ pub(crate) fn list_parameters(resource: &ResourceDef) -> Vec<Value> {
         }),
         fields_parameter(resource),
     ]);
+    parameters.extend(reveal_parameters(resource));
 
     for field in &resource.fields {
         push_filters(&mut parameters, &Column::Field(Arc::clone(field)));
@@ -1649,10 +1745,21 @@ pub(crate) fn list_parameters(resource: &ResourceDef) -> Vec<Value> {
 
 fn push_filters(parameters: &mut Vec<Value>, column: &Column) {
     for op in Op::ALL {
-        if query::operator_allowed(column, op) {
+        if is_filter_advertised(column, op) {
             parameters.push(filter_parameter(column, op));
         }
     }
+}
+
+fn is_filter_advertised(column: &Column, op: Op) -> bool {
+    if let Column::Field(field) = column
+        && field.sensitive
+        && !matches!(op, Op::IsNull | Op::IsNotNull)
+    {
+        return false;
+    }
+
+    query::operator_allowed(column, op)
 }
 
 fn sort_values(resource: &ResourceDef) -> Vec<String> {
@@ -1663,7 +1770,7 @@ fn sort_values(resource: &ResourceDef) -> Vec<String> {
         push_sort(&mut values, name);
     }
     for field in &resource.fields {
-        if field.sortable {
+        if field.sortable && !field.sensitive {
             push_sort(&mut values, &field.name);
         }
     }
@@ -1697,6 +1804,36 @@ pub(crate) fn fields_parameter(resource: &ResourceDef) -> Value {
         "in": "query",
         "description": description,
         "schema": { "type": "string" }
+    })
+}
+
+fn reveal_parameters(resource: &ResourceDef) -> Vec<Value> {
+    if !has_sensitive(resource) {
+        return Vec::new();
+    }
+
+    vec![
+        reveal_parameter("reveal"),
+        reveal_parameter("reveal_sensitive"),
+        reveal_header(),
+    ]
+}
+
+fn reveal_parameter(name: &str) -> Value {
+    json!({
+        "name": name,
+        "in": "query",
+        "description": "Set `true` or `1` to return plaintext for sensitive fields. Charter ignores this unless the caller can read the field and `CHARTER_REVEAL_SECRETS=true`. `reveal` and `reveal_sensitive` are aliases.",
+        "schema": { "type": "string", "enum": ["true", "1"], "examples": ["true"] }
+    })
+}
+
+fn reveal_header() -> Value {
+    json!({
+        "name": "X-Reveal-Secrets",
+        "in": "header",
+        "description": "Set `true` or `1` to return plaintext for sensitive fields. Charter ignores this unless the caller can read the field and `CHARTER_REVEAL_SECRETS=true`.",
+        "schema": { "type": "string", "enum": ["true", "1"], "examples": ["true"] }
     })
 }
 

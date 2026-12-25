@@ -9,6 +9,7 @@ use serde_json::{Map, Value, json};
 use super::samples::{self, Setting};
 use crate::models::User;
 use crate::support::registry::{self, Registry, ResourceDef};
+use crate::support::sensitive;
 
 const TEST_USER_EMAIL: &str = "test@example.com";
 const SHOWCASE_SKU: &str = "ELC-1080";
@@ -77,6 +78,8 @@ pub async fn records() -> laravel::Result<()> {
             if name == "products" && index == 0 {
                 showcase_product(&resource, &mut attributes);
             }
+
+            sensitive::encrypt_writes(&resource, &mut attributes)?;
 
             ids.push(insert(name, attributes.into(), age_seconds(&mut rng)).await?);
         }

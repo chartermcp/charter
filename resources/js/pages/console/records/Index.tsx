@@ -1,6 +1,7 @@
 import { Link, router } from '@inertiajs/react';
 import { useEffect, useState } from 'react';
 
+import { ConsoleButton } from '../../../components/console/ConsoleButton';
 import { FilterInput } from '../../../components/console/FilterInput';
 import { PageHeader } from '../../../components/console/PageHeader';
 import { PaginationFooter } from '../../../components/console/PaginationFooter';
@@ -18,6 +19,7 @@ interface RecordFieldMeta {
     displayName: string | null;
     sortable: boolean;
     searchable: boolean;
+    sensitive: boolean;
 }
 
 interface RecordRow {
@@ -48,7 +50,10 @@ interface Props {
     filters: {
         search: string;
         sort: string;
+        reveal: boolean;
     };
+    revealAllowed: boolean;
+    revealed: boolean;
     pagination: PaginationMeta;
 }
 
@@ -119,6 +124,8 @@ export default function RecordsIndex({
     readDenied,
     queryError,
     filters,
+    revealAllowed,
+    revealed,
     pagination,
 }: Props) {
     const [search, setSearch] = useState(filters.search);
@@ -136,6 +143,21 @@ export default function RecordsIndex({
                 sort: params.sort ?? filters.sort,
                 page: params.page ?? pagination.page,
                 per_page: params.per_page ?? pagination.perPage,
+                ...(revealed ? { reveal: 'true' } : {}),
+            },
+            { preserveState: true, preserveScroll: true, replace: true },
+        );
+    };
+
+    const toggleReveal = () => {
+        router.get(
+            `/console/resources/${encodeURIComponent(resource.name)}/records`,
+            {
+                search,
+                sort: filters.sort,
+                page: pagination.page,
+                per_page: pagination.perPage,
+                ...(revealed ? {} : { reveal: 'true' }),
             },
             { preserveState: true, preserveScroll: true, replace: true },
         );
@@ -221,12 +243,19 @@ export default function RecordsIndex({
                     />
                 </SegmentedControl>
 
-                <FilterInput
-                    value={search}
-                    onChange={setSearch}
-                    placeholder="Search records..."
-                    className="w-full sm:w-64"
-                />
+                <div className="flex w-full flex-wrap items-center justify-end gap-2 sm:w-auto">
+                    {revealAllowed && (
+                        <ConsoleButton variant="secondary" size="sm" onClick={toggleReveal}>
+                            {revealed ? 'Hide secrets' : 'Reveal secrets'}
+                        </ConsoleButton>
+                    )}
+                    <FilterInput
+                        value={search}
+                        onChange={setSearch}
+                        placeholder="Search records..."
+                        className="w-full sm:w-64"
+                    />
+                </div>
             </div>
 
             {queryError && (
@@ -283,7 +312,7 @@ export default function RecordsIndex({
                                         <th className="py-2.5 pl-4 pr-3 font-medium">ID</th>
                                         {visibleColumns.map((column) => (
                                             <th key={column.name} className="py-2.5 pr-3 font-medium">
-                                                {column.sortable ? (
+                                                {column.sortable && !column.sensitive ? (
                                                     <button
                                                         type="button"
                                                         onClick={() => toggleSort(column.name)}
@@ -317,7 +346,7 @@ export default function RecordsIndex({
                                             key={record.id}
                                             onClick={() =>
                                                 router.visit(
-                                                    `/console/resources/${encodeURIComponent(resource.name)}/records/${record.id}`,
+                                                    `/console/resources/${encodeURIComponent(resource.name)}/records/${record.id}${revealed ? '?reveal=true' : ''}`,
                                                 )
                                             }
                                             className="cursor-pointer border-b border-line last:border-b-0 transition-colors hover:bg-surface-subtle/70"

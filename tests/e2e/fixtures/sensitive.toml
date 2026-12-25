@@ -1,0 +1,32 @@
+# Import on its own. Admin can create and read vaults, including the sensitive api_key.
+
+[[fields]]
+name = "title"
+type = "string"
+displayName = "Title"
+
+[[fields]]
+name = "api_key"
+type = "string"
+displayName = "API key"
+sensitive = true
+
+[[resources]]
+name = "vaults"
+enabled = true
+fields = [
+  { field = "title", required = true, sortable = true },
+  { field = "api_key" },
+]
+
+[[permissions]]
+resourceName = "vaults"
+role = "admin"
+action = "create"
+fields = ["title", "api_key"]
+
+[[permissions]]
+resourceName = "vaults"
+role = "admin"
+action = "read"
+fields = ["id", "title", "api_key", "created_at", "updated_at"]

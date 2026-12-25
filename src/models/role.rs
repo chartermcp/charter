@@ -67,6 +67,7 @@ impl Role {
         let fields = Value::Array(fields.into_iter().map(Value::String).collect());
         Permission::validate_payload(&fields, filters.as_ref(), checks.as_ref())
             .map_err(|error| laravel::Error::msg(error.to_string()))?;
+        Permission::refuse_sensitive_rules(resource, filters.as_ref(), checks.as_ref()).await?;
 
         create!(Permission {
             role_id: self.id,

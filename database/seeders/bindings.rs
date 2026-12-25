@@ -31,9 +31,10 @@ pub fn binding(field: &Field, siblings: &[String], rng: &mut Rng) -> Binding {
         _ => None,
     };
 
-    let unique = matches!(name, "slug" | "sku" | "email" | "reference");
-    let generated_from = (name == "slug" && siblings.iter().any(|sibling| sibling == "title") && rng.bool())
-        .then(|| json!({ "transform": "slug", "field": "title" }));
+    let unique = !field.sensitive && matches!(name, "slug" | "sku" | "email" | "reference");
+    let generated_from =
+        (!field.sensitive && name == "slug" && siblings.iter().any(|sibling| sibling == "title") && rng.bool())
+            .then(|| json!({ "transform": "slug", "field": "title" }));
     let identifying = matches!(
         name,
         "title" | "name" | "sku" | "full_name" | "email" | "subject" | "notes" | "reference"
@@ -41,8 +42,10 @@ pub fn binding(field: &Field, siblings: &[String], rng: &mut Rng) -> Binding {
 
     Binding {
         required: unique || rng.u8(..100) < 60,
-        sortable: matches!(kind, "string" | "number" | "datetime" | "enum" | "boolean") && rng.bool(),
-        searchable: identifying || (matches!(kind, "string" | "text") && rng.bool()),
+        sortable: !field.sensitive
+            && matches!(kind, "string" | "number" | "datetime" | "enum" | "boolean")
+            && rng.bool(),
+        searchable: !field.sensitive && (identifying || (matches!(kind, "string" | "text") && rng.bool())),
         unique,
         default_value: default_value.filter(|_| !unique),
         validations: (!rules.is_empty()).then_some(Value::Object(rules)),

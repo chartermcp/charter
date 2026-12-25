@@ -18,6 +18,8 @@ pub struct Field {
     pub content_type: Option<String>,
     pub enum_values: Option<Value>,
     pub relations: Option<Value>,
+    #[default]
+    pub sensitive: bool,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
     pub deleted_at: Option<Timestamp>,
@@ -103,6 +105,7 @@ impl FieldFactory {
             content_type: None,
             enum_values: None,
             relations: None,
+            sensitive: false,
             created_at: laravel::now(),
             updated_at: laravel::now(),
             deleted_at: None,

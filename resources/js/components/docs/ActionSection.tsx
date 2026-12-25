@@ -8,7 +8,15 @@ import { RequestAttributesTable, ReturnsTable } from './FieldList';
 import type { DocsAction, DocsParameter } from './types';
 
 function isFilter(name: string): boolean {
-    return name !== '_limit' && name !== '_offset' && name !== '_sort' && name !== 'fields';
+    return (
+        name !== '_limit' &&
+        name !== '_offset' &&
+        name !== '_sort' &&
+        name !== 'fields' &&
+        name !== 'reveal' &&
+        name !== 'reveal_sensitive' &&
+        name !== 'X-Reveal-Secrets'
+    );
 }
 
 function pathParameters(path: string): DocsParameter[] {
@@ -159,6 +167,9 @@ function ParameterList({ parameters }: { parameters: DocsParameter[] }) {
                         </code>
                         {parameter.schema && (
                             <span className="font-mono text-[11px] text-muted">{parameter.schema}</span>
+                        )}
+                        {parameter.in && parameter.in !== 'query' && (
+                            <span className="font-mono text-[11px] text-muted">{parameter.in}</span>
                         )}
                     </dt>
                     {parameter.description !== '' && (

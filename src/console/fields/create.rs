@@ -87,6 +87,8 @@ pub async fn create_field(
             None
         };
 
+        let sensitive = super::ask_sensitive(console, content_type.as_deref(), false).await?;
+
         let field_type = content_type.clone().unwrap_or_else(|| String::from("string"));
         let display_name = if display_name.is_empty() {
             None
@@ -113,6 +115,7 @@ pub async fn create_field(
                 "Description",
                 "Enum Values",
                 "Relations",
+                "Sensitive",
             ],
             [[
                 name.as_str(),
@@ -122,6 +125,7 @@ pub async fn create_field(
                 description.as_deref().unwrap_or(""),
                 enum_values_display.as_str(),
                 relations_display.as_str(),
+                super::yes_no(sensitive),
             ]],
         );
 
@@ -136,6 +140,7 @@ pub async fn create_field(
             description,
             enum_values,
             relations,
+            sensitive,
         })
         .await?;
 

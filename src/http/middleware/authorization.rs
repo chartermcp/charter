@@ -6,6 +6,7 @@ use crate::support::api::write::Mode;
 use crate::support::api::{ApiError, ApiErrors};
 use crate::support::authz::Action;
 use crate::support::registry::Registry;
+use crate::support::sensitive;
 use crate::support::tokens;
 
 /// Authenticates the caller, then checks role, action, fields, filters and body against the
@@ -78,7 +79,7 @@ async fn authorize(request: &mut Request) -> Result<Authorized, Failure> {
     let id = raw_id.as_deref().map(|raw| record_id(&resource, raw)).transpose()?;
     let grant = Grant::check(resource, action, caller, id.is_some())?;
 
-    let authorized = match (action, id) {
+    let mut authorized = match (action, id) {
         (Action::Read, None) => grant.list(request.uri().query())?,
         (Action::Read, Some(id)) => grant.show(id, request.uri().query())?,
         (Action::Delete, Some(id)) => grant.delete(id),
@@ -97,6 +98,11 @@ async fn authorize(request: &mut Request) -> Result<Authorized, Failure> {
                 .await?
         }
     };
+
+    if action == Action::Read {
+        let header = sensitive::requested(request.header("X-Reveal-Secrets"));
+        authorized.reveal = sensitive::reveal_allowed(authorized.reveal || header);
+    }
 
     Ok(authorized)
 }

@@ -31,6 +31,7 @@ export interface ConsoleSharedProps {
     adminRole: string;
     userRole: string;
     docsEnabled: boolean;
+    revealSecrets: boolean;
     resources: ResourceSummary[];
     counts: ConsoleCounts;
     license: ConsoleLicenseProps | null;
@@ -58,6 +59,7 @@ export interface FieldDto {
     contentType: string | null;
     enumValues: string[] | null;
     relations: RelationConfigDto | null;
+    sensitive: boolean;
     usedBy: string[];
     createdAt: string;
     updatedAt: string;
@@ -83,6 +85,7 @@ export interface BindingDto {
     sortable: boolean;
     searchable: boolean;
     unique: boolean;
+    sensitive: boolean;
     defaultValue: unknown;
     validations: Record<string, unknown> | null;
     generatedFrom: Record<string, unknown> | null;
@@ -168,4 +171,25 @@ export interface PaginationMeta {
     perPage: number;
     total: number;
     lastPage: number;
+}
+
+export const SENSITIVE_MASK = '••••••••';
+
+export interface RecordFieldMetaDto {
+    name: string;
+    fieldType: string;
+    displayName: string | null;
+    description: string | null;
+    required: boolean;
+    sortable: boolean;
+    searchable: boolean;
+    unique: boolean;
+    sensitive: boolean;
+    defaultValue: unknown;
+    enumValues: string[];
+    relationResource: string | null;
+    relationType: string | null;
+    writable: boolean;
+    section: string | null;
+    position: number | null;
 }

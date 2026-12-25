@@ -42,7 +42,9 @@ mod users;
 const REGISTRY_INSTRUCTIONS: &str = "\
 Manage a Charter registry. A resource is a data collection exposed by the API, a field is a typed \
 attribute, and a field is attached to a resource through a binding that holds its per-resource rules \
-(required, validations, default, and optional editor layout via section and position). A role is granted permissions: one action (create, read, update, \
+(required, validations, default, and optional editor layout via section and position). A field marked \
+sensitive stores encrypted values; unique, searchable and sortable are refused on sensitive fields, \
+and relation fields cannot be sensitive. A role is granted permissions: one action (create, read, update, \
 delete) on one resource, limited to named fields and optionally to rows that match filters. Users hold \
 roles. Records can be addressed by id or by name (users by email). Every write is recorded in the \
 ledger. Deleting a resource drops its data table, so confirm with the person you are helping first. \
@@ -52,7 +54,9 @@ actions to permissions_grant, and permissions and users to roles_create.";
 const RECORD_INSTRUCTIONS: &str = "\
 Read and write the records of Charter resources with list_records, get_record, create_record, \
 update_record and delete_record. Each tool only offers the resources your role may use it on, and \
-your role may further limit which fields you see or write and which records you can reach.";
+your role may further limit which fields you see or write and which records you can reach. Charter \
+masks sensitive fields unless you pass reveal: true on list_records or get_record. Reveal returns \
+plaintext only when CHARTER_REVEAL_SECRETS=true and your role may read the field.";
 
 const SERVER_ERROR: &str = "the tool failed because of a server error, which has been logged for the administrators";
 

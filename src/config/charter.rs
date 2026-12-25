@@ -63,6 +63,10 @@ pub struct Charter {
     #[env("CHARTER_DISABLE_CONSOLE", default = false)]
     pub disable_console: bool,
 
+    /// Allow reveal requests to return plaintext for sensitive fields.
+    #[env("CHARTER_REVEAL_SECRETS", default = false)]
+    pub reveal_secrets: bool,
+
     /// Absolute origin for the OpenAPI server URL and API catalog links.
     /// Falls back to the request origin when unset.
     #[env("CHARTER_BASE_URL")]

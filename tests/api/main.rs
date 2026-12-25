@@ -3,6 +3,7 @@ mod docs;
 mod openapi;
 mod queries;
 mod records;
+mod sensitive;
 mod support;
 mod tokens;
 

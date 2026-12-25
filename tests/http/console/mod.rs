@@ -5,6 +5,7 @@ mod profile;
 mod record_permissions;
 mod records;
 mod resources;
+mod sensitive;
 mod system;
 mod users_tokens;
 

@@ -11,6 +11,7 @@ struct Seed {
     description: &'static str,
     enum_values: Option<Value>,
     relations: Option<Value>,
+    sensitive: bool,
 }
 
 impl Seed {
@@ -27,7 +28,13 @@ impl Seed {
             description,
             enum_values: None,
             relations: None,
+            sensitive: false,
         }
+    }
+
+    fn sensitive(mut self) -> Self {
+        self.sensitive = true;
+        self
     }
 
     fn choice(name: &'static str, display_name: &'static str, description: &'static str, values: Value) -> Self {
@@ -97,7 +104,7 @@ pub async fn fields() -> laravel::Result<()> {
         // Customers
         Seed::new("full_name", "string", "Full name", "Customer's legal name"),
         Seed::new("email", "string", "Email", "Contact email address"),
-        Seed::new("phone", "string", "Phone", "Contact phone number"),
+        Seed::new("phone", "string", "Phone", "Contact phone number").sensitive(),
         Seed::new("website", "string", "Website", "Company website"),
         Seed::new("country_code", "string", "Country", "ISO 3166 alpha-2 code"),
         Seed::choice(
@@ -181,6 +188,7 @@ pub async fn fields() -> laravel::Result<()> {
             content_type: Some(seed.field_type.to_string()),
             enum_values: seed.enum_values,
             relations: seed.relations,
+            sensitive: seed.sensitive,
         })
         .await?;
     }

@@ -96,7 +96,7 @@ fn restrictions(role: &str, action: Action, fields: &[Field], rng: &mut Rng) -> 
 
 /// One to three filters on distinct fields, sometimes with the last two joined by `_or`.
 fn filters(fields: &[Field], owned_by_caller: bool, rng: &mut Rng) -> Option<Value> {
-    let mut candidates = fields.iter().collect::<Vec<_>>();
+    let mut candidates = fields.iter().filter(|field| !field.sensitive).collect::<Vec<_>>();
     rng.shuffle(&mut candidates);
 
     let wanted = rng.usize(1..=3);
@@ -137,7 +137,7 @@ fn filter(field: &Field, owned_by_caller: bool, rng: &mut Rng) -> Option<Value> 
 
 /// One or two checks on distinct fields that make sense to constrain on a write.
 fn checks(fields: &[Field], action: Action, rng: &mut Rng) -> Option<Value> {
-    let mut candidates = fields.iter().collect::<Vec<_>>();
+    let mut candidates = fields.iter().filter(|field| !field.sensitive).collect::<Vec<_>>();
     rng.shuffle(&mut candidates);
 
     let wanted = rng.usize(1..=2);

@@ -56,6 +56,7 @@ pub async fn view_field(
                 "Description",
                 "Enum Values",
                 "Relations",
+                "Sensitive",
                 "ID",
             ],
             [[
@@ -66,6 +67,7 @@ pub async fn view_field(
                 field.description.as_deref().unwrap_or(""),
                 enum_values.as_str(),
                 relations.as_str(),
+                yes_no(field.sensitive),
                 id.as_str(),
             ]],
         );

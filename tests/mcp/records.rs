@@ -449,3 +449,243 @@ async fn an_in_filter_keeps_a_comma_inside_a_value(app: Application) -> laravel:
 
     Ok(())
 }
+
+fn revealing() -> Application {
+    app::testing::configure()
+        .with_env("CHARTER_REVEAL_SECRETS", "true")
+        .create()
+}
+
+async fn vault(app: &Application) -> laravel::Result<(Resource, User)> {
+    let resource = Resource::factory()
+        .state(|resource, _| resource.name("vaults"))
+        .create()
+        .await?;
+    let title = Field::factory()
+        .state(|field, _| field.name("title").field_type("string"))
+        .create()
+        .await?;
+    let api_key = Field::factory()
+        .state(|field, _| field.name("api_key").field_type("string").sensitive(true))
+        .create()
+        .await?;
+
+    resource
+        .fields()
+        .attach((
+            &title,
+            joined!(ResourceField {
+                required: true,
+                sortable: true,
+                searchable: true,
+                unique: false,
+                default_value: None,
+                validations: None,
+                generated_from: None,
+                section: None,
+                position: None,
+            }),
+        ))
+        .await?;
+    resource
+        .fields()
+        .attach((
+            &api_key,
+            joined!(ResourceField {
+                required: false,
+                sortable: false,
+                searchable: false,
+                unique: false,
+                default_value: None,
+                validations: None,
+                generated_from: None,
+                section: None,
+                position: None,
+            }),
+        ))
+        .await?;
+
+    app.job(ProcessResource {
+        resource: resource.clone(),
+    })
+    .await
+    .assert_succeeded();
+
+    let (user, role) = user_with_role("vault-editor").await?;
+    grant(&role, &resource, Action::Read, &["title", "api_key"]).await?;
+    grant(&role, &resource, Action::Create, &["title", "api_key"]).await?;
+    grant(&role, &resource, Action::Update, &["title", "api_key"]).await?;
+
+    Ok((resource, user))
+}
+
+#[laravel::test]
+async fn default_record_reads_mask_sensitive_fields(app: Application) -> laravel::Result<()> {
+    // Arrange
+    let (_resource, user) = vault(&app).await?;
+    let client = connect_as(&user).await;
+    let id = create(
+        &client,
+        "vaults",
+        json!({ "title": "Prod", "api_key": "sk_live_secret" }),
+    )
+    .await;
+
+    // Act
+    let shown = client
+        .call("get_record", json!({ "resource": "vaults", "id": id }))
+        .await;
+    let listed = client.call("list_records", json!({ "resource": "vaults" })).await;
+
+    // Assert
+    assert_eq!(
+        shown.assert_ok()["data"]["attributes"]["api_key"],
+        app::support::sensitive::MASK
+    );
+    assert_eq!(
+        listed.assert_ok()["data"][0]["attributes"]["api_key"],
+        app::support::sensitive::MASK
+    );
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn reveal_is_ignored_when_charter_reveal_secrets_is_off(app: Application) -> laravel::Result<()> {
+    // Arrange
+    let (_resource, user) = vault(&app).await?;
+    let client = connect_as(&user).await;
+    let id = create(
+        &client,
+        "vaults",
+        json!({ "title": "Prod", "api_key": "sk_live_secret" }),
+    )
+    .await;
+
+    // Act
+    let shown = client
+        .call("get_record", json!({ "resource": "vaults", "id": id, "reveal": true }))
+        .await;
+    let listed = client
+        .call("list_records", json!({ "resource": "vaults", "reveal": true }))
+        .await;
+
+    // Assert
+    assert_eq!(
+        shown.assert_ok()["data"]["attributes"]["api_key"],
+        app::support::sensitive::MASK
+    );
+    assert_eq!(
+        listed.assert_ok()["data"][0]["attributes"]["api_key"],
+        app::support::sensitive::MASK
+    );
+
+    Ok(())
+}
+
+#[laravel::test(app = revealing)]
+async fn reveal_returns_plaintext_when_allowed(app: Application) -> laravel::Result<()> {
+    // Arrange
+    let (_resource, user) = vault(&app).await?;
+    let client = connect_as(&user).await;
+    let id = create(
+        &client,
+        "vaults",
+        json!({ "title": "Prod", "api_key": "sk_live_secret" }),
+    )
+    .await;
+
+    // Act
+    let masked = client
+        .call("get_record", json!({ "resource": "vaults", "id": id }))
+        .await;
+    let shown = client
+        .call("get_record", json!({ "resource": "vaults", "id": id, "reveal": true }))
+        .await;
+    let listed = client
+        .call("list_records", json!({ "resource": "vaults", "reveal": true }))
+        .await;
+
+    // Assert
+    assert_eq!(
+        masked.assert_ok()["data"]["attributes"]["api_key"],
+        app::support::sensitive::MASK
+    );
+    assert_eq!(shown.assert_ok()["data"]["attributes"]["api_key"], "sk_live_secret");
+    assert_eq!(listed.assert_ok()["data"][0]["attributes"]["api_key"], "sk_live_secret");
+
+    Ok(())
+}
+
+#[laravel::test(app = revealing)]
+async fn reveal_still_requires_field_read_permission(app: Application) -> laravel::Result<()> {
+    // Arrange
+    let (resource, _) = vault(&app).await?;
+    let writer = User::query().first_or_fail().await?;
+    let writer_client = connect_as(&writer).await;
+    let id = create(
+        &writer_client,
+        "vaults",
+        json!({ "title": "Prod", "api_key": "sk_live_secret" }),
+    )
+    .await;
+    let (reader, role) = user_with_role("vault-reader").await?;
+    grant(&role, &resource, Action::Read, &["title"]).await?;
+    let client = connect_as(&reader).await;
+
+    // Act
+    let shown = client
+        .call("get_record", json!({ "resource": "vaults", "id": id, "reveal": true }))
+        .await;
+
+    // Assert
+    let attributes = &shown.assert_ok()["data"]["attributes"];
+    assert_eq!(attributes["title"], "Prod");
+    assert!(attributes.get("api_key").is_none());
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn filters_and_sort_on_sensitive_fields_are_refused_except_null_checks(app: Application) -> laravel::Result<()> {
+    // Arrange
+    let (_resource, user) = vault(&app).await?;
+    let client = connect_as(&user).await;
+    create(
+        &client,
+        "vaults",
+        json!({ "title": "Prod", "api_key": "sk_live_secret" }),
+    )
+    .await;
+
+    // Act
+    let filtered = client
+        .call(
+            "list_records",
+            json!({ "resource": "vaults", "filter": { "api_key": "sk_live_secret" } }),
+        )
+        .await;
+    let sorted = client
+        .call("list_records", json!({ "resource": "vaults", "sort": "api_key" }))
+        .await;
+    let nulls = client
+        .call(
+            "list_records",
+            json!({ "resource": "vaults", "filter": { "api_key__is_null": true } }),
+        )
+        .await;
+    let present = client
+        .call(
+            "list_records",
+            json!({ "resource": "vaults", "filter": { "api_key__is_not_null": true } }),
+        )
+        .await;
+
+    // Assert
+    filtered.assert_error_contains("sensitive and cannot be filtered");
+    sorted.assert_error_contains("sensitive and cannot be sorted");
+    assert_eq!(nulls.assert_ok()["data"].as_array().expect("data").len(), 0);
+    assert_eq!(present.assert_ok()["data"].as_array().expect("data").len(), 1);
+
+    Ok(())
+}

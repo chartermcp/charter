@@ -104,6 +104,7 @@ fn check_field(field: &FieldEntry, known: &Known, errors: &mut Vec<String>) {
     }
 
     fields::check_enum_values(&field.field_type, field.enum_values.as_ref(), &at, errors);
+    fields::check_sensitive(&field.field_type, field.sensitive, &at, errors);
     fields::check_relations(
         &field.field_type,
         field.relations.as_ref(),
@@ -139,11 +140,18 @@ async fn check_resource(resource: &mut ResourceEntry, known: &Known, errors: &mu
         .iter()
         .map(|binding| binding.field.clone())
         .collect::<Vec<_>>();
+    let sensitive_siblings = resource
+        .fields
+        .iter()
+        .filter(|binding| known.fields.get(&binding.field).is_some_and(|field| field.sensitive))
+        .map(|binding| binding.field.clone())
+        .collect::<HashSet<_>>();
 
     for binding in &mut resource.fields {
         check_binding(
             binding,
             &siblings,
+            &sensitive_siblings,
             known,
             &format!("{at}.fields.{}", binding.field),
             errors,
@@ -155,6 +163,7 @@ async fn check_resource(resource: &mut ResourceEntry, known: &Known, errors: &mu
 async fn check_binding(
     binding: &mut BindingEntry,
     siblings: &[String],
+    sensitive_siblings: &HashSet<String>,
     known: &Known,
     at: &str,
     errors: &mut Vec<String>,
@@ -165,21 +174,25 @@ async fn check_binding(
     };
 
     let mut checked = Binding {
+        required: binding.required,
+        sortable: binding.sortable,
+        searchable: binding.searchable,
+        unique: binding.unique,
         validations: binding.validations.take(),
         default_value: binding.default_value.take(),
         generated_from: binding.generated_from.take(),
         section: binding.section.take(),
         position: binding.position,
-        ..Binding::default()
     };
 
     let bound = BoundField {
         name: &binding.field,
         field_type: &field.field_type,
         enum_values: field.enum_values.as_ref(),
+        sensitive: field.sensitive,
     };
 
-    fields::check_binding(&bound, &mut checked, siblings, at, errors).await;
+    fields::check_binding(&bound, &mut checked, siblings, sensitive_siblings, at, errors).await;
 
     binding.validations = checked.validations;
     binding.default_value = checked.default_value;
@@ -210,6 +223,8 @@ fn check_permission(permission: &PermissionEntry, known: &Known, errors: &mut Ve
         errors.push(format!("{at}: {error}"));
     }
 
+    refuse_sensitive_rules(permission, known, &at, errors);
+
     if permission
         .description
         .as_ref()
@@ -217,4 +232,63 @@ fn check_permission(permission: &PermissionEntry, known: &Known, errors: &mut Ve
     {
         errors.push(format!("{at}: description cannot exceed 500 characters"));
     }
+}
+
+fn refuse_sensitive_rules(permission: &PermissionEntry, known: &Known, at: &str, errors: &mut Vec<String>) {
+    let sensitive = known
+        .fields
+        .values()
+        .filter(|field| field.sensitive)
+        .map(|field| field.name.as_str())
+        .collect::<HashSet<_>>();
+
+    if sensitive.is_empty() {
+        return;
+    }
+
+    if let Some(filters) = &permission.filters
+        && let Ok(parsed) = crate::support::authz::parse_filters(filters)
+    {
+        for name in filter_fields(&parsed) {
+            if sensitive.contains(name.as_str()) {
+                errors.push(format!("{at}: filters cannot name sensitive field `{name}`"));
+            }
+        }
+    }
+
+    if let Some(checks) = &permission.checks
+        && let Ok(parsed) = crate::support::authz::parse_checks(checks)
+    {
+        for check in parsed {
+            let name = match check {
+                crate::support::authz::Check::Eq { field, .. } | crate::support::authz::Check::In { field, .. } => {
+                    field
+                }
+            };
+            if sensitive.contains(name.as_str()) {
+                errors.push(format!("{at}: checks cannot name sensitive field `{name}`"));
+            }
+        }
+    }
+}
+
+fn filter_fields(filters: &[crate::support::authz::Filter]) -> Vec<String> {
+    let mut names = Vec::new();
+
+    for filter in filters {
+        match filter {
+            crate::support::authz::Filter::And(children) | crate::support::authz::Filter::Or(children) => {
+                names.extend(filter_fields(children));
+            }
+            crate::support::authz::Filter::Compare { field, .. }
+            | crate::support::authz::Filter::In { field, .. }
+            | crate::support::authz::Filter::Nin { field, .. }
+            | crate::support::authz::Filter::InRef { field, .. }
+            | crate::support::authz::Filter::NinRef { field, .. }
+            | crate::support::authz::Filter::IsNull { field }
+            | crate::support::authz::Filter::IsNotNull { field } => names.push(field.clone()),
+        }
+    }
+
+    names
 }

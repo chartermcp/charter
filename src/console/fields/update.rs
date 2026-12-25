@@ -83,6 +83,8 @@ pub async fn update_field(
             None
         };
 
+        let sensitive = super::ask_sensitive(console, content_type.as_deref(), field.sensitive).await?;
+
         let field_type = content_type.clone().unwrap_or_else(|| String::from("string"));
         let id = field.id.to_string();
         let enum_values_display = enum_values.as_ref().map_or_default(std::string::ToString::to_string);
@@ -99,6 +101,7 @@ pub async fn update_field(
                 "Description",
                 "Enum Values",
                 "Relations",
+                "Sensitive",
                 "ID",
             ],
             [[
@@ -109,6 +112,7 @@ pub async fn update_field(
                 description.as_str(),
                 enum_values_display.as_str(),
                 relations_display.as_str(),
+                super::yes_no(sensitive),
                 id.as_str(),
             ]],
         );
@@ -127,6 +131,7 @@ pub async fn update_field(
                 description: Some(description),
                 enum_values,
                 relations,
+                sensitive,
             },
         )
         .await?;

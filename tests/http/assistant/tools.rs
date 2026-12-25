@@ -5,9 +5,12 @@ use app::ai::{AssistantAgent, Identity};
 use app::jobs::ProcessResource;
 use app::models::{Resource, Role, User};
 use app::support::authz::Action;
+use app::support::registry::Registry;
+use app::support::sensitive::{self, MASK};
 use laravel::ai::{Agent as _, ProviderTarget, Reply};
 use laravel::db;
 use laravel::testing::prelude::*;
+use serde_json::Value;
 
 use super::admin;
 
@@ -233,6 +236,152 @@ async fn the_local_operator_reads_what_the_admin_role_may_read(app: Application)
             .await
             .is_err()
     );
+
+    Ok(())
+}
+
+fn revealing() -> Application {
+    app::testing::configure()
+        .with_env("CHARTER_REVEAL_SECRETS", "true")
+        .create()
+}
+
+async fn vault(app: &Application) -> laravel::Result<Resource> {
+    let resource = resources::create(NewResource {
+        name: "vaults".to_string(),
+        enabled: true,
+        description: None,
+        read_only: false,
+        allow_anonymous_access: false,
+    })
+    .await?;
+
+    let title = fields::create(FieldInput {
+        name: "title".to_string(),
+        content_type: Some("string".to_string()),
+        ..FieldInput::default()
+    })
+    .await?;
+    fields::attach(&title, &resource, Binding::default()).await?;
+
+    let pin = fields::create(FieldInput {
+        name: "pin".to_string(),
+        content_type: Some("number".to_string()),
+        sensitive: true,
+        ..FieldInput::default()
+    })
+    .await?;
+    fields::attach(&pin, &resource, Binding::default()).await?;
+
+    app.job(ProcessResource {
+        resource: resource.clone(),
+    })
+    .await
+    .assert_succeeded();
+
+    Ok(resource)
+}
+
+async fn insert_vault(title: &str, pin: i64) -> laravel::Result<String> {
+    let snapshot = laravel::resolve::<Registry>().await?.snapshot().await?;
+    let resource = snapshot
+        .resource("vaults")
+        .ok_or_else(|| laravel::Error::msg("vaults missing"))?;
+    let mut attributes = json!({ "title": title, "pin": pin })
+        .as_object()
+        .cloned()
+        .ok_or_else(|| laravel::Error::msg("attributes"))?;
+    sensitive::encrypt_writes(&resource, &mut attributes)?;
+
+    let id = laravel::str::uuid7();
+    db::table("vaults")
+        .insert(db::values! {
+            id: id,
+            data: Value::Object(attributes),
+            created_at: laravel::now(),
+            updated_at: laravel::now(),
+        })
+        .await?;
+
+    Ok(id.to_string())
+}
+
+#[laravel::test]
+async fn assistant_reads_mask_sensitive_fields(app: Application) -> laravel::Result<()> {
+    // Arrange
+    let vaults = vault(&app).await?;
+    let operator = admin().await?;
+    let role = Role::find_live_by_name("admin")
+        .await?
+        .ok_or_else(|| laravel::Error::msg("admin role missing"))?;
+    role.give_permission_to(
+        &vaults,
+        Action::Read,
+        vec!["title".into(), "pin".into()],
+        None,
+        None,
+        None,
+    )
+    .await?;
+    let id = insert_vault("Prod", 1234).await?;
+    let agent = agent(operator).await?;
+
+    // Act
+    let listed = list_records(&agent, "vaults".into(), None, None, None, None, None).await?;
+    let shown = show_record(&agent, "vaults".into(), id, None).await?;
+    let description = describe_resource(&agent, "vaults".into()).await?;
+
+    // Assert
+    assert_eq!(listed["data"][0]["attributes"]["title"], "Prod");
+    assert_eq!(listed["data"][0]["attributes"]["pin"], MASK);
+    assert!(!listed.to_string().contains("1234"));
+    assert_eq!(shown["data"]["attributes"]["pin"], MASK);
+
+    let pin = description["fields"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|field| field["name"] == "pin")
+        .expect("pin");
+    assert_eq!(pin["sensitive"], true);
+    assert_eq!(description["sensitive_fields"], json!(["pin"]));
+    assert!(
+        description["reads"]
+            .as_str()
+            .is_some_and(|text| text.contains(MASK) && text.contains("never reveals")),
+        "{}",
+        description["reads"]
+    );
+
+    Ok(())
+}
+
+#[laravel::test(app = revealing)]
+async fn assistant_never_reveals_even_when_the_env_var_is_on(app: Application) -> laravel::Result<()> {
+    // Arrange
+    let vaults = vault(&app).await?;
+    let operator = admin().await?;
+    let role = Role::find_live_by_name("admin")
+        .await?
+        .ok_or_else(|| laravel::Error::msg("admin role missing"))?;
+    role.give_permission_to(
+        &vaults,
+        Action::Read,
+        vec!["title".into(), "pin".into()],
+        None,
+        None,
+        None,
+    )
+    .await?;
+    insert_vault("Prod", 1234).await?;
+    let agent = agent(operator).await?;
+
+    // Act
+    let listed = list_records(&agent, "vaults".into(), None, None, None, None, None).await?;
+
+    // Assert
+    assert_eq!(listed["data"][0]["attributes"]["pin"], MASK);
+    assert!(!listed.to_string().contains("1234"));
 
     Ok(())
 }

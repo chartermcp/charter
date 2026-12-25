@@ -176,19 +176,22 @@ The tool list depends on the caller's roles, so it is marked private and uncache
 | `limit` | 1 to 1000, default 100 |
 | `offset` | Default 0 |
 | `fields` | Only return these fields. Defaults to every field you may read |
+| `reveal` | Return plaintext for sensitive fields you may read. Charter ignores this unless `CHARTER_REVEAL_SECRETS=true`. Defaults to false |
 
 Operators: `eq`, `neq`, `gt`, `gte`, `lt`, `lte`, `in`, `nin`, `is_null`, `is_not_null`, `like`, `ilike`, `contains`, `starts_with`, `ends_with`. `in` and `nin` take a list. `is_null` and `is_not_null` take `true`.
 
 The result holds a page of records under `data` and the total under `meta`. Sorting, paging and projection have their own arguments, so `fields`, `include`, `_sort`, `_limit` and `_offset` are refused as filter keys.
 
+A stored sensitive field comes back as `"••••••••"`. An empty field comes back as `null`. Charter refuses sort and every filter except `is_null` and `is_not_null` on a sensitive field.
+
 ### `get_record`, `create_record`, `update_record`, `delete_record`
 
-- `get_record` takes `resource`, `id` and optional `fields`.
+- `get_record` takes `resource`, `id`, optional `fields`, and optional `reveal`.
 - `create_record` takes `resource` and `attributes` (field values keyed by field name). Fields left out get their defaults.
 - `update_record` takes `resource`, `id` and `attributes`. It is a partial update: fields left out keep their values.
 - `delete_record` takes `resource` and `id`. It soft-deletes the record, so the record disappears from reads, and the caller's delete row filters still apply. It is marked destructive for clients that ask for confirmation.
 
-A record outside the caller's row filters behaves as if it doesn't exist (`No posts record matched that id`). Reading or writing a field the role doesn't allow is refused with the field named.
+A record outside the caller's row filters behaves as if it doesn't exist (`No posts record matched that id`). Reading or writing a field the role doesn't allow is refused with the field named. Writing `"••••••••"` to a sensitive field is refused. `reveal: true` returns plaintext only when the caller can read the field and `CHARTER_REVEAL_SECRETS=true`.
 
 > [!INFO]
 > Claim-scoped filters, such as "rows you own", work over HTTP because every call carries the token's user id.
@@ -207,8 +210,8 @@ Offered on stdio, and over HTTP to holders of the admin role. They call the same
 
 Pass the pieces you already know on the create and grant tools, instead of one call per step:
 
-- `resources_create` takes `fields`. Each item is a field (`name`, `content_type`, `display_name`, `description`, `enum_values`, `relation`) plus its binding rules (`required`, `sortable`, `searchable`, `unique`, `default_value`, `validations`, `generated_from`). A new name is created and attached. An existing field is attached when `content_type`, `enum_values` and `relation` agree with it; `display_name` and `description` stay as they are. Duplicate names are refused. The result includes the resource and its fields, same as `resources_view`.
-- `fields_create` takes `resource` and `binding` to attach the new field in that call. `binding` without `resource` is refused. `fields_attach` attaches a field that already exists.
+- `resources_create` takes `fields`. Each item is a field (`name`, `content_type`, `display_name`, `description`, `enum_values`, `relation`, `sensitive`) plus its binding rules (`required`, `sortable`, `searchable`, `unique`, `default_value`, `validations`, `generated_from`). A new name is created and attached. An existing field is attached when `content_type`, `enum_values` and `relation` agree with it; `display_name` and `description` stay as they are. Duplicate names are refused. The result includes the resource and its fields, same as `resources_view`.
+- `fields_create` takes `resource` and `binding` to attach the new field in that call. `binding` without `resource` is refused. `fields_attach` attaches a field that already exists. `fields_create` and `fields_update` accept `sensitive`. Relation fields cannot be sensitive. Charter refuses unique, searchable, sortable, and `generated_from` on a sensitive field.
 - `permissions_grant` takes `action` as one action (`"read"`) or a list (`["create", "read", "update", "delete"]`). A list grants each action with the same fields, filters, checks and description. One action returns `permission`. A list returns `permissions`. An empty list or a repeated action is refused before anything is granted.
 - `roles_create` takes `permissions` (each like `permissions_grant`, without `role`) and `users` (ids or emails). Both are resolved before the role is written. The result includes `permissions` and `assignments` when those arguments were sent.
 - `roles_assign` and `roles_revoke` take `user` as one id or email, or a list. One user returns a message. A list returns `assignments` or `revocations`, naming who changed and who already had, or lacked, the role.
@@ -231,6 +234,7 @@ Pass the pieces you already know on the create and grant tools, instead of one c
 | `CHARTER_TOKEN_KEY` | derived from `APP_KEY` | 32-byte hex key that signs access tokens |
 | `CHARTER_REGISTRY_TTL` | `30` | How long a process trusts its snapshot of resources, fields and permissions |
 | `CHARTER_AUTO_MIGRATE` | `true` | Run pending migrations on boot, including for `mcp:stdio` |
+| `CHARTER_REVEAL_SECRETS` | `false` | Allow `reveal: true` to return plaintext for sensitive fields. When false or unset, Charter ignores reveal and keeps the mask |
 | `CHARTER_LICENSE` | unset | Opaque license token generated like `APP_KEY`. Required on public hosts; private and local hosts may omit it. Charter keeps serving when unlicensed and warns in logs and the console |
 | `CHARTER_LICENSE_VERIFY_URL` | `https://chartermcp.com/api/licenses/verify` | Supporting-site endpoint that reports whether `CHARTER_LICENSE` is valid for the current host |
 

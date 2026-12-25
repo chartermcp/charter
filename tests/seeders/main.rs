@@ -1,10 +1,13 @@
 use app::models::{AccessToken, Field, LedgerEntry, Permission, Resource, Role, User};
 use app::seeders;
 use app::support::authz::{Action, grants_all_fields, resolve_for_user};
+use app::support::registry::Registry;
+use app::support::sensitive::{self, MASK};
 use laravel::hash;
 use laravel::model::create;
 use laravel::testing::prelude::*;
 use laravel::time::ToSpan;
+use serde_json::Value;
 
 #[laravel::test]
 async fn the_roles_seeder_creates_each_role_once(app: Application) -> laravel::Result<()> {
@@ -37,6 +40,11 @@ async fn the_fields_seeder_creates_each_field_once(app: Application) -> laravel:
     assert_eq!(author.field_type, "relation");
     assert!(author.relations.is_some());
 
+    let phone = Field::find_live_by_name_or_fail("phone").await?;
+    assert!(phone.sensitive);
+    let email = Field::find_live_by_name_or_fail("email").await?;
+    assert!(!email.sensitive);
+
     Ok(())
 }
 
@@ -66,6 +74,8 @@ async fn the_resources_seeder_binds_eight_fields_with_valid_rules_to_each_resour
             assert!(field.join.searchable, "{}.{name} should be searchable", resource.name);
         }
     }
+
+    assert_phone_binding().await?;
 
     Ok(())
 }
@@ -154,6 +164,9 @@ async fn the_permissions_seeder_grants_each_role_its_actions(app: Application) -
     assert!(grants_all_fields(&fields));
     assert!(permission.filters.is_none());
 
+    assert_admin_reads_customer_phone().await?;
+    assert_customer_permissions_skip_phone().await?;
+
     let viewer_read = Permission::find_for(viewer.id, articles.id, Action::Read)
         .await?
         .unwrap();
@@ -186,6 +199,7 @@ async fn the_records_seeder_fills_each_resource_with_owned_and_orphaned_records(
     }
 
     assert_number_fields().await?;
+    assert_encrypted_customer_phones().await?;
 
     let owner = user.id.to_string();
     let authors = laravel::db::table("articles")
@@ -318,6 +332,8 @@ async fn the_database_seeder_fills_the_console_with_a_ninety_day_history(app: Ap
     assert_recent("_tokens", "created_at").await?;
     assert_recent("_ledger_entries", "occurred_at").await?;
     assert_number_fields().await?;
+    assert_encrypted_customer_phones().await?;
+    assert_admin_reads_customer_phone().await?;
 
     let showcase = laravel::db::default_connection()?
         .query("SELECT count(*) AS n FROM products WHERE data->>'sku' = 'ELC-1080'")
@@ -402,4 +418,117 @@ struct CountRow {
 
 fn is_system_column(name: &str) -> bool {
     matches!(name, "id" | "created_at" | "updated_at")
+}
+
+async fn assert_phone_binding() -> laravel::Result<()> {
+    let customers = Resource::find_live_by_name_or_fail("customers").await?;
+    let bound = customers.fields().joined().get().await?;
+    let phone = bound
+        .iter()
+        .find(|field| field.model.name == "phone")
+        .expect("customers.phone should be bound");
+
+    assert!(phone.model.sensitive);
+    assert!(!phone.join.unique, "customers.phone should not be unique");
+    assert!(!phone.join.searchable, "customers.phone should not be searchable");
+    assert!(!phone.join.sortable, "customers.phone should not be sortable");
+    assert!(
+        phone.join.generated_from.is_none(),
+        "customers.phone should not be generated"
+    );
+
+    Ok(())
+}
+
+async fn assert_encrypted_customer_phones() -> laravel::Result<()> {
+    let snapshot = laravel::resolve::<Registry>().await?.snapshot().await?;
+    let resource = snapshot
+        .resource("customers")
+        .ok_or_else(|| laravel::Error::msg("customers was not seeded"))?;
+    let rows = laravel::db::table("customers").pluck::<Value>("data").await?;
+    let mut stored_phones = 0;
+
+    for mut data in rows {
+        let attributes = data
+            .as_object_mut()
+            .ok_or_else(|| laravel::Error::msg("customer data is not an object"))?;
+
+        if let Some(email) = attributes.get("email") {
+            let email = email.as_str().expect("email stays plaintext");
+            assert!(email.contains('@'), "email should stay plaintext, got {email}");
+        }
+
+        match attributes.get("phone") {
+            None => continue,
+            Some(stored) if stored.is_null() => continue,
+            Some(stored) => {
+                let ciphertext = stored.as_str().expect("phone is stored as ciphertext");
+                assert_ne!(ciphertext, MASK);
+                assert!(
+                    !ciphertext.starts_with("+1 "),
+                    "customer phone should be ciphertext, got {ciphertext}"
+                );
+            }
+        }
+        stored_phones += 1;
+
+        sensitive::decrypt_attributes(&resource, attributes)?;
+        let plaintext = attributes
+            .get("phone")
+            .and_then(Value::as_str)
+            .expect("decrypted phone");
+        assert!(
+            plaintext.starts_with("+1 555"),
+            "decrypted phone should be the seeded sample, got {plaintext}"
+        );
+    }
+
+    assert!(stored_phones > 0, "no customer phones were seeded");
+
+    Ok(())
+}
+
+async fn assert_admin_reads_customer_phone() -> laravel::Result<()> {
+    let customers = Resource::find_live_by_name_or_fail("customers").await?;
+    let admin = Role::find_live_by_name("admin")
+        .await?
+        .ok_or_else(|| laravel::Error::msg("admin role was not seeded"))?;
+    let permission = Permission::find_for(admin.id, customers.id, Action::Read)
+        .await?
+        .ok_or_else(|| laravel::Error::msg("admin cannot read customers"))?;
+    let fields = permission
+        .field_names()
+        .map_err(|error| laravel::Error::msg(error.to_string()))?;
+
+    assert!(
+        grants_all_fields(&fields) || fields.iter().any(|name| name == "phone"),
+        "admin should read customers.phone"
+    );
+
+    Ok(())
+}
+
+async fn assert_customer_permissions_skip_phone() -> laravel::Result<()> {
+    let customers = Resource::find_live_by_name_or_fail("customers").await?;
+
+    for permission in Permission::query()
+        .filter(Permission::resource_id.eq(customers.id))
+        .get()
+        .await?
+    {
+        if let Some(filters) = &permission.filters {
+            assert!(
+                !filters.to_string().contains("\"phone\""),
+                "permission filters cannot name sensitive field phone"
+            );
+        }
+        if let Some(checks) = &permission.checks {
+            assert!(
+                !checks.to_string().contains("\"phone\""),
+                "permission checks cannot name sensitive field phone"
+            );
+        }
+    }
+
+    Ok(())
 }

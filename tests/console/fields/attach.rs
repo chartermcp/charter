@@ -164,3 +164,41 @@ async fn declining_attach_leaves_the_database_unchanged(app: Application) -> lar
 
     Ok(())
 }
+
+#[laravel::test]
+async fn attaching_a_sensitive_field_skips_unique_search_and_sort(app: Application) -> laravel::Result<()> {
+    let resource = Resource::factory()
+        .state(|resource, _| resource.name("vaults"))
+        .create()
+        .await?;
+    let field = Field::factory()
+        .state(|field, _| {
+            field
+                .name("api_key")
+                .field_type("string")
+                .content_type("string")
+                .sensitive(true)
+        })
+        .create()
+        .await?;
+
+    app.command(&format!("fields:attach {} {}", field.id, resource.id))
+        .expects_confirmation("Required on create?", false)
+        .expects_multiselect("Validation rules (optional)", Vec::<&str>::new())
+        .expects_question("Default value (optional)", "")
+        .expects_confirmation(
+            format!("Attach field `{}` to resource `{}`?", field.name, resource.name),
+            true,
+        )
+        .await
+        .assert_successful()
+        .assert_error_output_contains("attached to resource");
+
+    let bound = resource.fields().joined().find_or_fail(field.id).await?;
+
+    assert!(!bound.join.sortable);
+    assert!(!bound.join.searchable);
+    assert!(!bound.join.unique);
+
+    Ok(())
+}

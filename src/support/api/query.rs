@@ -205,6 +205,7 @@ pub struct ListQuery {
     pub limit: i64,
     pub offset: i64,
     pub fields: Vec<String>,
+    pub reveal: bool,
 }
 
 /// The attributes a response carries: the `fields` parameter narrowed to what the caller may read.
@@ -281,16 +282,23 @@ impl ListQuery {
             limit: DEFAULT_LIMIT,
             offset: 0,
             fields: Vec::new(),
+            reveal: false,
         };
         let mut fields = None;
         let mut too_many = false;
 
         for (key, value) in params {
             match (key.as_str(), value.text()) {
-                ("fields" | "include" | "_limit" | "_offset" | "_sort", None) => errors.push(
-                    ApiError::invalid_query_param(&key, format!("`{key}` takes a single value")),
-                ),
+                ("fields" | "include" | "_limit" | "_offset" | "_sort" | "reveal" | "reveal_sensitive", None) => {
+                    errors.push(ApiError::invalid_query_param(
+                        &key,
+                        format!("`{key}` takes a single value"),
+                    ));
+                }
                 ("fields", Some(text)) => fields = Some(text.to_owned()),
+                ("reveal" | "reveal_sensitive", Some(text)) => {
+                    list.reveal |= crate::support::sensitive::requested(Some(text));
+                }
                 ("include", Some(_)) => errors.push(ApiError::invalid_query_param(
                     "include",
                     "`include` is not supported yet",
@@ -353,6 +361,13 @@ fn parse_sort(raw: &str, resource: &ResourceDef, readable: &[String]) -> Result<
 
     let field = readable_field(name, "_sort", resource, readable)?;
 
+    if field.sensitive {
+        return Err(ApiError::field_not_sortable(
+            "_sort",
+            format!("field `{name}` is sensitive and cannot be sorted"),
+        ));
+    }
+
     if !field.sortable {
         return Err(ApiError::field_not_sortable(
             "_sort",
@@ -399,6 +414,19 @@ fn parse_filter(key: &str, raw: &Param, resource: &ResourceDef, readable: &[Stri
         Some(column) => Column::System(column),
         None => Column::Field(Arc::clone(readable_field(name, key, resource, readable)?)),
     };
+
+    if let Column::Field(field) = &column
+        && field.sensitive
+        && !matches!(op, Op::IsNull | Op::IsNotNull)
+    {
+        return Err(ApiError::invalid_query_param(
+            key,
+            format!(
+                "field `{}` is sensitive and cannot be filtered except with is_null or is_not_null",
+                field.name
+            ),
+        ));
+    }
 
     check_operator(&column, op, key)?;
 
