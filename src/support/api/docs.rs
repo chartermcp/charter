@@ -11,6 +11,7 @@ use super::openapi::{self, Names};
 use super::query;
 use crate::config::charter::Charter;
 use crate::support::registry::{FieldDef, FieldKind, Registry, ResourceDef};
+use crate::support::sensitive::MASK;
 
 const JSON_API: &str = "application/vnd.api+json";
 const JSON: &str = "application/json";
@@ -285,6 +286,7 @@ struct DocsField {
     #[serde(rename = "type")]
     kind: String,
     required: bool,
+    sensitive: bool,
     description: Option<String>,
 }
 
@@ -318,6 +320,8 @@ struct DocsParameter {
     description: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     schema: Option<String>,
+    #[serde(rename = "in", skip_serializing_if = "Option::is_none")]
+    location: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -771,10 +775,10 @@ fn resource_actions(resource: &ResourceDef, names: &Names, base: &str) -> Vec<Do
             path: &item,
             summary: format!("Get {phrase}"),
             description: format!(
-                "Returns one {}. The record id is the `{{id}}` path segment. `fields` is the only accepted query parameter.",
-                names.label_singular
+                "{} The record id is the `{{id}}` path segment.",
+                openapi::get_description(resource, &names.label_singular)
             ),
-            parameters: parameters([openapi::fields_parameter(resource)]),
+            parameters: parameters(openapi::get_parameters(resource)),
             body: None,
             status: 200,
             response_body: Some(single_document(resource, true, AttributeSet::Response)),
@@ -1088,18 +1092,21 @@ fn token_object() -> SectionObject {
                 name: "access_token".to_string(),
                 kind: "string".to_string(),
                 required: true,
+                sensitive: false,
                 description: Some("The bearer credential.".to_string()),
             },
             DocsField {
                 name: "token_type".to_string(),
                 kind: "string".to_string(),
                 required: true,
+                sensitive: false,
                 description: Some("Always `Bearer`.".to_string()),
             },
             DocsField {
                 name: "expires_at".to_string(),
                 kind: "datetime".to_string(),
                 required: true,
+                sensitive: false,
                 description: Some("When the token stops being accepted.".to_string()),
             },
         ],
@@ -1125,48 +1132,56 @@ fn user_object() -> SectionObject {
                 name: "id".to_string(),
                 kind: "uuid".to_string(),
                 required: true,
+                sensitive: false,
                 description: Some("User id.".to_string()),
             },
             DocsField {
                 name: "name".to_string(),
                 kind: "string".to_string(),
                 required: true,
+                sensitive: false,
                 description: Some("Display name.".to_string()),
             },
             DocsField {
                 name: "email".to_string(),
                 kind: "string".to_string(),
                 required: true,
+                sensitive: false,
                 description: Some("Email address.".to_string()),
             },
             DocsField {
                 name: "email_verified_at".to_string(),
                 kind: "datetime | null".to_string(),
                 required: false,
+                sensitive: false,
                 description: Some("When the email was verified.".to_string()),
             },
             DocsField {
                 name: "provider".to_string(),
                 kind: "string | null".to_string(),
                 required: false,
+                sensitive: false,
                 description: Some("SSO provider, or null for a password account.".to_string()),
             },
             DocsField {
                 name: "created_at".to_string(),
                 kind: "datetime".to_string(),
                 required: true,
+                sensitive: false,
                 description: Some("When the account was created.".to_string()),
             },
             DocsField {
                 name: "updated_at".to_string(),
                 kind: "datetime".to_string(),
                 required: true,
+                sensitive: false,
                 description: Some("When the account was last updated.".to_string()),
             },
             DocsField {
                 name: "roles".to_string(),
                 kind: "array of { id, name }".to_string(),
                 required: true,
+                sensitive: false,
                 description: Some("Assigned roles. Each item has `id` and `name`.".to_string()),
             },
         ],
@@ -1260,6 +1275,13 @@ fn write_request_attributes(_resource: &ResourceDef, fields: &[DocsField], patch
             let mut field = field.clone();
             if patch {
                 field.required = false;
+            }
+            if field.sensitive {
+                let note = format!("Send the plaintext value. Charter refuses `{MASK}`.");
+                field.description = Some(match field.description {
+                    Some(description) => format!("{description}\n{note}"),
+                    None => note,
+                });
             }
             field
         })
@@ -1399,6 +1421,7 @@ fn parameters(values: impl IntoIterator<Item = Value>) -> Vec<DocsParameter> {
                     .unwrap_or("")
                     .to_string(),
                 schema,
+                location: value.get("in").and_then(Value::as_str).map(str::to_string),
             }
         })
         .collect()
@@ -1488,19 +1511,19 @@ fn attributes_of(resource: &ResourceDef, set: AttributeSet) -> Map<String, Value
                 .find(|field| field.required)
                 .or_else(|| resource.fields.first())
             {
-                attributes.insert(field.name.clone(), field_example(field));
+                attributes.insert(field.name.clone(), write_example(field));
             }
         }
         AttributeSet::Write => {
             for field in &resource.fields {
                 if field.required || field.default_value.is_some() {
-                    attributes.insert(field.name.clone(), stored_value(field));
+                    attributes.insert(field.name.clone(), write_example(field));
                 }
             }
         }
         AttributeSet::Response => {
             for field in &resource.fields {
-                attributes.insert(field.name.clone(), stored_value(field));
+                attributes.insert(field.name.clone(), response_example(field));
             }
             attributes.insert("created_at".into(), json!(openapi::EXAMPLE_TIMESTAMP));
             attributes.insert("updated_at".into(), json!(openapi::EXAMPLE_TIMESTAMP));
@@ -1510,12 +1533,19 @@ fn attributes_of(resource: &ResourceDef, set: AttributeSet) -> Map<String, Value
     attributes
 }
 
-fn stored_value(field: &FieldDef) -> Value {
-    field.default_value.clone().unwrap_or_else(|| field_example(field))
+fn write_example(field: &FieldDef) -> Value {
+    field
+        .default_value
+        .clone()
+        .unwrap_or_else(|| openapi::attribute_example(field))
 }
 
-fn field_example(field: &FieldDef) -> Value {
-    openapi::attribute_example(field)
+fn response_example(field: &FieldDef) -> Value {
+    if field.sensitive {
+        json!(MASK)
+    } else {
+        write_example(field)
+    }
 }
 
 fn field_page(field: &FieldDef) -> DocsField {
@@ -1523,7 +1553,16 @@ fn field_page(field: &FieldDef) -> DocsField {
         name: field.name.clone(),
         kind: field.kind.as_str().to_string(),
         required: field.required,
+        sensitive: field.sensitive,
         description: field_docs(field),
+    }
+}
+
+fn read_kind(field: &DocsField) -> String {
+    if field.sensitive {
+        format!("\"{MASK}\" | {} | null", field.kind)
+    } else {
+        field.kind.clone()
     }
 }
 
@@ -1542,7 +1581,7 @@ fn return_rows(resource: &ResourceDef, fields: &[DocsField]) -> Vec<ReturnRow> {
     for field in fields {
         rows.push(ReturnRow {
             attribute: format!("attributes.{}", field.name),
-            kind: field.kind.clone(),
+            kind: read_kind(field),
             required: field.required,
         });
     }
@@ -1585,6 +1624,7 @@ fn error_field(name: &str, kind: &str, required: bool, description: &str) -> Doc
         name: name.to_string(),
         kind: kind.to_string(),
         required,
+        sensitive: false,
         description: Some(description.to_string()),
     }
 }

@@ -2,6 +2,7 @@ use laravel::console::{Console, command};
 
 use crate::models::Field;
 
+use super::yes_no;
 use crate::console::error;
 
 /// List fields.
@@ -24,6 +25,7 @@ pub async fn list_fields(#[arg(long)] json: bool, console: &mut Console) -> lara
                 "Content Type",
                 "Display Name",
                 "Description",
+                "Sensitive",
                 "ID",
             ],
             fields.into_iter().map(|field| {
@@ -33,6 +35,7 @@ pub async fn list_fields(#[arg(long)] json: bool, console: &mut Console) -> lara
                     field.content_type.unwrap_or_default(),
                     field.display_name.unwrap_or_default(),
                     field.description.unwrap_or_default(),
+                    yes_no(field.sensitive).to_string(),
                     field.id.to_string(),
                 ]
             }),

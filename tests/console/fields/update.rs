@@ -1,8 +1,9 @@
 use app::events::FieldUpdated;
-use app::models::Field;
+use app::models::{Field, Resource};
 use laravel::event;
 use laravel::str::Uuid;
 use laravel::testing::prelude::*;
+use serde_json::json;
 
 #[laravel::test]
 async fn updating_a_field_by_id_persists_changes_and_dispatches_an_event(app: Application) -> laravel::Result<()> {
@@ -25,6 +26,7 @@ async fn updating_a_field_by_id_persists_changes_and_dispatches_an_event(app: Ap
         .expects_choice("Content type (optional)", Some("text"))
         .expects_question("Display name", "Headline")
         .expects_question("Description of the field", "New description")
+        .expects_confirmation("Should the field be sensitive?", false)
         .expects_confirmation("Should the field be updated?", true)
         .await
         .assert_successful()
@@ -62,6 +64,7 @@ async fn updating_a_field_via_prompt_persists_changes(app: Application) -> larav
         .expects_choice("Content type (optional)", Some("string"))
         .expects_question("Display name", "Post Title")
         .expects_question("Description of the field", "Updated")
+        .expects_confirmation("Should the field be sensitive?", false)
         .expects_confirmation("Should the field be updated?", true)
         .await
         .assert_successful()
@@ -98,6 +101,7 @@ async fn declining_update_leaves_the_field_unchanged(app: Application) -> larave
         .expects_choice("Content type (optional)", Some("text"))
         .expects_question("Display name", "Changed")
         .expects_question("Description of the field", "Changed")
+        .expects_confirmation("Should the field be sensitive?", false)
         .expects_confirmation("Should the field be updated?", false)
         .await
         .assert_successful()
@@ -143,6 +147,78 @@ async fn updating_an_unknown_id_fails(app: Application) -> laravel::Result<()> {
     // Assert
     result.assert_failed();
     events.assert_nothing_dispatched();
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn updating_a_field_can_mark_it_sensitive(app: Application) -> laravel::Result<()> {
+    // Arrange
+    let field = Field::factory()
+        .state(|field, _| field.name("api_key").display_name("API key").content_type("string"))
+        .create()
+        .await?;
+
+    // Act
+    app.command(&format!("fields:update {}", field.id))
+        .expects_question("Name of the field", "api_key")
+        .expects_choice("Content type (optional)", Some("string"))
+        .expects_question("Display name", "API key")
+        .expects_question("Description of the field", "")
+        .expects_confirmation("Should the field be sensitive?", true)
+        .expects_confirmation("Should the field be updated?", true)
+        .await
+        .assert_successful()
+        .assert_error_output_contains("Field updated successfully.");
+
+    // Assert
+    let field = Field::find_or_fail(field.id).await?;
+    assert!(field.sensitive);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn updating_a_relation_field_skips_the_sensitive_prompt(app: Application) -> laravel::Result<()> {
+    // Arrange
+    let resource = Resource::factory()
+        .state(|resource, _| resource.name("posts"))
+        .create()
+        .await?;
+    let field = Field::factory()
+        .state(|field, _| {
+            field
+                .name("owner")
+                .field_type("relation")
+                .content_type("relation")
+                .relations(Some(json!({
+                    "resource": "posts",
+                    "type": "many-to-one",
+                    "onDelete": "cascade"
+                })))
+        })
+        .create()
+        .await?;
+    let label = format!("{} - {}", resource.name, resource.id);
+
+    // Act
+    app.command(&format!("fields:update {}", field.id))
+        .expects_question("Name of the field", "owner")
+        .expects_choice("Content type (optional)", Some("relation"))
+        .expects_question("Display name", "owner")
+        .expects_question("Description of the field", "")
+        .expects_question("Target resource", &label)
+        .expects_choice("Relation type", "many-to-one")
+        .expects_question("Include alias (optional)", "")
+        .expects_choice("onDelete", "cascade")
+        .expects_confirmation("Should the field be updated?", true)
+        .await
+        .assert_successful()
+        .assert_error_output_contains("Field updated successfully.");
+
+    // Assert
+    let field = Field::find_or_fail(field.id).await?;
+    assert!(!field.sensitive);
 
     Ok(())
 }

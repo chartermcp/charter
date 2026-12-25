@@ -48,6 +48,7 @@ struct SharedConsole {
     admin_role: String,
     user_role: String,
     docs_enabled: bool,
+    reveal_secrets: bool,
     resources: Vec<SharedConsoleResource>,
     counts: SharedConsoleCounts,
     license: SharedLicense,
@@ -130,6 +131,7 @@ async fn load_console_props(charter: &crate::config::charter::Charter, host: &st
         admin_role: charter.admin_role.clone(),
         user_role: charter.admin_role.clone(),
         docs_enabled: !charter.disable_docs,
+        reveal_secrets: charter.reveal_secrets,
         counts: SharedConsoleCounts {
             resources: resources.len(),
             roles: roles_count,

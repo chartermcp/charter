@@ -236,6 +236,7 @@ pub struct FieldDef {
     pub sortable: bool,
     pub searchable: bool,
     pub unique: bool,
+    pub sensitive: bool,
     pub default_value: Option<Value>,
     pub validations: Map<String, Value>,
     pub section: Option<String>,
@@ -366,6 +367,7 @@ struct BoundFieldRow {
     sortable: bool,
     searchable: bool,
     unique: bool,
+    sensitive: bool,
     #[db(json)]
     default_value: Option<Value>,
     #[db(json)]
@@ -404,6 +406,7 @@ impl BoundFieldRow {
             sortable: self.sortable,
             searchable: self.searchable,
             unique: self.unique,
+            sensitive: self.sensitive,
             default_value: self.default_value.filter(|value| !value.is_null()),
             validations: match self.validations {
                 Some(Value::Object(rules)) => rules,
@@ -424,7 +427,7 @@ async fn load() -> laravel::Result<Snapshot> {
         db::query!(
             "SELECT rf.resource_id, f.name, f.field_type, f.display_name, f.description, \
              f.enum_values, f.relations, \
-             rf.required, rf.sortable, rf.searchable, rf.\"unique\", rf.default_value, rf.validations, \
+             rf.required, rf.sortable, rf.searchable, rf.\"unique\", f.sensitive, rf.default_value, rf.validations, \
              rf.section, rf.position \
              FROM _resource_field rf JOIN _fields f ON f.id = rf.field_id \
              WHERE f.deleted_at IS NULL ORDER BY rf.position ASC NULLS LAST, f.name ASC"

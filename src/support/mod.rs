@@ -7,4 +7,5 @@ pub mod ledger;
 pub mod license;
 pub mod names;
 pub mod registry;
+pub mod sensitive;
 pub mod tokens;

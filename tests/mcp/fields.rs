@@ -476,3 +476,127 @@ async fn binding_layout_section_and_position_round_trip_through_mcp(_app: Applic
 
     Ok(())
 }
+
+#[laravel::test]
+async fn creating_and_updating_a_field_can_set_sensitive(_app: Application) -> laravel::Result<()> {
+    // Arrange
+    let client = connect().await;
+
+    // Act
+    let created = client
+        .call(
+            "fields_create",
+            json!({ "name": "api_key", "display_name": "API key", "sensitive": true }),
+        )
+        .await;
+    client
+        .call("fields_update", json!({ "field": "api_key", "display_name": "Secret" }))
+        .await
+        .assert_ok();
+    let kept = Field::find_live_by_name_or_fail("api_key").await?;
+    client
+        .call("fields_update", json!({ "field": "api_key", "sensitive": false }))
+        .await
+        .assert_ok();
+
+    // Assert
+    assert_eq!(created.assert_ok()["field"]["sensitive"], true);
+    assert!(kept.sensitive);
+    let field = Field::find_live_by_name_or_fail("api_key").await?;
+    assert!(!field.sensitive);
+    assert_eq!(field.display_name.as_deref(), Some("Secret"));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn creating_a_sensitive_relation_or_unique_binding_is_refused(_app: Application) -> laravel::Result<()> {
+    // Arrange
+    posts().await?;
+    let client = connect().await;
+
+    // Act
+    client
+        .call(
+            "fields_create",
+            json!({
+                "name": "owner",
+                "content_type": "relation",
+                "relation": { "resource": "posts", "type": "many-to-one" },
+                "sensitive": true,
+            }),
+        )
+        .await
+        .assert_error_contains("relation fields cannot be sensitive");
+    client
+        .call(
+            "fields_create",
+            json!({
+                "name": "api_key",
+                "sensitive": true,
+                "resource": "posts",
+                "binding": { "unique": true },
+            }),
+        )
+        .await
+        .assert_error_contains("unique is not allowed on a sensitive field");
+    client
+        .call(
+            "fields_create",
+            json!({
+                "name": "token",
+                "sensitive": true,
+                "resource": "posts",
+                "binding": { "searchable": true },
+            }),
+        )
+        .await
+        .assert_error_contains("searchable is not allowed on a sensitive field");
+    client
+        .call(
+            "fields_create",
+            json!({
+                "name": "secret",
+                "sensitive": true,
+                "resource": "posts",
+                "binding": { "sortable": true },
+            }),
+        )
+        .await
+        .assert_error_contains("sortable is not allowed on a sensitive field");
+
+    // Assert
+    assert!(Field::find_live_by_name_or_fail("api_key").await.is_err());
+    assert!(Field::find_live_by_name_or_fail("owner").await.is_err());
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn resources_create_can_attach_a_sensitive_field(_app: Application) -> laravel::Result<()> {
+    // Arrange
+    let client = connect().await;
+
+    // Act
+    client
+        .call(
+            "resources_create",
+            json!({
+                "name": "vaults",
+                "fields": [
+                    { "name": "title", "required": true },
+                    { "name": "api_key", "sensitive": true },
+                ],
+            }),
+        )
+        .await
+        .assert_ok();
+
+    // Assert
+    let field = Field::find_live_by_name_or_fail("api_key").await?;
+    assert!(field.sensitive);
+    let viewed = client.call("fields_view", json!({ "field": "api_key" })).await;
+    assert_eq!(viewed.assert_ok()["field"]["sensitive"], true);
+
+    Ok(())
+}

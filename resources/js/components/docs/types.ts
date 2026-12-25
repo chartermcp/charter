@@ -35,6 +35,7 @@ export type DocsParameter = {
     name: string;
     description: string;
     schema?: string;
+    in?: string;
 };
 
 export type DocsAction = {
@@ -57,6 +58,7 @@ export type DocsField = {
     name: string;
     type: string;
     required: boolean;
+    sensitive?: boolean;
     description: string | null;
 };
 

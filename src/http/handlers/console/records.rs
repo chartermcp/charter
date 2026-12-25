@@ -20,6 +20,7 @@ use crate::support::api::{ApiError, ApiErrors};
 use crate::support::authz::{Action, Claims};
 use crate::support::ledger::{self, Entry, RecordChange};
 use crate::support::registry::{FieldDef, FieldKind, Registry, ResourceDef, Snapshot};
+use crate::support::sensitive;
 
 #[laravel::query]
 pub struct RecordsIndexQuery {
@@ -31,6 +32,18 @@ pub struct RecordsIndexQuery {
     pub page: Option<i64>,
     #[serde(default)]
     pub per_page: Option<i64>,
+    #[serde(default)]
+    pub reveal: Option<String>,
+    #[serde(default)]
+    pub reveal_sensitive: Option<String>,
+}
+
+#[laravel::query]
+pub struct RecordRevealQuery {
+    #[serde(default)]
+    pub reveal: Option<String>,
+    #[serde(default)]
+    pub reveal_sensitive: Option<String>,
 }
 
 #[laravel::input]
@@ -51,6 +64,7 @@ struct RecordFieldMeta {
     sortable: bool,
     searchable: bool,
     unique: bool,
+    sensitive: bool,
     default_value: Option<Value>,
     enum_values: Vec<String>,
     relation_resource: Option<String>,
@@ -111,6 +125,7 @@ pub async fn index(
         .map(str::trim)
         .filter(|value| !value.is_empty())
         .map(ToString::to_string);
+    let reveal = is_reveal_requested(query.reveal.as_deref(), query.reveal_sensitive.as_deref());
 
     let (records, total, read_denied, error_message) = if !capabilities.can_read {
         (Vec::new(), 0_i64, true, None)
@@ -124,6 +139,7 @@ pub async fn index(
             per_page,
             sort.as_deref(),
             search.as_deref(),
+            reveal,
         )
         .await?
         {
@@ -139,6 +155,7 @@ pub async fn index(
                         per_page,
                         sort.as_deref(),
                         search.as_deref(),
+                        reveal,
                     )
                     .await?
                     {
@@ -181,7 +198,10 @@ pub async fn index(
             filters => json!({
                 "search": search.unwrap_or_default(),
                 "sort": sort.unwrap_or_else(|| String::from("-updated_at")),
+                "reveal": sensitive::reveal_allowed(reveal),
             }),
+            revealAllowed => sensitive::reveal_allowed(true),
+            revealed => sensitive::reveal_allowed(reveal),
             pagination => json!({
                 "page": page_num,
                 "perPage": per_page,
@@ -239,6 +259,8 @@ pub async fn create(Authenticated(user): Authenticated<User>, Params(name): Para
                 "canUpdate": capabilities.can_update,
                 "canDelete": capabilities.can_delete,
             }),
+            revealAllowed => sensitive::reveal_allowed(true),
+            revealed => false,
         },
     ))
 }
@@ -267,7 +289,7 @@ pub async fn store(
 
     let (statement, attributes) = access.insert()?;
     let row = statement.query()?.use_write_connection().select_one().await?;
-    let saved = match document::saved_record(&access.resource, attributes, row.as_ref())? {
+    let saved = match document::saved_record(&access.resource, attributes, row.as_ref(), access.reveal)? {
         Ok(doc) => doc,
         Err(error) => invalid!(record => error.detail),
     };
@@ -285,6 +307,7 @@ pub async fn store(
 pub async fn edit(
     Authenticated(user): Authenticated<User>,
     Params((name, raw_id)): Params<(String, String)>,
+    Query(query): Query<RecordRevealQuery>,
 ) -> laravel::Result<Page> {
     let resource_model = find_resource_or_404(&name).await?;
     let snapshot = laravel::resolve::<Registry>().await?.snapshot().await?;
@@ -299,13 +322,14 @@ pub async fn edit(
     let update_grant = resource_def.grant(Action::Update, &caller.role_ids);
     let writable = update_grant.as_ref().map_or(&[][..], |grant| grant.fields.as_slice());
 
+    let reveal = is_reveal_requested(query.reveal.as_deref(), query.reveal_sensitive.as_deref());
     let access = Grant::check(Arc::clone(&resource_def), Action::Read, caller.clone(), true)
         .map_err(|_| laravel::abort_with(403, "Your role does not allow viewing this record."))?
-        .show(id, None)
+        .show(id, reveal.then_some("reveal=true"))
         .map_err(|_| laravel::abort(400))?;
 
     let row = access.show()?.query()?.select_one().await?;
-    let found = document::found(&access.resource, row.as_ref())?.ok_or_else(|| laravel::abort(404))?;
+    let found = document::found(&access.resource, row.as_ref(), access.reveal)?.ok_or_else(|| laravel::abort(404))?;
     let current = found["data"]["attributes"].as_object();
     let fields = build_field_meta(&resource_def, writable, current);
 
@@ -336,6 +360,8 @@ pub async fn edit(
                 "canUpdate": capabilities.can_update,
                 "canDelete": capabilities.can_delete,
             }),
+            revealAllowed => sensitive::reveal_allowed(true),
+            revealed => access.reveal,
         },
     ))
 }
@@ -366,7 +392,7 @@ pub async fn update(
 
     let (statement, attributes) = access.update()?;
     let row = statement.query()?.use_write_connection().select_one().await?;
-    let saved = match document::saved_record(&access.resource, attributes, row.as_ref())? {
+    let saved = match document::saved_record(&access.resource, attributes, row.as_ref(), access.reveal)? {
         Ok(doc) => doc,
         Err(error) => invalid!(record => error.detail),
     };
@@ -374,7 +400,11 @@ pub async fn update(
     record_update(
         &resource_def,
         id,
-        attribute_changes(previous.as_ref(), saved["data"]["attributes"].as_object()),
+        attribute_changes(
+            &resource_def,
+            previous.as_ref(),
+            saved["data"]["attributes"].as_object(),
+        ),
     )
     .await?;
 
@@ -494,6 +524,7 @@ fn field_meta(field: &FieldDef, writable: &HashSet<&str>, current: Option<&Value
         sortable: field.sortable,
         searchable: field.searchable,
         unique: field.unique,
+        sensitive: field.sensitive,
         default_value: field.default_value.clone(),
         enum_values,
         relation_resource,
@@ -599,17 +630,25 @@ async fn list_records(
     per_page: i64,
     sort: Option<&str>,
     search: Option<&str>,
+    reveal: bool,
 ) -> laravel::Result<Result<Value, ApiErrors>> {
     let offset = page.saturating_sub(1).saturating_mul(per_page).min(MAX_OFFSET);
-    let mut params = Vec::with_capacity(3);
+    let mut params = Vec::with_capacity(4);
     params.push((String::from("_limit"), Param::Text(per_page.to_string())));
     params.push((String::from("_offset"), Param::Text(offset.to_string())));
     params.push((
         String::from("_sort"),
         Param::Text(sort.unwrap_or("-updated_at").to_string()),
     ));
+    if reveal {
+        params.push((String::from("reveal"), Param::Text(String::from("true"))));
+    }
 
     list_page(resource, caller, params, search).await
+}
+
+fn is_reveal_requested(reveal: Option<&str>, reveal_sensitive: Option<&str>) -> bool {
+    sensitive::requested(reveal) || sensitive::requested(reveal_sensitive)
 }
 
 /// A page of the records `caller` can read, or why there is none.
@@ -642,7 +681,7 @@ async fn list_page(
     );
     let rows = statement.query()?.select().await?;
 
-    document::page(&access.resource, &rows, query).map(Ok)
+    document::page(&access.resource, &rows, query, access.reveal).map(Ok)
 }
 
 /// The records each relation field can point at, limited to what `caller` can read.
@@ -795,7 +834,7 @@ async fn related_option(
         return Ok(None);
     };
     let row = access.show()?.query()?.select_one().await?;
-    let Some(found) = document::found(&access.resource, row.as_ref())? else {
+    let Some(found) = document::found(&access.resource, row.as_ref(), access.reveal)? else {
         return Ok(None);
     };
     let Some(found_id) = found["data"]["id"].as_str() else {
@@ -861,7 +900,7 @@ async fn readable_attributes(
         return Ok(None);
     };
     let row = access.show()?.query()?.select_one().await?;
-    let Some(found) = document::found(&access.resource, row.as_ref())? else {
+    let Some(found) = document::found(&access.resource, row.as_ref(), access.reveal)? else {
         return Ok(None);
     };
 
@@ -895,6 +934,7 @@ async fn record_update(resource: &ResourceDef, id: Uuid, changes: Map<String, Va
 }
 
 fn attribute_changes(
+    resource: &ResourceDef,
     previous: Option<&Map<String, Value>>,
     current: Option<&Map<String, Value>>,
 ) -> Map<String, Value> {
@@ -904,7 +944,10 @@ fn attribute_changes(
     let current = current.unwrap_or(&empty);
 
     for (name, new) in current {
-        if is_secret_attribute(name) || matches!(name.as_str(), "created_at" | "updated_at") {
+        if resource.field(name).is_some_and(|field| field.sensitive)
+            || is_secret_attribute(name)
+            || matches!(name.as_str(), "created_at" | "updated_at")
+        {
             continue;
         }
 

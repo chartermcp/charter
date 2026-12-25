@@ -9,6 +9,7 @@ use serde_json::{Map, Value, json};
 use super::error::ApiError;
 use super::query::ListQuery;
 use crate::support::registry::ResourceDef;
+use crate::support::sensitive;
 
 pub fn respond(status: StatusCode, document: &Value) -> Response {
     (status, Json(document.clone()))
@@ -17,7 +18,7 @@ pub fn respond(status: StatusCode, document: &Value) -> Response {
 }
 
 /// A resource object, or `None` when the row is absent (an empty page, or nothing written).
-pub fn object(resource: &ResourceDef, row: &Row) -> laravel::Result<Option<Value>> {
+pub fn object(resource: &ResourceDef, row: &Row, reveal: bool) -> laravel::Result<Option<Value>> {
     let Some(id) = row.try_get::<Option<Uuid>>("id")? else {
         return Ok(None);
     };
@@ -26,6 +27,7 @@ pub fn object(resource: &ResourceDef, row: &Row) -> laravel::Result<Option<Value
         Value::Object(attributes) => attributes,
         _ => Map::new(),
     };
+    sensitive::present(resource, &mut attributes, reveal)?;
 
     for column in ["created_at", "updated_at"] {
         let at = row.try_get::<Timestamp>(column)?;
@@ -38,7 +40,7 @@ pub fn object(resource: &ResourceDef, row: &Row) -> laravel::Result<Option<Value
 }
 
 /// The page of a list, with its paging meta.
-pub fn page(resource: &ResourceDef, rows: &[Row], query: &ListQuery) -> laravel::Result<Value> {
+pub fn page(resource: &ResourceDef, rows: &[Row], query: &ListQuery, reveal: bool) -> laravel::Result<Value> {
     let total = rows
         .first()
         .map(|row| row.try_get::<i64>("total"))
@@ -47,7 +49,7 @@ pub fn page(resource: &ResourceDef, rows: &[Row], query: &ListQuery) -> laravel:
 
     let data = rows
         .iter()
-        .map(|row| object(resource, row))
+        .map(|row| object(resource, row, reveal))
         .collect::<laravel::Result<Vec<_>>>()?
         .into_iter()
         .flatten()
@@ -67,8 +69,8 @@ pub fn page(resource: &ResourceDef, rows: &[Row], query: &ListQuery) -> laravel:
     }))
 }
 
-pub fn collection(resource: &ResourceDef, rows: &[Row], query: &ListQuery) -> laravel::Result<Response> {
-    Ok(respond(StatusCode::OK, &page(resource, rows, query)?))
+pub fn collection(resource: &ResourceDef, rows: &[Row], query: &ListQuery, reveal: bool) -> laravel::Result<Response> {
+    Ok(respond(StatusCode::OK, &page(resource, rows, query, reveal)?))
 }
 
 /// The `/v1` collection root: enabled resources the caller may read.
@@ -95,15 +97,15 @@ pub fn index(resources: &[&ResourceDef]) -> Response {
 }
 
 /// The document of a single record, or `None` when no row matched the id and the caller's row filters.
-pub fn found(resource: &ResourceDef, row: Option<&Row>) -> laravel::Result<Option<Value>> {
-    let data = row.map(|row| object(resource, row)).transpose()?.flatten();
+pub fn found(resource: &ResourceDef, row: Option<&Row>, reveal: bool) -> laravel::Result<Option<Value>> {
+    let data = row.map(|row| object(resource, row, reveal)).transpose()?.flatten();
 
     Ok(data.map(|data| json!({ "data": data })))
 }
 
 /// A single record, or `404` when no row matched the id and the caller's row filters.
-pub fn record(resource: &ResourceDef, row: Option<&Row>) -> laravel::Result<Response> {
-    match found(resource, row)? {
+pub fn record(resource: &ResourceDef, row: Option<&Row>, reveal: bool) -> laravel::Result<Response> {
+    match found(resource, row, reveal)? {
         Some(document) => Ok(respond(StatusCode::OK, &document)),
         None => Ok(not_found(resource)),
     }
@@ -115,6 +117,7 @@ pub fn saved_record(
     resource: &ResourceDef,
     attributes: &Map<String, Value>,
     row: Option<&Row>,
+    reveal: bool,
 ) -> laravel::Result<Result<Value, ApiError>> {
     let row = row.ok_or_else(|| laravel::Error::msg("a write returned no outcome"))?;
 
@@ -126,7 +129,7 @@ pub fn saved_record(
         return Ok(Err(conflict(resource, attributes)));
     }
 
-    let data = object(resource, row)?.ok_or_else(|| laravel::Error::msg("a write saved no row"))?;
+    let data = object(resource, row, reveal)?.ok_or_else(|| laravel::Error::msg("a write saved no row"))?;
 
     Ok(Ok(json!({ "data": data })))
 }
@@ -138,8 +141,9 @@ pub fn saved(
     attributes: &Map<String, Value>,
     row: Option<&Row>,
     status: StatusCode,
+    reveal: bool,
 ) -> laravel::Result<Response> {
-    let document = match saved_record(resource, attributes, row)? {
+    let document = match saved_record(resource, attributes, row, reveal)? {
         Ok(document) => document,
         Err(error) => return Ok(error.into_response()),
     };

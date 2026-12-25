@@ -10,6 +10,7 @@ import { StatusPill } from '../../../components/console/StatusPill';
 import { formatResourceName } from '../../../components/console/format';
 import { CheckIcon, CopyIcon } from '../../../components/console/icons';
 import { ConsoleLayout } from '../../../layouts/ConsoleLayout';
+import { SENSITIVE_MASK } from '../../../types/console';
 
 interface RecordFieldMeta {
     name: string;
@@ -20,6 +21,7 @@ interface RecordFieldMeta {
     sortable: boolean;
     searchable: boolean;
     unique: boolean;
+    sensitive: boolean;
     defaultValue: unknown;
     enumValues: string[];
     relationResource: string | null;
@@ -61,6 +63,8 @@ interface Props {
         canUpdate: boolean;
         canDelete: boolean;
     };
+    revealAllowed: boolean;
+    revealed: boolean;
     errors?: Record<string, string>;
 }
 
@@ -207,6 +211,34 @@ function toJsonDraft(raw: unknown): string {
     return raw === null || raw === undefined || raw === '' ? '' : JSON.stringify(raw, null, 2);
 }
 
+function isMask(value: unknown): boolean {
+    return value === SENSITIVE_MASK;
+}
+
+function keepsCurrentSecret(
+    field: RecordFieldMeta,
+    mode: 'create' | 'edit',
+    revealed: boolean,
+    stored: unknown,
+): boolean {
+    if (!field.sensitive || mode !== 'edit') {
+        return false;
+    }
+    if (stored === null || stored === undefined) {
+        return false;
+    }
+    return !revealed || isMask(stored);
+}
+
+function usesPasswordInput(field: RecordFieldMeta, revealed: boolean): boolean {
+    if (revealed) {
+        return false;
+    }
+    return (
+        field.sensitive && field.fieldType !== 'boolean' && field.fieldType !== 'enum' && field.fieldType !== 'relation'
+    );
+}
+
 export default function RecordEdit({
     mode,
     resource,
@@ -215,16 +247,27 @@ export default function RecordEdit({
     relationOptions,
     roleAccess,
     capabilities,
+    revealAllowed,
+    revealed,
     errors,
 }: Props) {
     // The record carries every field the role can read, so one that is missing is hidden from it.
     const isHidden = (field: RecordFieldMeta) => mode === 'edit' && !(field.name in record.attributes);
 
+    const storedValue = (field: RecordFieldMeta): unknown =>
+        record.attributes[field.name] ?? (mode === 'create' ? field.defaultValue : null);
+
     const initialValue = (field: RecordFieldMeta): unknown => {
         if (isHidden(field)) {
             return field.fieldType === 'json' ? '' : blankValue(field);
         }
-        const value = record.attributes[field.name] ?? (mode === 'create' ? field.defaultValue : null);
+        const value = storedValue(field);
+        if (keepsCurrentSecret(field, mode, revealed, record.attributes[field.name])) {
+            return field.fieldType === 'json' ? '' : blankValue(field);
+        }
+        if (field.sensitive && isMask(value)) {
+            return field.fieldType === 'json' ? '' : blankValue(field);
+        }
         return field.fieldType === 'json' ? toJsonDraft(value) : (value ?? blankValue(field));
     };
 
@@ -257,7 +300,10 @@ export default function RecordEdit({
             ? `New ${resourceTitle} record`
             : (['title', 'subject', 'name', 'slug', 'label']
                   .map((candidate) => values[candidate])
-                  .find((value): value is string => typeof value === 'string' && value.trim() !== '')
+                  .find(
+                      (value): value is string =>
+                          typeof value === 'string' && value.trim() !== '' && value !== SENSITIVE_MASK,
+                  )
                   ?.trim() ??
               record.id ??
               'Record');
@@ -284,6 +330,10 @@ export default function RecordEdit({
         for (const field of fieldsToSend) {
             const raw = values[field.name];
 
+            if (field.sensitive && raw === SENSITIVE_MASK) {
+                continue;
+            }
+
             if (field.fieldType === 'json') {
                 const text = String(raw).trim();
                 if (!text) {
@@ -292,6 +342,8 @@ export default function RecordEdit({
                     } else if (mode === 'edit') {
                         attributes[field.name] = null;
                     }
+                } else if (field.sensitive && text === SENSITIVE_MASK) {
+                    continue;
                 } else {
                     try {
                         attributes[field.name] = JSON.parse(text);
@@ -376,6 +428,16 @@ export default function RecordEdit({
         );
     };
 
+    const toggleReveal = () => {
+        if (!record.id) {
+            return;
+        }
+        router.get(
+            `/console/resources/${encodeURIComponent(resource.name)}/records/${record.id}`,
+            revealed ? {} : { reveal: 'true' },
+        );
+    };
+
     const confirmDelete = () => {
         if (!record.id) {
             return;
@@ -404,7 +466,9 @@ export default function RecordEdit({
         const attributes = Object.fromEntries(
             fields
                 .filter((field) => !isHidden(field) || field.name in edits)
-                .map((field) => [field.name, values[field.name]]),
+                .filter((field) => !field.sensitive || field.name in edits)
+                .map((field) => [field.name, values[field.name] === SENSITIVE_MASK ? undefined : values[field.name]])
+                .filter(([, value]) => value !== undefined),
         );
         const preview = JSON.stringify(
             { data: { type: resource.name, ...(record.id ? { id: record.id } : {}), attributes } },
@@ -438,6 +502,8 @@ export default function RecordEdit({
         );
 
         const helper = field.description ? <p className="text-[12px] text-muted">{field.description}</p> : null;
+        const keepSecret = keepsCurrentSecret(field, mode, revealed, record.attributes[field.name]);
+        const secretPlaceholder = keepSecret ? 'Leave blank to keep the current value' : undefined;
 
         if (isHidden(field) && !(field.name in edits)) {
             return (
@@ -460,6 +526,50 @@ export default function RecordEdit({
                             </button>
                         )}
                     </div>
+                    {helper}
+                </div>
+            );
+        }
+
+        if (keepSecret && !(field.name in edits) && !usesPasswordInput(field, revealed)) {
+            return (
+                <div key={field.name} className="space-y-1.5">
+                    {header}
+                    <div className="flex min-h-9 flex-wrap items-center justify-between gap-2 rounded-[9px] border border-line-strong bg-input-bg px-3 py-1.5">
+                        <p className="font-mono text-[13px] tracking-widest text-muted">{SENSITIVE_MASK}</p>
+                        {!disabled && (
+                            <button
+                                type="button"
+                                aria-label={`Replace ${label}`}
+                                onClick={() => setFieldValue(field.name, blankValue(field))}
+                                className="focus-ring rounded text-[12.5px] font-medium text-foreground hover:opacity-80"
+                            >
+                                Replace value
+                            </button>
+                        )}
+                    </div>
+                    <p className="text-[12px] text-faint">Leave this unchanged to keep the current value.</p>
+                    {helper}
+                </div>
+            );
+        }
+
+        if (usesPasswordInput(field, revealed)) {
+            const passwordValue = typeof val === 'string' || typeof val === 'number' ? String(val) : '';
+            return (
+                <div key={field.name} className="space-y-1.5">
+                    {header}
+                    <input
+                        id={controlId}
+                        type="password"
+                        autoComplete="new-password"
+                        disabled={disabled}
+                        value={keepSecret && !(field.name in edits) ? '' : passwordValue}
+                        placeholder={secretPlaceholder}
+                        onChange={(event) => setFieldValue(field.name, event.target.value)}
+                        className="focus-ring h-9 w-full rounded-[9px] border border-line-strong bg-input-bg px-3 font-mono text-[13px] text-foreground disabled:opacity-60"
+                    />
+                    {keepSecret && <p className="text-[12px] text-faint">Leave blank to keep the current value.</p>}
                     {helper}
                 </div>
             );
@@ -784,7 +894,11 @@ export default function RecordEdit({
     };
 
     const renderField = (field: RecordFieldMeta) => {
-        if (!isHidden(field) || !(field.name in edits)) {
+        const replacingSecret =
+            field.sensitive &&
+            field.name in edits &&
+            keepsCurrentSecret(field, mode, revealed, record.attributes[field.name]);
+        if ((!isHidden(field) || !(field.name in edits)) && !replacingSecret) {
             return renderFieldControl(field);
         }
         const label = field.displayName || field.name;
@@ -792,7 +906,11 @@ export default function RecordEdit({
             <div key={field.name} className="space-y-1.5">
                 {renderFieldControl(field)}
                 <div className="flex flex-wrap items-center justify-between gap-2 text-[12px]">
-                    <p className="text-badge-warning">Saving replaces the hidden value with this one.</p>
+                    <p className="text-badge-warning">
+                        {replacingSecret
+                            ? 'Saving replaces the current secret with this value.'
+                            : 'Saving replaces the hidden value with this one.'}
+                    </p>
                     <button
                         type="button"
                         aria-label={`Keep current ${label}`}
@@ -825,6 +943,11 @@ export default function RecordEdit({
                     >
                         Back to list
                     </Link>
+                    {mode === 'edit' && revealAllowed && (
+                        <ConsoleButton variant="secondary" size="sm" onClick={toggleReveal}>
+                            {revealed ? 'Hide secrets' : 'Reveal secrets'}
+                        </ConsoleButton>
+                    )}
                     {canSave && (
                         <ConsoleButton
                             variant="primary"

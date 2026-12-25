@@ -63,6 +63,17 @@ fn yes_no(value: bool) -> &'static str {
     if value { "Yes" } else { "No" }
 }
 
+async fn ask_sensitive(console: &mut Console, content_type: Option<&str>, current: bool) -> laravel::Result<bool> {
+    if content_type == Some("relation") {
+        return Ok(false);
+    }
+
+    Ok(console
+        .confirm("Should the field be sensitive?")
+        .default(current)
+        .await?)
+}
+
 async fn pick_field_id(console: &mut Console, prompt: &str) -> laravel::Result<Uuid> {
     Ok(console
         .search(prompt, |query: String| async move {

@@ -20,6 +20,7 @@ pub struct FieldLibraryRow {
     pub content_type: Option<String>,
     pub enum_values: Option<Value>,
     pub relations: Option<Value>,
+    pub sensitive: bool,
     pub used_by: Vec<String>,
     pub created_at: String,
     pub updated_at: String,
@@ -44,6 +45,8 @@ pub struct SaveFieldInput {
     pub relation_type: Option<String>,
     #[serde(default)]
     pub relation_on_delete: Option<String>,
+    #[serde(default)]
+    pub sensitive: bool,
 }
 
 pub async fn index() -> laravel::Result<Page> {
@@ -61,6 +64,7 @@ pub async fn index() -> laravel::Result<Page> {
             content_type: field.content_type,
             enum_values: field.enum_values,
             relations: field.relations,
+            sensitive: field.sensitive,
             created_at: field.created_at.to_string(),
             updated_at: field.updated_at.to_string(),
         })
@@ -100,6 +104,7 @@ pub async fn store(Valid(input): Valid<SaveFieldInput>) -> laravel::Result<Redir
 }
 
 pub async fn update(Params(id): Params<Uuid>, Valid(input): Valid<SaveFieldInput>) -> laravel::Result<Redirect> {
+    Field::find_live_or_fail(id).await?;
     let field_input = to_field_input(input);
     let updated = match fields::update(id, field_input).await {
         Ok(field) => field,
@@ -159,5 +164,6 @@ fn to_field_input(input: SaveFieldInput) -> FieldInput {
         description: input.description.map(|value| value.trim().to_string()),
         enum_values,
         relations,
+        sensitive: input.sensitive,
     }
 }

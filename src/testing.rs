@@ -24,6 +24,7 @@ pub fn configure() -> ApplicationBuilder {
             ("CHARTER_ALLOW_SIGNUP", "false"),
             ("CHARTER_AUTH_MODE", "password"),
             ("CHARTER_DEFAULT_ROLE", ""),
+            ("CHARTER_REVEAL_SECRETS", "false"),
             // Keep Assistant independent of provider keys in the developer's local `.env`.
             ("CHARTER_DISABLE_AI", "false"),
             ("CHARTER_AI_KEY_OVERRIDE", "false"),

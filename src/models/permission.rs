@@ -66,6 +66,73 @@ impl Permission {
 
         Ok(())
     }
+
+    /// Permission filters and checks cannot name a sensitive field: ciphertext cannot be compared.
+    pub async fn refuse_sensitive_rules(
+        resource: &Resource,
+        filters: Option<&Value>,
+        checks: Option<&Value>,
+    ) -> laravel::Result<()> {
+        let sensitive = resource
+            .fields()
+            .joined()
+            .get()
+            .await?
+            .into_iter()
+            .filter(|field| field.sensitive)
+            .map(|field| field.name.clone())
+            .collect::<std::collections::HashSet<_>>();
+
+        if sensitive.is_empty() {
+            return Ok(());
+        }
+
+        if let Some(filters) = filters {
+            for name in
+                filter_fields(&authz::parse_filters(filters).map_err(|error| laravel::Error::msg(error.to_string()))?)
+            {
+                if sensitive.contains(&name) {
+                    return Err(laravel::Error::msg(format!(
+                        "filters cannot name sensitive field `{name}`"
+                    )));
+                }
+            }
+        }
+
+        if let Some(checks) = checks {
+            for check in authz::parse_checks(checks).map_err(|error| laravel::Error::msg(error.to_string()))? {
+                let name = match check {
+                    authz::Check::Eq { field, .. } | authz::Check::In { field, .. } => field,
+                };
+                if sensitive.contains(&name) {
+                    return Err(laravel::Error::msg(format!(
+                        "checks cannot name sensitive field `{name}`"
+                    )));
+                }
+            }
+        }
+
+        Ok(())
+    }
+}
+
+fn filter_fields(filters: &[authz::Filter]) -> Vec<String> {
+    let mut names = Vec::new();
+
+    for filter in filters {
+        match filter {
+            authz::Filter::And(children) | authz::Filter::Or(children) => names.extend(filter_fields(children)),
+            authz::Filter::Compare { field, .. }
+            | authz::Filter::In { field, .. }
+            | authz::Filter::Nin { field, .. }
+            | authz::Filter::InRef { field, .. }
+            | authz::Filter::NinRef { field, .. }
+            | authz::Filter::IsNull { field }
+            | authz::Filter::IsNotNull { field } => names.push(field.clone()),
+        }
+    }
+
+    names
 }
 
 impl Ledgered for Permission {

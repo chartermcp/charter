@@ -45,6 +45,8 @@ async fn an_empty_registry_still_renders_the_index(app: Application) {
     let description = page.prop("description").and_then(Value::as_str).expect("description");
     assert!(description.contains("JSON:API"), "{description}");
     assert!(description.contains("GET /v1"), "{description}");
+    assert!(description.contains("CHARTER_REVEAL_SECRETS"), "{description}");
+    assert!(description.contains("••••••••"), "{description}");
     assert!(!description.contains("CHARTER_AUTH_MODE=sso"), "{description}");
     let resources_intro = page
         .prop("sections.2.intro")
@@ -399,6 +401,119 @@ async fn a_writable_resource_documents_each_action(app: Application) -> laravel:
         .expect("title");
     assert_eq!(title["type"], "string");
     assert_eq!(title["required"], true);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn sensitive_fields_are_masked_in_docs(app: Application) -> laravel::Result<()> {
+    // Arrange
+    let vaults = Resource::factory()
+        .state(|resource, _| resource.name("vaults"))
+        .create()
+        .await?;
+    let title = Field::factory()
+        .state(|field, _| field.name("title").field_type("string"))
+        .create()
+        .await?;
+    attach(
+        &vaults,
+        &title,
+        Binding {
+            required: true,
+            sortable: true,
+            searchable: true,
+            ..Binding::default()
+        },
+    )
+    .await?;
+    let pin = Field::factory()
+        .state(|field, _| field.name("pin").field_type("number").sensitive(true))
+        .create()
+        .await?;
+    attach(
+        &vaults,
+        &pin,
+        Binding {
+            required: true,
+            ..Binding::default()
+        },
+    )
+    .await?;
+
+    // Act
+    let page = app.get("/docs/vaults").await.assert_ok().assert_inertia();
+    let list = app.get("/docs/vaults/list").await.assert_ok().assert_inertia();
+    let get = app.get("/docs/vaults/get").await.assert_ok().assert_inertia();
+    let create = app.get("/docs/vaults/create").await.assert_ok().assert_inertia();
+
+    // Assert
+    let pin_field = page
+        .prop("resource.fields")
+        .expect("fields")
+        .as_array()
+        .expect("fields")
+        .iter()
+        .find(|field| field["name"] == "pin")
+        .expect("pin");
+    assert_eq!(pin_field["sensitive"], true);
+    assert_eq!(pin_field["type"], "number");
+    assert!(
+        pin_field["description"]
+            .as_str()
+            .is_some_and(|text| text.contains("sensitive") && text.contains("CHARTER_REVEAL_SECRETS")),
+        "{}",
+        pin_field["description"]
+    );
+
+    let example = page.prop("resource.example").and_then(Value::as_str).expect("example");
+    assert!(example.contains("••••••••"), "{example}");
+    assert!(!example.contains("1234"), "{example}");
+
+    let returns = page
+        .prop("resource.returns")
+        .expect("returns")
+        .as_array()
+        .expect("returns");
+    assert!(
+        returns.iter().any(|row| {
+            row["attribute"] == "attributes.pin"
+                && row["type"]
+                    .as_str()
+                    .is_some_and(|kind| kind.contains("••••••••") && kind.contains("number"))
+        }),
+        "{returns:?}"
+    );
+    assert!(
+        returns
+            .iter()
+            .any(|row| row["attribute"] == "attributes.title" && row["type"] == "string")
+    );
+
+    let list_parameters = parameter_names(list.prop("action").expect("action"));
+    assert!(list_parameters.contains(&"reveal"));
+    assert!(list_parameters.contains(&"reveal_sensitive"));
+    assert!(list_parameters.contains(&"X-Reveal-Secrets"));
+    assert!(!list_parameters.contains(&"pin"));
+    assert!(list_parameters.contains(&"pin__is_null"));
+    let listed = response_json(list.prop("action").expect("action"));
+    assert_eq!(listed["data"][0]["attributes"]["pin"], "••••••••");
+
+    let get_parameters = parameter_names(get.prop("action").expect("action"));
+    assert!(get_parameters.contains(&"reveal"));
+    assert!(get_parameters.contains(&"X-Reveal-Secrets"));
+    assert!(
+        get.prop("action").expect("action")["description"]
+            .as_str()
+            .is_some_and(|text| text.contains("CHARTER_REVEAL_SECRETS")),
+        "{}",
+        get.prop("action").expect("action")["description"]
+    );
+
+    let created = request_json(create.prop("action").expect("action"));
+    assert!(created["data"]["attributes"]["pin"].is_number());
+    let create_response = response_json(create.prop("action").expect("action"));
+    assert_eq!(create_response["data"]["attributes"]["pin"], "••••••••");
 
     Ok(())
 }

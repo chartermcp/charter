@@ -8,6 +8,7 @@ export type SpecRow = {
     type: string;
     required: boolean;
     description?: string | null;
+    sensitive?: boolean;
     /** Element id on the object page for hash deep-links. */
     anchorId?: string;
 };
@@ -64,6 +65,14 @@ function RequiredMark({ required }: { required: boolean }) {
         </span>
     ) : (
         <span className="text-[12px] text-faint">Optional</span>
+    );
+}
+
+function SensitiveMark() {
+    return (
+        <span className="inline-flex items-center rounded bg-warning/14 px-1.5 py-0.5 text-[10px] font-semibold tracking-[0.05em] text-[#9A3412] uppercase dark:text-warning">
+            Sensitive
+        </span>
     );
 }
 
@@ -181,6 +190,7 @@ export function SpecTable({
                                                             href={href}
                                                             anchorId={row.anchorId}
                                                         />
+                                                        {row.sensitive && <SensitiveMark />}
                                                         <span className="sm:hidden">
                                                             <RequiredMark required={row.required} />
                                                         </span>
@@ -216,14 +226,21 @@ export function SpecTable({
 
 /** Object attributes on the resource definition page. */
 export function AttributeList({ fields }: { fields: DocsField[] }) {
+    const masked = fields.some((field) => field.sensitive);
+
     return (
         <SpecTable
             title="Attributes"
-            summary="Fields stored on this resource under `data.attributes`."
+            summary={
+                masked
+                    ? 'Fields stored on this resource under `data.attributes`. A default read masks each sensitive field as `••••••••`.'
+                    : 'Fields stored on this resource under `data.attributes`.'
+            }
             rows={fields.map((field) => ({
                 attribute: field.name,
                 type: field.type,
                 required: field.required,
+                sensitive: field.sensitive,
                 description: field.description,
                 anchorId: field.name,
             }))}
@@ -245,6 +262,7 @@ export function RequestAttributesTable({ fields, objectHref }: { fields: DocsFie
                 attribute: `attributes.${field.name}`,
                 type: field.type,
                 required: field.required,
+                sensitive: field.sensitive,
                 description: field.description,
             }))}
         />

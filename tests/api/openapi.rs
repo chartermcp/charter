@@ -104,9 +104,12 @@ async fn the_spec_matches_the_enabled_resources(app: Application) -> laravel::Re
     let spec = response.json();
     assert_eq!(spec["openapi"], "3.1.0");
     assert!(
-        spec["info"]["description"]
-            .as_str()
-            .is_some_and(|text| text.contains("JSON:API")),
+        spec["info"]["description"].as_str().is_some_and(|text| {
+            text.contains("JSON:API")
+                && text.contains("CHARTER_REVEAL_SECRETS")
+                && text.contains("••••••••")
+                && text.contains("X-Reveal-Secrets")
+        }),
         "{}",
         spec["info"]["description"]
     );
@@ -195,6 +198,7 @@ async fn the_spec_matches_the_enabled_resources(app: Application) -> laravel::Re
     assert!(parameter(list, "title__contains").is_some());
     assert!(parameter(list, "views__contains").is_none());
     assert!(parameter(list, "published__gt").is_none());
+    assert!(parameter(list, "reveal").is_none());
     let sort = parameter(list, "_sort").expect("sort")["schema"]["enum"]
         .as_array()
         .expect("sort enum");
@@ -208,6 +212,7 @@ async fn the_spec_matches_the_enabled_resources(app: Application) -> laravel::Re
     assert!(get["description"].as_str().is_some_and(|text| !text.is_empty()));
     assert!(parameter(get, "id").is_none());
     assert!(parameter(get, "fields").is_some());
+    assert!(parameter(get, "reveal").is_none());
     assert_eq!(
         spec["paths"]["/v1/posts/{id}"]["parameters"][0]["$ref"],
         "#/components/parameters/RecordId"
@@ -582,6 +587,108 @@ async fn writable_enums_and_examples_follow_binding_rules(app: Application) -> l
     assert_eq!(
         spec["components"]["responses"]["Conflict"]["content"]["application/vnd.api+json"]["example"]["errors"][0]["detail"],
         "an articles record already holds that value for unique field(s) `sku`"
+    );
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn sensitive_fields_document_masking_and_reveal(app: Application) -> laravel::Result<()> {
+    // Arrange
+    let vaults = Resource::factory()
+        .state(|resource, _| resource.name("vaults"))
+        .create()
+        .await?;
+
+    let title = Field::factory()
+        .state(|field, _| field.name("title").field_type("string"))
+        .create()
+        .await?;
+    attach(&vaults, &title, true, true, true, false, None).await?;
+
+    let pin = Field::factory()
+        .state(|field, _| field.name("pin").field_type("number").sensitive(true))
+        .create()
+        .await?;
+    attach(&vaults, &pin, false, false, false, false, None).await?;
+
+    // Act
+    let spec = app.get("/openapi.json").await.assert_ok().json();
+
+    // Assert
+    let list = &spec["paths"]["/v1/vaults"]["get"];
+    assert!(parameter(list, "reveal").is_some());
+    assert!(parameter(list, "reveal_sensitive").is_some());
+    assert!(parameter(list, "X-Reveal-Secrets").is_some());
+    assert_eq!(parameter(list, "X-Reveal-Secrets").expect("header")["in"], "header");
+    assert!(parameter(list, "pin").is_none());
+    assert!(parameter(list, "pin__eq").is_none());
+    assert!(parameter(list, "pin__is_null").is_some());
+    assert!(parameter(list, "title").is_some());
+    let sort = parameter(list, "_sort").expect("sort")["schema"]["enum"]
+        .as_array()
+        .expect("sort enum");
+    assert!(sort.iter().any(|value| value == "title"));
+    assert!(sort.iter().all(|value| value != "pin" && value != "-pin"));
+    assert!(
+        list["description"]
+            .as_str()
+            .is_some_and(|text| text.contains("CHARTER_REVEAL_SECRETS") && text.contains("••••••••")),
+        "{}",
+        list["description"]
+    );
+
+    let get = &spec["paths"]["/v1/vaults/{id}"]["get"];
+    assert!(parameter(get, "reveal").is_some());
+    assert!(parameter(get, "reveal_sensitive").is_some());
+    assert!(parameter(get, "X-Reveal-Secrets").is_some());
+    assert!(
+        get["description"]
+            .as_str()
+            .is_some_and(|text| text.contains("reveal") && text.contains("CHARTER_REVEAL_SECRETS")),
+        "{}",
+        get["description"]
+    );
+
+    let pin_read = &spec["components"]["schemas"]["VaultAttributes"]["properties"]["pin"];
+    assert_eq!(pin_read["x-charter-sensitive"], true);
+    assert_eq!(pin_read["examples"][0], "••••••••");
+    let options = pin_read["anyOf"].as_array().expect("masked union");
+    assert!(
+        options
+            .iter()
+            .any(|option| option["const"] == "••••••••" && option["type"] == "string")
+    );
+    assert!(options.iter().any(|option| option["type"] == "number"));
+    assert!(options.iter().any(|option| option["type"] == "null"));
+    assert!(
+        pin_read["description"]
+            .as_str()
+            .is_some_and(|text| text.contains("sensitive") && text.contains("stored value")),
+        "{}",
+        pin_read["description"]
+    );
+
+    let pin_write = shape(&spec["components"]["schemas"]["VaultWriteAttributes"]["properties"]["pin"]);
+    assert_eq!(pin_write["type"], "number");
+    assert_eq!(
+        spec["components"]["schemas"]["VaultWriteAttributes"]["properties"]["pin"]["x-charter-sensitive"],
+        true
+    );
+    assert!(
+        spec["components"]["schemas"]["VaultWriteAttributes"]["properties"]["pin"]["description"]
+            .as_str()
+            .is_some_and(|text| text.contains("plaintext")),
+        "{}",
+        spec["components"]["schemas"]["VaultWriteAttributes"]["properties"]["pin"]["description"]
+    );
+
+    let title_read = shape(&spec["components"]["schemas"]["VaultAttributes"]["properties"]["title"]);
+    assert_eq!(title_read["type"], "string");
+    assert!(
+        spec["components"]["schemas"]["VaultAttributes"]["properties"]["title"]
+            .get("x-charter-sensitive")
+            .is_none()
     );
 
     Ok(())

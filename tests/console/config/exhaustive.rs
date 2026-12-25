@@ -125,6 +125,12 @@ async fn every_field_type_is_imported(app: Application) -> laravel::Result<()> {
     assert_eq!(title.display_name.as_deref(), Some("Title"));
     assert_eq!(title.description.as_deref(), Some("Headline shown in lists"));
     assert_eq!(title.content_type.as_deref(), Some("string"));
+    assert!(!title.sensitive);
+
+    let api_key = Field::find_live_by_name_or_fail("api_key").await?;
+    assert!(api_key.sensitive);
+    assert_eq!(api_key.display_name.as_deref(), Some("API key"));
+    assert_eq!(api_key.content_type.as_deref(), Some("string"));
 
     let status = Field::find_live_by_name_or_fail("status").await?;
     assert_eq!(
@@ -220,6 +226,8 @@ async fn every_binding_option_is_imported(app: Application) -> laravel::Result<(
     assert_eq!(title.generated_from, None);
 
     assert!(binding("articles", "slug").unique);
+    let api_key = binding("articles", "api_key");
+    assert!(!api_key.unique && !api_key.searchable && !api_key.sortable);
     assert!(!binding("pages", "title").required, "bindings are per resource");
     assert_eq!(binding("pages", "published").default_value, Some(json!(true)));
     assert_eq!(binding("articles", "published").default_value, Some(json!(false)));

@@ -52,3 +52,29 @@ async fn listing_fields_with_none_offers_to_create_one(app: Application) -> lara
 
     Ok(())
 }
+
+#[laravel::test]
+async fn listing_fields_prints_whether_each_is_sensitive(app: Application) -> laravel::Result<()> {
+    // Arrange
+    Field::factory()
+        .state(|field, _| field.name("title").display_name("Title"))
+        .create()
+        .await?;
+    Field::factory()
+        .state(|field, _| field.name("api_key").display_name("API key").sensitive(true))
+        .create()
+        .await?;
+
+    // Act
+    let result = app.command("fields:list").await;
+
+    // Assert
+    result
+        .assert_successful()
+        .assert_output_contains("Sensitive")
+        .assert_output_contains("title")
+        .assert_output_contains("api_key")
+        .assert_output_contains("Yes");
+
+    Ok(())
+}

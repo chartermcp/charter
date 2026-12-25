@@ -49,6 +49,7 @@ pub struct BindingRow {
     pub sortable: bool,
     pub searchable: bool,
     pub unique: bool,
+    pub sensitive: bool,
     pub default_value: Option<Value>,
     pub validations: Option<Value>,
     pub generated_from: Option<Value>,
@@ -64,6 +65,7 @@ pub struct AvailableField {
     pub field_type: String,
     pub display_name: Option<String>,
     pub enum_values: Option<Value>,
+    pub sensitive: bool,
 }
 
 #[laravel::input]
@@ -157,6 +159,7 @@ pub async fn show(Authenticated(user): Authenticated<User>, Params(name): Params
             sortable: bound.join.sortable,
             searchable: bound.join.searchable,
             unique: bound.join.unique,
+            sensitive: bound.model.sensitive,
             default_value: bound.join.default_value,
             validations: bound.join.validations,
             generated_from: bound.join.generated_from,
@@ -182,6 +185,7 @@ pub async fn show(Authenticated(user): Authenticated<User>, Params(name): Params
             field_type: field.field_type,
             display_name: field.display_name,
             enum_values: field.enum_values,
+            sensitive: field.sensitive,
         })
         .collect::<Vec<_>>();
     available_fields.sort_by(|left, right| left.name.cmp(&right.name));

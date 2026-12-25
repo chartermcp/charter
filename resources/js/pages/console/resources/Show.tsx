@@ -20,6 +20,7 @@ interface AvailableField {
     fieldType: string;
     displayName: string | null;
     enumValues: string[] | null;
+    sensitive: boolean;
 }
 
 interface Props {
@@ -173,6 +174,9 @@ export default function ResourceShow({ resource, bindings, availableFields }: Pr
         }
         editForm.transform((data) => ({
             ...data,
+            sortable: editSensitive ? false : data.sortable,
+            searchable: editSensitive ? false : data.searchable,
+            unique: editSensitive ? false : data.unique,
             section: data.section.trim() || null,
             position: parseOptionalInt(data.position),
         }));
@@ -189,6 +193,9 @@ export default function ResourceShow({ resource, bindings, availableFields }: Pr
         event.preventDefault();
         attachForm.transform((data) => ({
             ...data,
+            sortable: attachSensitive ? false : data.sortable,
+            searchable: attachSensitive ? false : data.searchable,
+            unique: attachSensitive ? false : data.unique,
             section: data.section.trim() || null,
             position: parseOptionalInt(data.position),
         }));
@@ -230,6 +237,8 @@ export default function ResourceShow({ resource, bindings, availableFields }: Pr
     };
 
     const selectedAttachField = availableFields.find((field) => field.name === attachForm.data.field_name);
+    const attachSensitive = Boolean(selectedAttachField?.sensitive);
+    const editSensitive = Boolean(editing?.sensitive);
     const sharedAcrossMultiple = editing ? editing.usedBy.length > 1 : false;
 
     const resourceTitle = formatResourceName(resource.name);
@@ -356,6 +365,7 @@ export default function ResourceShow({ resource, bindings, availableFields }: Pr
                                 if (binding.searchable) exceptions.push('searchable');
                                 if (binding.unique) exceptions.push('unique');
                                 if (binding.sortable) exceptions.push('sortable');
+                                if (binding.sensitive) exceptions.push('sensitive');
                                 if (!binding.required) exceptions.push('optional');
 
                                 const defaultDisplay = formatDefault(binding.defaultValue);
@@ -403,6 +413,11 @@ export default function ResourceShow({ resource, bindings, availableFields }: Pr
                                                 {binding.displayName && (
                                                     <span className="text-[12.5px] text-muted">
                                                         {binding.displayName}
+                                                    </span>
+                                                )}
+                                                {binding.sensitive && (
+                                                    <span className="rounded-[6px] border border-line bg-surface-subtle px-1.5 py-0.5 text-[11px] text-muted">
+                                                        sensitive
                                                     </span>
                                                 )}
                                             </div>
@@ -594,20 +609,29 @@ export default function ResourceShow({ resource, bindings, availableFields }: Pr
                                         ['searchable', 'Searchable', 'Include in full-text record searches'],
                                         ['unique', 'Unique', 'Enforce uniqueness across live records'],
                                     ] as const
-                                ).map(([key, label, hint]) => (
-                                    <label key={key} className="flex items-center justify-between gap-3 px-3.5 py-2.5">
-                                        <span>
-                                            <span className="block font-medium text-foreground">{label}</span>
-                                            <span className="text-[12px] text-muted">{hint}</span>
-                                        </span>
-                                        <input
-                                            type="checkbox"
-                                            checked={editForm.data[key]}
-                                            onChange={(event) => editForm.setData(key, event.target.checked)}
-                                            className="size-4 accent-foreground"
-                                        />
-                                    </label>
-                                ))}
+                                ).map(([key, label, hint]) => {
+                                    const locked = editSensitive && key !== 'required';
+                                    return (
+                                        <label
+                                            key={key}
+                                            className="flex items-center justify-between gap-3 px-3.5 py-2.5"
+                                        >
+                                            <span>
+                                                <span className="block font-medium text-foreground">{label}</span>
+                                                <span className="text-[12px] text-muted">
+                                                    {locked ? 'Not available on a sensitive field' : hint}
+                                                </span>
+                                            </span>
+                                            <input
+                                                type="checkbox"
+                                                checked={locked ? false : editForm.data[key]}
+                                                disabled={locked}
+                                                onChange={(event) => editForm.setData(key, event.target.checked)}
+                                                className="size-4 accent-foreground disabled:opacity-50"
+                                            />
+                                        </label>
+                                    );
+                                })}
                             </div>
 
                             {/* Clean default control */}
@@ -763,15 +787,31 @@ export default function ResourceShow({ resource, bindings, availableFields }: Pr
                         <span className="font-medium text-soft">Field</span>
                         <select
                             value={attachForm.data.field_name}
-                            onChange={(event) => attachForm.setData('field_name', event.target.value)}
+                            onChange={(event) => {
+                                const fieldName = event.target.value;
+                                const next = availableFields.find((field) => field.name === fieldName);
+                                attachForm.setData({
+                                    ...attachForm.data,
+                                    field_name: fieldName,
+                                    sortable: next?.sensitive ? false : attachForm.data.sortable,
+                                    searchable: next?.sensitive ? false : attachForm.data.searchable,
+                                    unique: next?.sensitive ? false : attachForm.data.unique,
+                                });
+                            }}
                             className="focus-ring h-9 w-full rounded-[9px] border border-line-strong bg-input-bg px-3 font-mono text-[13px] text-foreground"
                         >
                             {availableFields.map((field) => (
                                 <option key={field.id} value={field.name}>
-                                    {field.name} ({field.fieldType})
+                                    {field.name} ({field.fieldType}
+                                    {field.sensitive ? ', sensitive' : ''})
                                 </option>
                             ))}
                         </select>
+                        {attachSensitive && (
+                            <p className="text-[12px] text-muted">
+                                Sensitive fields cannot be unique, searchable, or sortable.
+                            </p>
+                        )}
                         {attachForm.errors.field_name && (
                             <span className="block text-[12px] text-danger">{attachForm.errors.field_name}</span>
                         )}
@@ -785,17 +825,21 @@ export default function ResourceShow({ resource, bindings, availableFields }: Pr
                                 ['searchable', 'Searchable'],
                                 ['unique', 'Unique'],
                             ] as const
-                        ).map(([key, label]) => (
-                            <label key={key} className="flex items-center justify-between px-3.5 py-2.5">
-                                <span className="font-medium text-foreground">{label}</span>
-                                <input
-                                    type="checkbox"
-                                    checked={attachForm.data[key]}
-                                    onChange={(event) => attachForm.setData(key, event.target.checked)}
-                                    className="size-4 accent-foreground"
-                                />
-                            </label>
-                        ))}
+                        ).map(([key, label]) => {
+                            const locked = attachSensitive && key !== 'required';
+                            return (
+                                <label key={key} className="flex items-center justify-between px-3.5 py-2.5">
+                                    <span className="font-medium text-foreground">{label}</span>
+                                    <input
+                                        type="checkbox"
+                                        checked={locked ? false : attachForm.data[key]}
+                                        disabled={locked}
+                                        onChange={(event) => attachForm.setData(key, event.target.checked)}
+                                        className="size-4 accent-foreground disabled:opacity-50"
+                                    />
+                                </label>
+                            );
+                        })}
                     </div>
 
                     <label className="block space-y-1.5 text-[13px]">

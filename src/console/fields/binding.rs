@@ -11,9 +11,19 @@ use crate::support::field_validations::{self, ArgKind, RuleSpec};
 /// Walk through binding flags, validations, default value, and generated_from.
 pub async fn ask(console: &mut Console, field: &Field, resource: &Resource) -> laravel::Result<Binding> {
     let required = console.confirm("Required on create?").default(false).await?;
-    let sortable = console.confirm("Sortable?").default(false).await?;
-    let searchable = console.confirm("Searchable?").default(false).await?;
-    let unique = console.confirm("Unique?").default(false).await?;
+    let (sortable, searchable, unique) = if field.sensitive {
+        console.note(
+            "Sensitive",
+            "Sensitive fields cannot be unique, searchable, or sortable.",
+        );
+        (false, false, false)
+    } else {
+        (
+            console.confirm("Sortable?").default(false).await?,
+            console.confirm("Searchable?").default(false).await?,
+            console.confirm("Unique?").default(false).await?,
+        )
+    };
 
     let validations = ask_validations(console, field).await?;
     let default_value = ask_default_value(console, field, validations.as_ref()).await?;
@@ -200,6 +210,10 @@ async fn ask_generated_from(
     field: &Field,
     resource: &Resource,
 ) -> laravel::Result<Option<Value>> {
+    if field.sensitive {
+        return Ok(None);
+    }
+
     let siblings = resource
         .fields()
         .joined()

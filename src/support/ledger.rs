@@ -247,7 +247,7 @@ pub async fn record_change(
         .scoped("resource_id", resource.id.to_string())
         .data(json!({
             "resource": resource.name,
-            "attributes": redact_attributes(attributes),
+            "attributes": redact_attributes(resource, attributes),
         }));
 
     record(entry).await?;
@@ -255,11 +255,11 @@ pub async fn record_change(
     Ok(())
 }
 
-fn redact_attributes(attributes: &Map<String, Value>) -> Value {
+fn redact_attributes(resource: &ResourceDef, attributes: &Map<String, Value>) -> Value {
     let mut public = Map::new();
 
     for (name, value) in attributes {
-        let stored = if is_secret_attribute(name) {
+        let stored = if resource.field(name).is_some_and(|field| field.sensitive) || is_secret_attribute(name) {
             json!(REDACTED)
         } else {
             value.clone()

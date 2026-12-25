@@ -44,6 +44,9 @@ struct ListRecords {
     offset: Option<i64>,
     /// Only return these fields. Defaults to every field you may read.
     fields: Option<Vec<String>>,
+    /// Return plaintext for sensitive fields you may read. Charter ignores this unless
+    /// `CHARTER_REVEAL_SECRETS=true`. Defaults to false, which masks stored values.
+    reveal: Option<bool>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -55,6 +58,9 @@ struct GetRecord {
     id: String,
     /// Only return these fields. Defaults to every field you may read.
     fields: Option<Vec<String>>,
+    /// Return plaintext for sensitive fields you may read. Charter ignores this unless
+    /// `CHARTER_REVEAL_SECRETS=true`. Defaults to false, which masks stored values.
+    reveal: Option<bool>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -128,7 +134,8 @@ impl Charter {
 
     #[tool(
         description = "List the records of a resource, with optional filters, sorting and paging. \
-                       The result holds a page of records under `data` and the total under `meta`.",
+                       The result holds a page of records under `data` and the total under `meta`. \
+                       Charter masks sensitive fields unless reveal is true and CHARTER_REVEAL_SECRETS=true.",
         annotations(read_only_hint = true)
     )]
     async fn list_records(&self, Parameters(input): Parameters<ListRecords>) -> CallToolResult {
@@ -143,17 +150,21 @@ impl Charter {
             let (statement, query) = access.list()?;
             let rows = statement.query()?.select().await?;
 
-            document::page(&access.resource, &rows, query)
+            document::page(&access.resource, &rows, query, access.reveal)
         })
         .await
     }
 
-    #[tool(description = "Show one record of a resource.", annotations(read_only_hint = true))]
+    #[tool(
+        description = "Show one record of a resource. Charter masks sensitive fields unless reveal is true \
+                       and CHARTER_REVEAL_SECRETS=true.",
+        annotations(read_only_hint = true)
+    )]
     async fn get_record(&self, Parameters(input): Parameters<GetRecord>) -> CallToolResult {
         self.run(async {
             let resource = self.resource(&input.resource).await?;
             let id = record_id(&resource, &input.id).map_err(rejected)?;
-            let query = fields_query(input.fields.as_deref());
+            let query = fields_query(input.fields.as_deref(), input.reveal.unwrap_or(false));
             let access = self
                 .grant(resource, Action::Read, true)?
                 .show(id, Some(&query))
@@ -161,7 +172,7 @@ impl Charter {
 
             let row = access.show()?.query()?.select_one().await?;
 
-            document::found(&access.resource, row.as_ref())?
+            document::found(&access.resource, row.as_ref(), access.reveal)?
                 .ok_or_else(|| rejected(document::missing(&access.resource)))
         })
         .await
@@ -183,7 +194,8 @@ impl Charter {
 
             let (statement, attributes) = access.insert()?;
             let row = statement.query()?.use_write_connection().select_one().await?;
-            let saved = document::saved_record(&access.resource, attributes, row.as_ref())?.map_err(rejected)?;
+            let saved =
+                document::saved_record(&access.resource, attributes, row.as_ref(), access.reveal)?.map_err(rejected)?;
 
             self.record_write(RecordChange::Created, &access, saved_id(&saved)?, attributes)
                 .await?;
@@ -210,7 +222,8 @@ impl Charter {
 
             let (statement, attributes) = access.update()?;
             let row = statement.query()?.use_write_connection().select_one().await?;
-            let saved = document::saved_record(&access.resource, attributes, row.as_ref())?.map_err(rejected)?;
+            let saved =
+                document::saved_record(&access.resource, attributes, row.as_ref(), access.reveal)?.map_err(rejected)?;
 
             self.record_write(RecordChange::Updated, &access, saved_id(&saved)?, attributes)
                 .await?;
@@ -313,7 +326,10 @@ async fn live_attributes(access: &Authorized, id: Uuid) -> laravel::Result<Map<S
 
     match row {
         Some(row) => match row.try_get::<Value>("attrs")? {
-            Value::Object(attributes) => Ok(attributes),
+            Value::Object(mut attributes) => {
+                crate::support::sensitive::decrypt_attributes(&access.resource, &mut attributes)?;
+                Ok(attributes)
+            }
             _ => Ok(Map::new()),
         },
         None => Ok(Map::new()),
@@ -353,10 +369,13 @@ fn list_params(input: &ListRecords) -> laravel::Result<Vec<(String, Param)>> {
     let mut params = Vec::new();
 
     for (key, value) in input.filter.iter().flatten() {
-        if matches!(key.as_str(), "fields" | "include" | "_sort" | "_limit" | "_offset") {
+        if matches!(
+            key.as_str(),
+            "fields" | "include" | "_sort" | "_limit" | "_offset" | "reveal" | "reveal_sensitive"
+        ) {
             return Err(rejected(ApiError::invalid_query_param(
                 key,
-                format!("`{key}` is not a filter; use the tool's own arguments for sorting, paging and fields"),
+                format!("`{key}` is not a filter; use the tool's own arguments for sorting, paging, fields and reveal"),
             )));
         }
 
@@ -369,15 +388,25 @@ fn list_params(input: &ListRecords) -> laravel::Result<Vec<(String, Param)>> {
     params.extend(input.limit.map(|limit| text("_limit", limit.to_string())));
     params.extend(input.offset.map(|offset| text("_offset", offset.to_string())));
     params.extend(input.fields.as_ref().map(|fields| text("fields", fields.join(","))));
+    params.extend(
+        input
+            .reveal
+            .filter(|reveal| *reveal)
+            .map(|_| text("reveal", String::from("true"))),
+    );
 
     Ok(params)
 }
 
-fn fields_query(fields: Option<&[String]>) -> String {
+fn fields_query(fields: Option<&[String]>, reveal: bool) -> String {
     let mut query = form_urlencoded::Serializer::new(String::new());
 
     if let Some(fields) = fields {
         query.append_pair("fields", &fields.join(","));
+    }
+
+    if reveal {
+        query.append_pair("reveal", "true");
     }
 
     query.finish()

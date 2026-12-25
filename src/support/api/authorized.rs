@@ -17,6 +17,7 @@ use super::sql::{self, Sql, Write};
 use super::write::{Mode, Writer};
 use crate::support::authz::{Action, Claims, ResolvedPermission};
 use crate::support::registry::{ResourceDef, Snapshot};
+use crate::support::sensitive;
 use crate::support::tokens::Principal;
 
 /// The caller as far as authorization is concerned: which roles, and the claims checks compare with.
@@ -82,15 +83,17 @@ impl Grant {
     /// A list, from a `GET /v1/{resource}` query string.
     pub fn list(self, query: Option<&str>) -> Result<Authorized, ApiErrors> {
         let list = ListQuery::parse(query, &self.resource, &self.read.fields)?;
+        let reveal = list.reveal;
 
-        Ok(self.plan(Plan::List(list)))
+        Ok(self.plan(Plan::List(list), reveal))
     }
 
     /// A list, from parameters already split into keys and values, as the MCP record tools pass them.
     pub fn list_params(self, params: impl IntoIterator<Item = (String, Param)>) -> Result<Authorized, ApiErrors> {
         let list = ListQuery::from_params(params, &self.resource, &self.read.fields)?;
+        let reveal = list.reveal;
 
-        Ok(self.plan(Plan::List(list)))
+        Ok(self.plan(Plan::List(list), reveal))
     }
 
     /// How many live records the caller's row filters admit.
@@ -98,20 +101,20 @@ impl Grant {
         sql::count(&self.resource, &self.permission.filters, &self.claims)
     }
 
-    /// One record. Its query string accepts `fields` and nothing else.
+    /// One record. Its query string accepts `fields`, `reveal` and `reveal_sensitive`.
     pub fn show(self, id: Uuid, query: Option<&str>) -> Result<Authorized, ApiErrors> {
-        let fields = show_fields(query, &self.resource, &self.read.fields)?;
+        let (fields, reveal) = show_fields(query, &self.resource, &self.read.fields)?;
 
-        Ok(self.plan(Plan::Show { id, fields }))
+        Ok(self.plan(Plan::Show { id, fields }, reveal))
     }
 
     pub fn delete(self, id: Uuid) -> Authorized {
-        self.plan(Plan::Delete { id })
+        self.plan(Plan::Delete { id }, false)
     }
 
     /// A create, replace or update, from its JSON:API document.
     pub async fn write(self, mode: Mode, id: Option<Uuid>, body: Option<&[u8]>) -> Result<Authorized, ApiErrors> {
-        let replaced = replaced_fields(&self.permission, &self.read);
+        let replaced = replaced_fields(&self.resource, &self.permission, &self.read);
         let writer = Writer {
             resource: &self.resource,
             writable: &self.permission.fields,
@@ -119,7 +122,9 @@ impl Grant {
             checks: &self.permission.checks,
             claims: &self.claims,
         };
-        let attributes = writer.parse(mode, id, body).await?;
+        let mut attributes = writer.parse(mode, id, body).await?;
+        sensitive::encrypt_writes(&self.resource, &mut attributes)
+            .map_err(|error| ApiErrors::from(ApiError::bad_request(error.to_string())))?;
 
         let plan = match (mode, id) {
             (Mode::Create, _) => Plan::Create { attributes },
@@ -128,16 +133,17 @@ impl Grant {
             (_, None) => return Err(ApiError::not_found("no such endpoint").into()),
         };
 
-        Ok(self.plan(plan))
+        Ok(self.plan(plan, false))
     }
 
-    fn plan(self, plan: Plan) -> Authorized {
+    fn plan(self, plan: Plan, reveal: bool) -> Authorized {
         Authorized {
             resource: self.resource,
             claims: self.claims,
             permission: self.permission,
             read: self.read,
             plan,
+            reveal: sensitive::reveal_allowed(reveal),
         }
     }
 }
@@ -150,11 +156,12 @@ pub fn record_id(resource: &ResourceDef, raw: &str) -> Result<Uuid, ApiError> {
 
 /// The fields a replace resets when they are left out. One the caller cannot read keeps its value,
 /// because they had no way to know it was there to send back.
-fn replaced_fields(permission: &ResolvedPermission, read: &ResolvedPermission) -> Vec<String> {
+fn replaced_fields(resource: &ResourceDef, permission: &ResolvedPermission, read: &ResolvedPermission) -> Vec<String> {
     permission
         .fields
         .iter()
         .filter(|field| read.fields.contains(field))
+        .filter(|name| resource.field(name).is_none_or(|field| !field.sensitive))
         .cloned()
         .collect()
 }
@@ -179,24 +186,31 @@ fn denied(resource: &str, action: Action, single: bool) -> String {
     }
 }
 
-fn show_fields(raw: Option<&str>, resource: &ResourceDef, readable: &[String]) -> Result<Vec<String>, ApiErrors> {
+fn show_fields(
+    raw: Option<&str>,
+    resource: &ResourceDef,
+    readable: &[String],
+) -> Result<(Vec<String>, bool), ApiErrors> {
     let mut errors = Vec::new();
     let mut fields = None;
+    let mut reveal = false;
 
     for (key, value) in form_urlencoded::parse(raw.unwrap_or_default().as_bytes()) {
         if key == "fields" {
             fields = Some(value.into_owned());
+        } else if key == "reveal" || key == "reveal_sensitive" {
+            reveal |= sensitive::requested(Some(value.as_ref()));
         } else {
             errors.push(ApiError::invalid_query_param(
                 &key,
-                format!("`{key}` is only supported when listing; a single record accepts `fields`"),
+                format!("`{key}` is only supported when listing; a single record accepts `fields`, `reveal` and `reveal_sensitive`"),
             ));
         }
     }
 
     let projection = query::projection(fields.as_deref(), resource, readable, &mut errors);
 
-    ApiErrors::check(errors).map(|()| projection)
+    ApiErrors::check(errors).map(|()| (projection, reveal))
 }
 
 #[derive(Clone, Debug)]
@@ -219,6 +233,8 @@ pub struct Authorized {
     /// The merged read permission, which also limits what a write responds with.
     pub read: Arc<ResolvedPermission>,
     pub plan: Plan,
+    /// Whether this read may return plaintext for sensitive fields.
+    pub reveal: bool,
 }
 
 impl Authorized {
@@ -270,7 +286,7 @@ impl Authorized {
 
     /// The update (a replace for `PUT`, a merge for `PATCH`) and the attributes it writes.
     pub fn update(&self) -> laravel::Result<(Sql, &Map<String, Value>)> {
-        let replaced = replaced_fields(&self.permission, &self.read);
+        let replaced = replaced_fields(&self.resource, &self.permission, &self.read);
         let (id, attributes, write) = match &self.plan {
             Plan::Replace { id, attributes } => (*id, attributes, Write::Replace { replaced: &replaced }),
             Plan::Update { id, attributes } => (*id, attributes, Write::Patch),

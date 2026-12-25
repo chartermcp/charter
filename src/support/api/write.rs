@@ -8,6 +8,7 @@ use super::error::{ApiError, ApiErrors};
 use crate::support::authz::{ApplyChecksError, Check, Claims, apply_checks};
 use crate::support::field_validations;
 use crate::support::registry::{FieldDef, FieldKind, ResourceDef};
+use crate::support::sensitive;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
@@ -86,7 +87,13 @@ impl Writer<'_> {
                 Some(Value::Null) if field.required => errors.push(required(field, true)),
                 Some(Value::Null) => {}
                 Some(value) => {
-                    if let Err(error) = check_value(field, value).await {
+                    if field.sensitive && sensitive::is_mask(value) {
+                        errors.push(ApiError::validation(
+                            "invalid_value",
+                            &field.name,
+                            format!("`{}` cannot be written as the masked placeholder", field.name),
+                        ));
+                    } else if let Err(error) = check_value(field, value).await {
                         errors.push(error);
                     }
                 }

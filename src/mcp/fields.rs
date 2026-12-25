@@ -64,6 +64,9 @@ struct FieldDefinition {
     enum_values: Option<Vec<String>>,
     /// The link to the target resource. Required for `relation` fields and only valid for them.
     relation: Option<Relation>,
+    /// Encrypt stored values and mask them on read. Defaults to false. Relation fields cannot be
+    /// sensitive. Charter refuses unique, searchable, and sortable bindings on sensitive fields.
+    sensitive: Option<bool>,
 }
 
 impl FieldDefinition {
@@ -75,6 +78,7 @@ impl FieldDefinition {
             description: self.description,
             enum_values: self.enum_values.map(|values| json!(values)),
             relations: self.relation.as_ref().map(to_json).transpose()?,
+            sensitive: self.sensitive.unwrap_or(false),
         })
     }
 }
@@ -110,6 +114,9 @@ struct UpdateField {
     description: Option<String>,
     enum_values: Option<Vec<String>>,
     relation: Option<Relation>,
+    /// Mark or unmark the field as sensitive. Omitted keeps the current value. Relation fields
+    /// cannot be sensitive.
+    sensitive: Option<bool>,
 }
 
 /// The rules for a field on one resource.
@@ -117,9 +124,11 @@ struct UpdateField {
 struct BindingRules {
     /// The value must be present on create. Defaults to false.
     required: Option<bool>,
+    /// Allow sorting by this field. Refused on sensitive fields.
     sortable: Option<bool>,
+    /// Allow searching this field. Refused on sensitive fields.
     searchable: Option<bool>,
-    /// Values must be unique across the resource's rows.
+    /// Values must be unique across the resource's rows. Refused on sensitive fields.
     unique: Option<bool>,
     /// The value used when a row omits the field. Must suit the field's type and pass its validations.
     default_value: Option<Value>,
@@ -129,7 +138,8 @@ struct BindingRules {
     validations: Option<Value>,
     /// Fill the field from another field on the same resource:
     /// `{"transform": "slug", "field": "title"}`. Transforms are `slug`, `lowercase`, `uppercase`, `trim`,
-    /// `prefix` (needs `prefix`) and `suffix` (needs `suffix`).
+    /// `prefix` (needs `prefix`) and `suffix` (needs `suffix`). Refused when this field or the source
+    /// field is sensitive.
     generated_from: Option<Value>,
     /// Optional editor section/group label for this field on the resource (max 64 characters).
     section: Option<String>,
@@ -236,7 +246,8 @@ impl Charter {
                     .into_iter()
                     .map(|field| field.name.clone())
                     .collect::<Vec<_>>();
-                ensure_binding(&validated, &mut binding, &siblings, "binding").await?;
+                let sensitive_siblings = sensitive_among(&siblings, &HashSet::new()).await?;
+                ensure_binding(&validated, &mut binding, &siblings, &sensitive_siblings, "binding").await?;
 
                 let field = fields::create(validated).await?;
                 fields::attach(&field, &resource, binding).await?;
@@ -290,6 +301,7 @@ impl Charter {
                     description: input.description.or_else(|| field.description.clone()),
                     enum_values,
                     relations,
+                    sensitive: input.sensitive.unwrap_or(field.sensitive),
                 },
             )
             .await?;
@@ -405,11 +417,17 @@ pub(crate) async fn prepare_fields(
         .iter()
         .map(|field| field.definition.name.clone())
         .collect::<Vec<_>>();
+    let pending_sensitive = fields
+        .iter()
+        .filter(|field| field.definition.sensitive.unwrap_or(false))
+        .map(|field| field.definition.name.clone())
+        .collect::<HashSet<_>>();
+    let sensitive_siblings = sensitive_among(&names, &pending_sensitive).await?;
     let mut prepared = Vec::with_capacity(fields.len());
     let mut problems = Vec::new();
 
     for field in fields {
-        match prepare_one(resource_name, &names, field).await? {
+        match prepare_one(resource_name, &names, field, &sensitive_siblings).await? {
             FieldCheck::Ready(item) => prepared.push(*item),
             FieldCheck::Problems(found) => problems.extend(found),
         }
@@ -436,7 +454,12 @@ pub(crate) async fn attach_prepared(resource: &Resource, prepared: Vec<PreparedF
     Ok(())
 }
 
-async fn prepare_one(resource_name: &str, names: &[String], field: AssignedField) -> laravel::Result<FieldCheck> {
+async fn prepare_one(
+    resource_name: &str,
+    names: &[String],
+    field: AssignedField,
+    sensitive_siblings: &HashSet<String>,
+) -> laravel::Result<FieldCheck> {
     let name = field.definition.name.clone();
     let mut binding = field.rules.into_binding();
     let at = format!("fields.{name}");
@@ -452,7 +475,15 @@ async fn prepare_one(resource_name: &str, names: &[String], field: AssignedField
         }
 
         let mut problems = Vec::new();
-        fields::check_binding(&BoundField::of(&existing), &mut binding, names, &at, &mut problems).await;
+        fields::check_binding(
+            &BoundField::of(&existing),
+            &mut binding,
+            names,
+            sensitive_siblings,
+            &at,
+            &mut problems,
+        )
+        .await;
 
         if !problems.is_empty() {
             return Ok(FieldCheck::Problems(problems));
@@ -465,7 +496,7 @@ async fn prepare_one(resource_name: &str, names: &[String], field: AssignedField
             Err(error) => return Ok(FieldCheck::Problems(vec![error.to_string()])),
         };
 
-        if let Err(error) = ensure_binding(&input, &mut binding, names, &at).await {
+        if let Err(error) = ensure_binding(&input, &mut binding, names, sensitive_siblings, &at).await {
             return Ok(FieldCheck::Problems(vec![error.to_string()]));
         }
 
@@ -510,6 +541,15 @@ fn agrees_with_existing(existing: &Field, definition: &FieldDefinition) -> Resul
         }
     }
 
+    if let Some(sensitive) = definition.sensitive
+        && existing.sensitive != sensitive
+    {
+        return Err(format!(
+            "field `{}` already exists as sensitive={}, not {sensitive}",
+            existing.name, existing.sensitive
+        ));
+    }
+
     Ok(())
 }
 
@@ -517,6 +557,7 @@ async fn ensure_binding(
     input: &FieldInput,
     binding: &mut Binding,
     siblings: &[String],
+    sensitive_siblings: &HashSet<String>,
     at: &str,
 ) -> laravel::Result<()> {
     let field_type = input.content_type.as_deref().unwrap_or("string");
@@ -524,9 +565,10 @@ async fn ensure_binding(
         name: &input.name,
         field_type,
         enum_values: input.enum_values.as_ref(),
+        sensitive: input.sensitive,
     };
     let mut errors = Vec::new();
-    fields::check_binding(&bound, binding, siblings, at, &mut errors).await;
+    fields::check_binding(&bound, binding, siblings, sensitive_siblings, at, &mut errors).await;
 
     if errors.is_empty() {
         Ok(())
@@ -573,4 +615,25 @@ fn in_attach_order(mut pending: Vec<PreparedField>) -> Result<Vec<PreparedField>
 
 fn generation_source(binding: &Binding) -> Option<&str> {
     binding.generated_from.as_ref()?.as_object()?.get("field")?.as_str()
+}
+
+async fn sensitive_among(names: &[String], pending: &HashSet<String>) -> laravel::Result<HashSet<String>> {
+    let wanted = names.iter().map(String::as_str).collect::<HashSet<_>>();
+    let mut sensitive = pending
+        .iter()
+        .filter(|name| wanted.contains(name.as_str()))
+        .cloned()
+        .collect::<HashSet<_>>();
+
+    if names.is_empty() {
+        return Ok(sensitive);
+    }
+
+    let stored = Field::query()
+        .filter(Field::deleted_at.is_null() & Field::sensitive.eq(true) & Field::name.is_in(names))
+        .pluck(Field::name)
+        .await?;
+    sensitive.extend(stored);
+
+    Ok(sensitive)
 }

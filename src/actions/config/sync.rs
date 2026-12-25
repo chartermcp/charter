@@ -6,12 +6,14 @@ use laravel::db;
 use laravel::model::{create, joined, update};
 
 use super::document::{BindingEntry, ConfigFile, FieldEntry, PermissionEntry, ResourceEntry};
+use crate::actions::fields;
 use crate::events::{
     FieldCreated, FieldDeleted, FieldUpdated, ResourceCreated, ResourceDeleted, ResourceDisabled, ResourceEnabled,
 };
 use crate::models::{Field, Permission, Resource, ResourceField, Role};
 use crate::support::authz::Action;
 use crate::support::ledger::{self, Link};
+use crate::support::sensitive;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Op {
@@ -322,6 +324,7 @@ async fn upsert_field(entry: &FieldEntry, op: Op, events: &mut Vec<Pending>) -> 
             content_type: Some(entry.field_type.clone()),
             enum_values: entry.enum_values.clone(),
             relations: entry.relations.clone(),
+            sensitive: entry.sensitive,
         })
         .await?;
         events.push(Pending::FieldCreated(field));
@@ -329,6 +332,10 @@ async fn upsert_field(entry: &FieldEntry, op: Op, events: &mut Vec<Pending>) -> 
     }
 
     let mut field = Field::find_live_by_name_or_fail(&entry.name).await?;
+    let was_sensitive = field.sensitive;
+    if entry.sensitive {
+        fields::refuse_sensitive_bindings(&field).await?;
+    }
     update!(field {
         field_type: entry.field_type.clone(),
         display_name: entry.display_name.clone(),
@@ -336,8 +343,10 @@ async fn upsert_field(entry: &FieldEntry, op: Op, events: &mut Vec<Pending>) -> 
         content_type: Some(entry.field_type.clone()),
         enum_values: entry.enum_values.clone(),
         relations: entry.relations.clone(),
+        sensitive: entry.sensitive,
     })
     .await?;
+    sensitive::rewrite_stored(&field, was_sensitive).await?;
     events.push(Pending::FieldUpdated(field));
 
     Ok(())

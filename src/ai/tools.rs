@@ -20,6 +20,7 @@ use crate::support::api::query::Param;
 use crate::support::api::{ApiError, ApiErrors};
 use crate::support::authz::{Action, Claims};
 use crate::support::registry::{Registry, ResourceDef, Snapshot};
+use crate::support::sensitive::MASK;
 
 const OPERATOR_SCHEMAS: [&str; 4] = ["users", "roles", "permissions", "configuration"];
 
@@ -114,6 +115,7 @@ fn field_json(field: &crate::support::registry::FieldDef) -> Value {
         "display_name": field.display_name,
         "description": field.description,
         "required": field.required,
+        "sensitive": field.sensitive,
         "enum_values": field.enum_values,
         "relation": field.relation.as_ref().map(|relation| relation.resource.clone()),
     })
@@ -147,8 +149,8 @@ pub async fn list_resources(agent: &AssistantAgent) -> laravel::Result<Value> {
     Ok(result)
 }
 
-/// Describe a resource and the fields attached to it. Operators can also describe `users`, `roles`,
-/// `permissions` and `configuration`.
+/// Describe a resource and the fields attached to it, including whether a field is sensitive.
+/// Operators can also describe `users`, `roles`, `permissions` and `configuration`.
 #[ai::tool]
 pub async fn describe_resource(
     agent: &AssistantAgent,
@@ -182,18 +184,22 @@ pub async fn describe_resource(
         .as_ref()
         .map(|permission| permission.fields.iter().map(String::as_str).collect());
 
-    let fields = resource
-        .fields
-        .iter()
-        .filter(|field| {
-            visible
-                .as_ref()
-                .is_none_or(|visible| visible.contains(field.name.as_str()))
-        })
-        .map(|field| field_json(field))
-        .collect::<Vec<_>>();
+    let mut fields = Vec::with_capacity(resource.fields.len());
+    let mut sensitive_fields = Vec::new();
+    for field in &resource.fields {
+        if visible
+            .as_ref()
+            .is_some_and(|visible| !visible.contains(field.name.as_str()))
+        {
+            continue;
+        }
+        if field.sensitive {
+            sensitive_fields.push(field.name.as_str());
+        }
+        fields.push(field_json(field));
+    }
 
-    Ok(json!({
+    let mut payload = json!({
         "resource": {
             "name": resource.name,
             "description": resource.description,
@@ -202,7 +208,16 @@ pub async fn describe_resource(
         },
         "fields": fields,
         "system_fields": ["id", "created_at", "updated_at"],
-    }))
+    });
+
+    if !sensitive_fields.is_empty() {
+        payload["sensitive_fields"] = json!(sensitive_fields);
+        payload["reads"] = json!(format!(
+            "Sensitive fields are returned as `{MASK}` when a value is stored, or null when the stored value is null. Assistant never reveals plaintext."
+        ));
+    }
+
+    Ok(payload)
 }
 
 async fn operator_schema(name: &str) -> laravel::Result<Value> {
@@ -314,6 +329,7 @@ fn filter_text(value: &Value) -> String {
 }
 
 /// List the records of a resource you can read, with optional filters, sorting and paging.
+/// Sensitive fields are returned masked.
 #[ai::tool]
 pub async fn list_records(
     agent: &AssistantAgent,
@@ -350,10 +366,10 @@ pub async fn list_records(
     let (statement, query) = access.list()?;
     let rows = statement.query()?.select().await?;
 
-    document::page(&access.resource, &rows, query)
+    document::page(&access.resource, &rows, query, false)
 }
 
-/// Show one record of a resource you can read.
+/// Show one record of a resource you can read. Sensitive fields are returned masked.
 #[ai::tool]
 pub async fn show_record(
     agent: &AssistantAgent,
@@ -382,5 +398,5 @@ pub async fn show_record(
 
     let row = access.show()?.query()?.select_one().await?;
 
-    document::found(&access.resource, row.as_ref())?.ok_or_else(|| rejected(document::missing(&access.resource)))
+    document::found(&access.resource, row.as_ref(), false)?.ok_or_else(|| rejected(document::missing(&access.resource)))
 }

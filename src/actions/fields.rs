@@ -13,7 +13,7 @@ use crate::actions::resources::optional_description;
 use crate::events::{FieldCreated, FieldDeleted, FieldUpdated};
 use crate::models::{Field, Resource, ResourceField};
 use crate::support::ledger::{self, Link};
-use crate::support::{field_validations, names, registry};
+use crate::support::{field_validations, names, registry, sensitive};
 
 pub const CONTENT_TYPES: &[&str] = &[
     "string",
@@ -59,6 +59,7 @@ pub struct FieldInput {
     pub description: Option<String>,
     pub enum_values: Option<Value>,
     pub relations: Option<Value>,
+    pub sensitive: bool,
 }
 
 pub async fn create(input: FieldInput) -> laravel::Result<Field> {
@@ -73,6 +74,7 @@ pub async fn create(input: FieldInput) -> laravel::Result<Field> {
         content_type: input.content_type,
         enum_values: input.enum_values,
         relations: input.relations,
+        sensitive: input.sensitive,
     })
     .await?;
 
@@ -83,8 +85,13 @@ pub async fn create(input: FieldInput) -> laravel::Result<Field> {
 
 pub async fn update(id: Uuid, input: FieldInput) -> laravel::Result<Field> {
     let mut field = Field::find_live_or_fail(id).await?;
+    let was_sensitive = field.sensitive;
     let input = checked(input, Some(field.id), &[]).await?;
     let field_type = input.content_type.clone().unwrap_or_else(|| String::from("string"));
+
+    if input.sensitive {
+        refuse_sensitive_bindings(&field).await?;
+    }
 
     update!(field {
         name: input.name,
@@ -94,8 +101,11 @@ pub async fn update(id: Uuid, input: FieldInput) -> laravel::Result<Field> {
         content_type: input.content_type,
         enum_values: input.enum_values,
         relations: input.relations,
+        sensitive: input.sensitive,
     })
     .await?;
+
+    sensitive::rewrite_stored(&field, was_sensitive).await?;
 
     FieldUpdated { field: field.clone() }.dispatch().await?;
 
@@ -145,6 +155,7 @@ async fn checked(mut input: FieldInput, except: Option<Uuid>, also_known: &[&str
     let mut errors = Vec::new();
 
     check_enum_values(field_type, input.enum_values.as_ref(), &at, &mut errors);
+    check_sensitive(field_type, input.sensitive, &at, &mut errors);
 
     let resources = Resource::all_live()
         .await?
@@ -250,18 +261,25 @@ fn not_attached(field: &Field, resource: &Resource) -> laravel::Error {
 }
 
 async fn checked_binding(field: &Field, resource: &Resource, mut binding: Binding) -> laravel::Result<Binding> {
-    let siblings = resource
-        .fields()
-        .joined()
-        .get()
-        .await?
-        .into_iter()
+    let bound = resource.fields().joined().get().await?;
+    let siblings = bound.iter().map(|sibling| sibling.name.clone()).collect::<Vec<_>>();
+    let sensitive_siblings = bound
+        .iter()
+        .filter(|sibling| sibling.sensitive)
         .map(|sibling| sibling.name.clone())
-        .collect::<Vec<_>>();
+        .collect::<HashSet<_>>();
 
     let mut errors = Vec::new();
 
-    check_binding(&BoundField::of(field), &mut binding, &siblings, "binding", &mut errors).await;
+    check_binding(
+        &BoundField::of(field),
+        &mut binding,
+        &siblings,
+        &sensitive_siblings,
+        "binding",
+        &mut errors,
+    )
+    .await;
 
     into_result(errors)?;
 
@@ -281,6 +299,7 @@ pub struct BoundField<'a> {
     pub name: &'a str,
     pub field_type: &'a str,
     pub enum_values: Option<&'a Value>,
+    pub sensitive: bool,
 }
 
 impl<'a> BoundField<'a> {
@@ -289,8 +308,61 @@ impl<'a> BoundField<'a> {
             name: &field.name,
             field_type: &field.field_type,
             enum_values: field.enum_values.as_ref(),
+            sensitive: field.sensitive,
         }
     }
+}
+
+pub fn check_sensitive(field_type: &str, sensitive: bool, at: &str, errors: &mut Vec<String>) {
+    if sensitive && field_type == "relation" {
+        errors.push(format!("{at}: relation fields cannot be sensitive"));
+    }
+}
+
+pub(crate) async fn refuse_sensitive_bindings(field: &Field) -> laravel::Result<()> {
+    let resources = field.resources().joined().get().await?;
+    let mut errors = Vec::new();
+
+    for resource in resources {
+        if resource.join.unique {
+            errors.push(format!(
+                "field `{}` cannot be sensitive while unique on `{}`",
+                field.name, resource.name
+            ));
+        }
+        if resource.join.searchable {
+            errors.push(format!(
+                "field `{}` cannot be sensitive while searchable on `{}`",
+                field.name, resource.name
+            ));
+        }
+        if resource.join.sortable {
+            errors.push(format!(
+                "field `{}` cannot be sensitive while sortable on `{}`",
+                field.name, resource.name
+            ));
+        }
+        if resource.join.generated_from.is_some() {
+            errors.push(format!(
+                "field `{}` cannot be sensitive while generatedFrom is set on `{}`",
+                field.name, resource.name
+            ));
+        }
+
+        for sibling in resource.fields().joined().get().await? {
+            let Some(generated) = sibling.join.generated_from.as_ref() else {
+                continue;
+            };
+            if generated.get("field").and_then(Value::as_str) == Some(field.name.as_str()) {
+                errors.push(format!(
+                    "field `{}` cannot be sensitive while `{}` on `{}` is generated from it",
+                    field.name, sibling.name, resource.name
+                ));
+            }
+        }
+    }
+
+    into_result(errors)
 }
 
 pub fn check_enum_values(field_type: &str, enum_values: Option<&Value>, at: &str, errors: &mut Vec<String>) {
@@ -386,9 +458,24 @@ pub async fn check_binding(
     field: &BoundField<'_>,
     binding: &mut Binding,
     siblings: &[String],
+    sensitive_siblings: &HashSet<String>,
     at: &str,
     errors: &mut Vec<String>,
 ) {
+    if field.sensitive {
+        if binding.unique {
+            errors.push(format!("{at}: unique is not allowed on a sensitive field"));
+        }
+        if binding.searchable {
+            errors.push(format!("{at}: searchable is not allowed on a sensitive field"));
+        }
+        if binding.sortable {
+            errors.push(format!("{at}: sortable is not allowed on a sensitive field"));
+        }
+        if binding.generated_from.is_some() {
+            errors.push(format!("{at}: generatedFrom cannot fill a sensitive field"));
+        }
+    }
     if let Some(validations) = &binding.validations {
         let parsed = if field.field_type == "enum" {
             parse_enum_validations(validations, field.enum_values)
@@ -413,7 +500,7 @@ pub async fn check_binding(
     }
 
     if let Some(generated) = &binding.generated_from {
-        check_generated_from(generated, field.name, siblings, at, errors);
+        check_generated_from(generated, field.name, siblings, sensitive_siblings, at, errors);
     }
 
     binding.section = binding
@@ -464,6 +551,7 @@ pub fn check_generated_from(
     generated: &Value,
     own_field: &str,
     siblings: &[String],
+    sensitive_siblings: &HashSet<String>,
     at: &str,
     errors: &mut Vec<String>,
 ) {
@@ -479,7 +567,11 @@ pub fn check_generated_from(
     }
 
     match object.get("field").and_then(Value::as_str) {
-        Some(source) if source != own_field && siblings.iter().any(|sibling| sibling == source) => {}
+        Some(source) if source != own_field && siblings.iter().any(|sibling| sibling == source) => {
+            if sensitive_siblings.contains(source) {
+                errors.push(format!("{at}: generatedFrom cannot use sensitive field `{source}`"));
+            }
+        }
         Some(source) => errors.push(format!(
             "{at}: generatedFrom field `{source}` must be another field on the same resource"
         )),

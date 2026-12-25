@@ -165,6 +165,7 @@ pub async fn update(
                     None
                 },
                 relations: field.relations.clone(),
+                sensitive: field.sensitive,
             },
         )
         .await

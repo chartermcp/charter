@@ -1,6 +1,6 @@
 # A config that uses every option the importer understands. The exhaustive tests in `exhaustive.rs` check that
-# every field type, validation rule, relation type, generatedFrom transform, filter operator and check operator
-# below survives an import, so keep this file complete when new options are added.
+# every field type, validation rule, relation type, generatedFrom transform, filter operator, check operator
+# and field flag below survives an import, so keep this file complete when new options are added.
 
 # ---------------------------------------------------------------------------
 # Fields: one of every content type, with every validation rule spread across them.
@@ -42,6 +42,12 @@ type = "string"
 name = "email"
 type = "string"
 displayName = "Email address"
+
+[[fields]]
+name = "api_key"
+type = "string"
+displayName = "API key"
+sensitive = true
 
 [[fields]]
 name = "website"
@@ -222,6 +228,7 @@ fields = [
   { field = "external_id", unique = true, defaultValue = "550e8400-e29b-41d4-a716-446655440000", validations = { uuid = true } },
   { field = "settings", defaultValue = { theme = "dark", retries = 3, ratio = 2.0, tags = ["a", "b"], nested = { enabled = true } } },
   { field = "payload", validations = { json = true } },
+  { field = "api_key" },
   # enums
   { field = "status", required = true, sortable = true, section = "Publishing", position = 1, defaultValue = "draft", validations = { one_of = ["draft", "review", "published"] } },
   { field = "priority", defaultValue = "low" },

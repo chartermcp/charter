@@ -19,14 +19,14 @@ pub async fn index(request: Request) -> laravel::Result<Response> {
     let (statement, query) = access.list()?;
     let rows = statement.query()?.select().await?;
 
-    document::collection(&access.resource, &rows, query)
+    document::collection(&access.resource, &rows, query, access.reveal)
 }
 
 pub async fn show(request: Request) -> laravel::Result<Response> {
     let access = Authorized::of(&request)?;
     let row = access.show()?.query()?.select_one().await?;
 
-    document::record(&access.resource, row.as_ref())
+    document::record(&access.resource, row.as_ref(), access.reveal)
 }
 
 pub async fn store(request: Request) -> laravel::Result<Response> {
@@ -39,7 +39,13 @@ pub async fn store(request: Request) -> laravel::Result<Response> {
         ledger::record_change(RecordChange::Created, &access.resource, id, attributes).await?;
     }
 
-    document::saved(&access.resource, attributes, row.as_ref(), StatusCode::CREATED)
+    document::saved(
+        &access.resource,
+        attributes,
+        row.as_ref(),
+        StatusCode::CREATED,
+        access.reveal,
+    )
 }
 
 /// `PUT` replaces the attributes the caller may write; `PATCH` merges the ones sent.
@@ -53,7 +59,13 @@ pub async fn update(request: Request) -> laravel::Result<Response> {
         ledger::record_change(RecordChange::Updated, &access.resource, id, attributes).await?;
     }
 
-    document::saved(&access.resource, attributes, row.as_ref(), StatusCode::OK)
+    document::saved(
+        &access.resource,
+        attributes,
+        row.as_ref(),
+        StatusCode::OK,
+        access.reveal,
+    )
 }
 
 pub async fn destroy(request: Request) -> laravel::Result<Response> {
@@ -108,7 +120,10 @@ async fn live_attributes(access: &Authorized, id: Uuid) -> laravel::Result<Map<S
 
     match row {
         Some(row) => match row.try_get::<Value>("attrs")? {
-            Value::Object(attributes) => Ok(attributes),
+            Value::Object(mut attributes) => {
+                crate::support::sensitive::decrypt_attributes(&access.resource, &mut attributes)?;
+                Ok(attributes)
+            }
             _ => Ok(Map::new()),
         },
         None => Ok(Map::new()),

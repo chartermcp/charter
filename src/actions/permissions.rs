@@ -43,6 +43,12 @@ pub async fn update(id: Uuid, rules: Rules) -> laravel::Result<Permission> {
     Permission::validate_payload(&fields, rules.filters.as_ref(), rules.checks.as_ref())
         .map_err(|error| laravel::Error::msg(error.to_string()))?;
 
+    let resource = Resource::query()
+        .filter(Resource::id.eq(permission.resource_id))
+        .first_or_fail()
+        .await?;
+    Permission::refuse_sensitive_rules(&resource, rules.filters.as_ref(), rules.checks.as_ref()).await?;
+
     update!(permission {
         fields: fields,
         filters: rules.filters,

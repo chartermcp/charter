@@ -17,7 +17,7 @@ async fn fields_create_list_view_attach_update_and_delete() {
     attach_field(&world, &id, &resource_id, false).await;
     let after_attach = world.cli(["fields:view", &id]).await;
     let updated = world
-        .cli_with(Cli::new(["fields:update", &id]).stdin("\n\nHeadline\n\n\n"))
+        .cli_with(Cli::new(["fields:update", &id]).stdin("\n\nHeadline\n\n\n\n"))
         .await;
     let after_update = world.cli(["fields:view", &id]).await;
     let deleted = cli_yes(&world, &["fields:delete", &id]).await;

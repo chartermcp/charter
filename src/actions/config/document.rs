@@ -82,6 +82,8 @@ pub struct FieldEntry {
     pub enum_values: Option<Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub relations: Option<Value>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub sensitive: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -140,6 +142,7 @@ impl ConfigFile {
                     description: field.description.clone(),
                     enum_values: field.enum_values.clone(),
                     relations: field.relations.clone(),
+                    sensitive: field.sensitive,
                 })
                 .collect(),
             ..Self::default()
@@ -253,6 +256,10 @@ impl ConfigFile {
         }
         self.permissions = deduped;
     }
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
 }
 
 fn strip_nulls(value: Option<Value>) -> Option<Value> {

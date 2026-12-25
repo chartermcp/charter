@@ -118,3 +118,24 @@ async fn viewing_an_unknown_id_fails(app: Application) -> laravel::Result<()> {
 
     Ok(())
 }
+
+#[laravel::test]
+async fn viewing_a_sensitive_field_prints_the_flag(app: Application) -> laravel::Result<()> {
+    // Arrange
+    let field = Field::factory()
+        .state(|field, _| field.name("api_key").display_name("API key").sensitive(true))
+        .create()
+        .await?;
+
+    // Act
+    let result = app.command(&format!("fields:view {}", field.id)).await;
+
+    // Assert
+    result
+        .assert_successful()
+        .assert_output_contains("Sensitive")
+        .assert_output_contains("Yes")
+        .assert_output_contains(&field.name);
+
+    Ok(())
+}

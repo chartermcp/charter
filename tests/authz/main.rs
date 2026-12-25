@@ -302,6 +302,7 @@ impl Rows {
             limit: MAX_LIMIT,
             offset: 0,
             fields: Vec::new(),
+            reveal: false,
         };
         let found = sql::list(&self.resource, &query, &filters, claims)
             .query()?
