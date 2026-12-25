@@ -328,6 +328,7 @@ async fn the_database_seeder_fills_the_console_with_a_ninety_day_history(app: Ap
     );
 
     assert_eq!(LedgerEntry::query().count().await?, 303);
+    assert_seeded_ledger_objects().await?;
     assert_recent("users", "created_at").await?;
     assert_recent("_tokens", "created_at").await?;
     assert_recent("_ledger_entries", "occurred_at").await?;
@@ -355,6 +356,25 @@ fn record_count(name: &str) -> u64 {
         "tickets" => 840,
         other => panic!("unexpected resource {other}"),
     }
+}
+
+async fn assert_seeded_ledger_objects() -> laravel::Result<()> {
+    let labeled_as_actor = laravel::db::default_connection()?
+        .query(
+            "SELECT count(*) AS n FROM _ledger_entries \
+             WHERE object->>'label' = subject->>'email'",
+        )
+        .select_one_as::<CountRow>()
+        .await?
+        .map(|row| row.n)
+        .unwrap_or(0);
+
+    assert_eq!(
+        labeled_as_actor, 0,
+        "seeded ledger objects should name the field, resource, or record they describe"
+    );
+
+    Ok(())
 }
 
 async fn assert_recent(table: &str, column: &str) -> laravel::Result<()> {

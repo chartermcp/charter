@@ -2,7 +2,7 @@ use laravel::http::{Next, middleware};
 use laravel::prelude::*;
 
 use crate::support::api::authorized::{Authorized, Caller, Grant, record_id};
-use crate::support::api::write::Mode;
+use crate::support::api::write::{Mode, WriteFailure};
 use crate::support::api::{ApiError, ApiErrors};
 use crate::support::authz::Action;
 use crate::support::registry::Registry;
@@ -43,6 +43,15 @@ impl From<ApiErrors> for Failure {
 impl From<laravel::Error> for Failure {
     fn from(error: laravel::Error) -> Self {
         Self::Server(error)
+    }
+}
+
+impl From<WriteFailure> for Failure {
+    fn from(failure: WriteFailure) -> Self {
+        match failure {
+            WriteFailure::Api(errors) => Self::Api(errors),
+            WriteFailure::Server(error) => Self::Server(error),
+        }
     }
 }
 

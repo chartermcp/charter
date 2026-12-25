@@ -51,6 +51,10 @@ pub struct Charter {
     #[env("CHARTER_REGISTRY_TTL", default = 30)]
     pub registry_ttl: i64,
 
+    /// How long generated docs, OpenAPI, and llms.txt stay in the cache, in seconds. `0` disables it.
+    #[env("CHARTER_DOCS_CACHE_TTL", default = 30)]
+    pub docs_cache_ttl: i64,
+
     /// Hide `/openapi.json`, `/openapi.yaml`, and `/.well-known/api-catalog`.
     #[env("CHARTER_DISABLE_OPENAPI", default = false)]
     pub disable_openapi: bool,
@@ -58,6 +62,10 @@ pub struct Charter {
     /// Hide `/docs` and `/docs/{resource}`.
     #[env("CHARTER_DISABLE_DOCS", default = false)]
     pub disable_docs: bool,
+
+    /// Hide `/llms.txt`, `/llms-full.txt`, and Markdown twins of the docs pages.
+    #[env("CHARTER_DISABLE_LLMS", default = false)]
+    pub disable_llms: bool,
 
     /// Hide `/console` and all admin control panel routes.
     #[env("CHARTER_DISABLE_CONSOLE", default = false)]
@@ -111,6 +119,22 @@ pub struct Charter {
     /// Supporting-site endpoint that reports whether `CHARTER_LICENSE` is valid for a host.
     #[env("CHARTER_LICENSE_VERIFY_URL", default = "https://chartermcp.com/api/licenses/verify")]
     pub license_verify_url: String,
+
+    /// Replace the generated `/llms.txt` H1. Defaults to `APP_NAME`.
+    #[env("CHARTER_LLMS_TITLE")]
+    pub llms_title: Option<String>,
+
+    /// Replace the generated `/llms.txt` blockquote summary.
+    #[env("CHARTER_LLMS_SUMMARY")]
+    pub llms_summary: Option<String>,
+
+    /// Serve this file as `/llms.txt` instead of generating it.
+    #[env("CHARTER_LLMS_PATH")]
+    pub llms_path: Option<String>,
+
+    /// Serve this file as `/llms-full.txt` instead of generating it.
+    #[env("CHARTER_LLMS_FULL_PATH")]
+    pub llms_full_path: Option<String>,
 }
 
 impl Charter {
@@ -173,6 +197,26 @@ impl Charter {
             .filter(|name| !name.is_empty())
     }
 
+    /// Trimmed `CHARTER_LLMS_TITLE`, or `None` when unset or blank.
+    pub fn llms_title(&self) -> Option<&str> {
+        trimmed(self.llms_title.as_deref())
+    }
+
+    /// Trimmed `CHARTER_LLMS_SUMMARY`, or `None` when unset or blank.
+    pub fn llms_summary(&self) -> Option<&str> {
+        trimmed(self.llms_summary.as_deref())
+    }
+
+    /// Trimmed `CHARTER_LLMS_PATH`, or `None` when unset or blank.
+    pub fn llms_path(&self) -> Option<&str> {
+        trimmed(self.llms_path.as_deref())
+    }
+
+    /// Trimmed `CHARTER_LLMS_FULL_PATH`, or `None` when unset or blank.
+    pub fn llms_full_path(&self) -> Option<&str> {
+        trimmed(self.llms_full_path.as_deref())
+    }
+
     /// Roles that should be attached when a user is created without an explicit role list.
     ///
     /// # Errors
@@ -194,4 +238,8 @@ impl Charter {
 
         Ok(vec![role])
     }
+}
+
+fn trimmed(value: Option<&str>) -> Option<&str> {
+    value.map(str::trim).filter(|value| !value.is_empty())
 }

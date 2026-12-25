@@ -1,10 +1,13 @@
 //! Reading and validating the JSON:API document of a create, replace or update.
 
+use laravel::db::{self, AssertSqlSafe};
 use laravel::str::Uuid;
 use laravel::time::Timestamp;
 use serde_json::{Map, Value};
 
 use super::error::{ApiError, ApiErrors};
+use crate::actions::fields::AUTH_USERS;
+use crate::models::User;
 use crate::support::authz::{ApplyChecksError, Check, Claims, apply_checks};
 use crate::support::field_validations;
 use crate::support::registry::{FieldDef, FieldKind, ResourceDef};
@@ -27,6 +30,33 @@ pub struct Writer<'a> {
     pub claims: &'a Claims,
 }
 
+/// A write that could not be completed: a client-facing API refusal, or a server failure.
+#[derive(Debug)]
+pub enum WriteFailure {
+    /// The request is refused with an API error document.
+    Api(ApiErrors),
+    /// The write could not be checked or encrypted because of a server failure.
+    Server(laravel::Error),
+}
+
+impl From<ApiError> for WriteFailure {
+    fn from(error: ApiError) -> Self {
+        Self::Api(error.into())
+    }
+}
+
+impl From<ApiErrors> for WriteFailure {
+    fn from(errors: ApiErrors) -> Self {
+        Self::Api(errors)
+    }
+}
+
+impl From<laravel::Error> for WriteFailure {
+    fn from(error: laravel::Error) -> Self {
+        Self::Server(error)
+    }
+}
+
 impl Writer<'_> {
     /// The attributes to store, with permission checks applied and defaults filled in.
     pub async fn parse(
@@ -34,7 +64,7 @@ impl Writer<'_> {
         mode: Mode,
         path_id: Option<Uuid>,
         body: Option<&[u8]>,
-    ) -> Result<Map<String, Value>, ApiErrors> {
+    ) -> Result<Map<String, Value>, WriteFailure> {
         let data = document(self.resource, path_id, body)?;
         let mut errors = Vec::new();
         let mut attributes = Map::new();
@@ -93,8 +123,14 @@ impl Writer<'_> {
                             &field.name,
                             format!("`{}` cannot be written as the masked placeholder", field.name),
                         ));
-                    } else if let Err(error) = check_value(field, value).await {
-                        errors.push(error);
+                    } else {
+                        match check_value(field, value).await {
+                            Ok(()) => {}
+                            Err(CheckError::Invalid(error)) => errors.push(error),
+                            Err(CheckError::Server(error)) => {
+                                return Err(WriteFailure::Server(error));
+                            }
+                        }
                     }
                 }
                 None if field.required
@@ -160,6 +196,7 @@ fn document(
     }
 
     if let (Some(path_id), Some(body_id)) = (path_id, data.get("id"))
+        // INTENTIONAL: a body id that is not a UUID cannot match the path id.
         && body_id.as_str().and_then(|id| id.parse::<Uuid>().ok()) != Some(path_id)
     {
         return Err(ApiError::conflict("`data.id` does not match the id in the URL")
@@ -211,18 +248,87 @@ fn forbidden_check(error: &ApplyChecksError) -> ApiError {
     }
 }
 
-async fn check_value(field: &FieldDef, value: &Value) -> Result<(), ApiError> {
-    let invalid = |detail: String| ApiError::validation("invalid_type", &field.name, detail);
+enum CheckError {
+    Invalid(ApiError),
+    Server(laravel::Error),
+}
+
+async fn check_value(field: &FieldDef, value: &Value) -> Result<(), CheckError> {
+    let invalid = |detail: String| CheckError::Invalid(ApiError::validation("invalid_type", &field.name, detail));
 
     check_type(field, value).map_err(invalid)?;
 
     if !field.validations.is_empty() {
         field_validations::validate_value(&field.name, value, &field.validations)
             .await
-            .map_err(|detail| ApiError::validation("invalid_value", &field.name, detail))?;
+            .map_err(|detail| CheckError::Invalid(ApiError::validation("invalid_value", &field.name, detail)))?;
+    }
+
+    if field.kind == FieldKind::Relation {
+        check_relation(field, value).await?;
     }
 
     Ok(())
+}
+
+async fn check_relation(field: &FieldDef, value: &Value) -> Result<(), CheckError> {
+    let Some(relation) = &field.relation else {
+        return Ok(());
+    };
+
+    let ids = if field.to_many {
+        value
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .collect::<Vec<_>>()
+    } else {
+        value.as_str().into_iter().collect::<Vec<_>>()
+    };
+
+    for id in ids {
+        if !related_live(&relation.resource, id).await.map_err(CheckError::Server)? {
+            return Err(CheckError::Invalid(ApiError::validation(
+                "invalid_value",
+                &field.name,
+                format!("`{}` must be the id of a live {} record", field.name, relation.resource),
+            )));
+        }
+    }
+
+    Ok(())
+}
+
+async fn related_live(target: &str, id: &str) -> laravel::Result<bool> {
+    // INTENTIONAL: a relation id that is not a UUID is not a live related record.
+    let Ok(uuid) = id.parse::<Uuid>() else {
+        return Ok(false);
+    };
+
+    if target == AUTH_USERS {
+        return Ok(User::query().filter(User::id.eq(uuid)).first().await?.is_some());
+    }
+
+    if !target
+        .chars()
+        .all(|character| character.is_ascii_alphanumeric() || character == '_')
+    {
+        return Ok(false);
+    }
+
+    let connection = db::default_connection()?;
+    if !connection.schema().has_table(target).await? {
+        return Ok(false);
+    }
+
+    let sql = format!("SELECT 1 AS found FROM \"{target}\" WHERE id = $1::uuid AND deleted_at IS NULL");
+    Ok(connection
+        .query(AssertSqlSafe(sql))
+        .bind(uuid)
+        .select_one()
+        .await?
+        .is_some())
 }
 
 fn check_type(field: &FieldDef, value: &Value) -> Result<(), String> {

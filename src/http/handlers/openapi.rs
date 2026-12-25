@@ -5,22 +5,32 @@ use laravel::prelude::*;
 use serde_json::Value;
 
 use crate::support::api::openapi;
+use crate::support::docs_cache;
 use crate::support::registry::Registry;
 
 const CATALOG_LINK: &str = "</.well-known/api-catalog>; rel=\"api-catalog\"";
 
 pub async fn json() -> laravel::Result<Response> {
-    Ok(Json(specification().await?).into_response())
+    let document = docs_cache::remember("openapi.json", specification()).await?;
+
+    Ok(crate::http::handlers::llms::with_described_by(
+        Json(document).into_response(),
+    ))
 }
 
 pub async fn yaml() -> laravel::Result<Response> {
-    let document = specification().await?;
-    let body = serde_yml::to_string(&document).map_err(|error| laravel::Error::msg(error.to_string()))?;
+    let body = docs_cache::remember("openapi.yaml", async {
+        let document = specification().await?;
+        Ok(serde_yml::to_string(&document)?)
+    })
+    .await?;
 
     // Browsers download application/yaml; text/yaml displays inline...
-    Ok((StatusCode::OK, body)
-        .into_response()
-        .with_header("content-type", "text/yaml; charset=utf-8"))
+    Ok(crate::http::handlers::llms::with_described_by(
+        (StatusCode::OK, body)
+            .into_response()
+            .with_header("content-type", "text/yaml; charset=utf-8"),
+    ))
 }
 
 pub async fn catalog(request: Request) -> laravel::Result<Response> {
@@ -32,8 +42,15 @@ pub async fn catalog(request: Request) -> laravel::Result<Response> {
             .with_header("content-type", "application/linkset+json")
     };
 
-    response = response.with_header("link", CATALOG_LINK);
+    response = response.with_header("link", catalog_link());
     Ok(response)
+}
+
+fn catalog_link() -> String {
+    match crate::support::api::llms::described_by() {
+        Some(described) => format!("{CATALOG_LINK}, {described}"),
+        None => CATALOG_LINK.to_string(),
+    }
 }
 
 async fn specification() -> laravel::Result<Value> {

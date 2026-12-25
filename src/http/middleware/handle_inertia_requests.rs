@@ -57,7 +57,12 @@ struct SharedConsole {
 impl inertia::Middleware for HandleInertiaRequests {
     async fn share(&self, request: &Request) -> laravel::Result<Props> {
         let charter = auth_gates::charter();
-        let user: Option<User> = request.user().await?;
+        // INTENTIONAL: cookieless public docs have no session, so they share no signed-in user.
+        let user: Option<User> = if request.session().is_ok() {
+            request.user().await?
+        } else {
+            None
+        };
         let shared_user = user.as_ref().map(|user| SharedUser {
             id: user.id,
             name: user.name.clone(),
@@ -76,6 +81,7 @@ impl inertia::Middleware for HandleInertiaRequests {
 
         Ok(props! {
             name => laravel::config().app.name.clone(),
+            // INTENTIONAL: public docs have no session, so there is no flash status to share.
             status => request.session().ok().and_then(|session| session.get::<String>("status")),
             auth => props! {
                 user => shared_user,

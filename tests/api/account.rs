@@ -254,5 +254,12 @@ async fn account_writes_require_a_json_content_type(app: Application) -> laravel
         .await
         .assert_unsupported_media_type();
 
+    app.patch("/api/user")
+        .token(&token)
+        .header("content-type", "application/vnd.api+json")
+        .body(r#"{"name":"Ada Lovelace"}"#)
+        .await
+        .assert_unsupported_media_type();
+
     Ok(())
 }

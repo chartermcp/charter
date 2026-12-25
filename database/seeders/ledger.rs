@@ -43,7 +43,7 @@ pub async fn ledger() -> laravel::Result<()> {
         let source = SOURCES[slot % SOURCES.len()];
         let action = ACTIONS[slot % ACTIONS.len()];
         let age = if index < 14 {
-            u32::try_from(index).expect("a day index below 14 fits in u32") * 24 * 3600 + rng.u32(1..12 * 3600)
+            u32::try_from(index).expect("BUG: a day index below 14 fits in u32") * 24 * 3600 + rng.u32(1..12 * 3600)
         } else {
             rng.u32(1..=HISTORY_SECONDS)
         };
@@ -61,7 +61,7 @@ async fn insert(actor: &User, action: &str, source: &str, age_seconds: u32) -> l
         "email": actor.email,
         "label": actor.email,
     });
-    let object = object_for(action, actor);
+    let object = object_for(action);
     let data = summary_for(action);
 
     db::default_connection()?
@@ -85,14 +85,17 @@ async fn insert(actor: &User, action: &str, source: &str, age_seconds: u32) -> l
     Ok(())
 }
 
-fn object_for(action: &str, actor: &User) -> Value {
-    let kind = action.split('.').next().unwrap_or("record");
-
-    json!({
-        "type": kind,
-        "id": actor.id.to_string(),
-        "label": actor.email,
-    })
+fn object_for(action: &str) -> Value {
+    match action {
+        "field.attached" => json!({ "type": "field", "id": "status", "label": "status" }),
+        "resource.updated" => json!({ "type": "resource", "id": "articles", "label": "articles" }),
+        "record.created" | "record.updated" => json!({ "type": "record", "id": "articles", "label": "articles" }),
+        "permission.updated" => json!({ "type": "permission", "id": "articles", "label": "articles read" }),
+        "role.assigned" => json!({ "type": "role", "id": "editor", "label": "editor" }),
+        "token.created" => json!({ "type": "token", "id": "api", "label": "api" }),
+        "user.created" => json!({ "type": "user", "id": "seeded", "label": "seeded user" }),
+        _ => json!({ "type": "record", "id": "articles", "label": "articles" }),
+    }
 }
 
 fn summary_for(action: &str) -> Value {

@@ -32,6 +32,10 @@ pub fn routes(route: &mut Router) {
             route.delete("/console/fields/{id}", console::fields::destroy);
 
             // Records
+            route.get(
+                "/console/resources/{name}/relation-options",
+                console::relation_options::index,
+            );
             route.get("/console/resources/{name}/records", console::records::index);
             route.get("/console/resources/{name}/records/create", console::records::create);
             route.post("/console/resources/{name}/records", console::records::store);

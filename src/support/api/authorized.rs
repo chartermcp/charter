@@ -14,8 +14,8 @@ use laravel::prelude::Request;
 use super::error::{ApiError, ApiErrors};
 use super::query::{self, ListQuery, Param};
 use super::sql::{self, Sql, Write};
-use super::write::{Mode, Writer};
-use crate::support::authz::{Action, Claims, ResolvedPermission};
+use super::write::{Mode, WriteFailure, Writer};
+use crate::support::authz::{Action, Claims, Filter, ResolvedPermission};
 use crate::support::registry::{ResourceDef, Snapshot};
 use crate::support::sensitive;
 use crate::support::tokens::Principal;
@@ -113,7 +113,7 @@ impl Grant {
     }
 
     /// A create, replace or update, from its JSON:API document.
-    pub async fn write(self, mode: Mode, id: Option<Uuid>, body: Option<&[u8]>) -> Result<Authorized, ApiErrors> {
+    pub async fn write(self, mode: Mode, id: Option<Uuid>, body: Option<&[u8]>) -> Result<Authorized, WriteFailure> {
         let replaced = replaced_fields(&self.resource, &self.permission, &self.read);
         let writer = Writer {
             resource: &self.resource,
@@ -123,8 +123,7 @@ impl Grant {
             claims: &self.claims,
         };
         let mut attributes = writer.parse(mode, id, body).await?;
-        sensitive::encrypt_writes(&self.resource, &mut attributes)
-            .map_err(|error| ApiErrors::from(ApiError::bad_request(error.to_string())))?;
+        sensitive::encrypt_writes(&self.resource, &mut attributes)?;
 
         let plan = match (mode, id) {
             (Mode::Create, _) => Plan::Create { attributes },
@@ -250,10 +249,22 @@ impl Authorized {
         query::bound(&self.resource, &self.read.fields)
     }
 
+    /// Row filters for this request. Updates and deletes also apply the read grant, so a row
+    /// `GET` hides is missing here too.
+    #[must_use]
+    pub fn row_filters(&self) -> Vec<Filter> {
+        match &self.plan {
+            Plan::Replace { .. } | Plan::Update { .. } | Plan::Delete { .. } => {
+                touched_rows(&self.permission, &self.read)
+            }
+            Plan::List(_) | Plan::Show { .. } | Plan::Create { .. } => self.permission.filters.clone(),
+        }
+    }
+
     pub fn list(&self) -> laravel::Result<(Sql, &ListQuery)> {
         match &self.plan {
             Plan::List(query) => Ok((
-                sql::list(&self.resource, query, &self.permission.filters, &self.claims),
+                sql::list(&self.resource, query, &self.row_filters(), &self.claims),
                 query,
             )),
             _ => Err(wrong_plan()),
@@ -266,7 +277,7 @@ impl Authorized {
                 &self.resource,
                 *id,
                 fields,
-                &self.permission.filters,
+                &self.row_filters(),
                 &self.claims,
             )),
             _ => Err(wrong_plan()),
@@ -299,7 +310,7 @@ impl Authorized {
             attributes,
             &write,
             &self.response_fields(),
-            &self.permission.filters,
+            &self.row_filters(),
             &self.claims,
         );
 
@@ -308,10 +319,27 @@ impl Authorized {
 
     pub fn delete(&self) -> laravel::Result<Sql> {
         match &self.plan {
-            Plan::Delete { id } => Ok(sql::delete(&self.resource, *id, &self.permission.filters, &self.claims)),
+            Plan::Delete { id } => Ok(sql::delete(&self.resource, *id, &self.row_filters(), &self.claims)),
             _ => Err(wrong_plan()),
         }
     }
+}
+
+fn touched_rows(permission: &ResolvedPermission, read: &ResolvedPermission) -> Vec<Filter> {
+    if read.permission_ids.is_empty() {
+        return vec![
+            Filter::IsNull {
+                field: String::from("id"),
+            },
+            Filter::IsNotNull {
+                field: String::from("id"),
+            },
+        ];
+    }
+
+    let mut filters = permission.filters.clone();
+    filters.extend(read.filters.iter().cloned());
+    filters
 }
 
 fn wrong_plan() -> laravel::Error {

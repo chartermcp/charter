@@ -40,18 +40,27 @@ pub fn configure() -> ApplicationBuilder {
             let charter = config.section::<crate::config::charter::Charter>();
             let docs_enabled = !charter.disable_docs;
             let openapi_enabled = !charter.disable_openapi;
+            let llms_enabled = !charter.disable_llms;
             let console_enabled = !charter.disable_console;
 
             routing
-                .web(move |route| routes::web::routes(route, docs_enabled, console_enabled))
+                .web(move |route| routes::web::routes(route, console_enabled))
                 .api(routes::api::routes)
                 .routes(routes::v1::routes)
                 .routes(routes::mcp::routes)
                 .channels(routes::channels::routes)
                 .health("/up");
 
+            if docs_enabled {
+                routing.routes(routes::docs::routes);
+            }
+
             if openapi_enabled {
                 routing.routes(routes::openapi::routes);
+            }
+
+            if llms_enabled {
+                routing.routes(move |route| routes::llms::routes(route, docs_enabled));
             }
         })
         .with_middleware(|middleware, _| {
@@ -81,6 +90,13 @@ pub fn configure() -> ApplicationBuilder {
                 }
 
                 None
+            });
+            errors.respond(|response, _error, request| {
+                if request.path().ends_with(".md") && response.status() == StatusCode::NOT_FOUND {
+                    return crate::http::handlers::llms::markdown_not_found(request.path());
+                }
+
+                response
             });
             errors.render(|error: &TooManyAttempts, request, status| {
                 if !wants_json_api_throttle(request) {

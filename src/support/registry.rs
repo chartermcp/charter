@@ -303,8 +303,7 @@ impl Registry {
 /// Drop this process's snapshot so the next request reloads it.
 pub async fn invalidate() -> laravel::Result<()> {
     laravel::resolve::<Registry>().await?.forget();
-
-    Ok(())
+    crate::support::docs_cache::bump().await
 }
 
 /// Drop the snapshot whenever a model it is built from changes.

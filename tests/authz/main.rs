@@ -332,7 +332,11 @@ impl Rows {
     /// Both paths admit exactly the rows whose `value` is listed.
     async fn assert_admits(&self, filters: Value, claims: &Claims, values: &[Value]) -> laravel::Result<()> {
         let expected = values.iter().map(|value| json!({ "value": value })).collect::<Vec<_>>();
+        self.assert_admits_data(filters, claims, &expected).await
+    }
 
+    /// Both paths admit exactly these stored `data` objects, including a missing field as `{}`.
+    async fn assert_admits_data(&self, filters: Value, claims: &Claims, expected: &[Value]) -> laravel::Result<()> {
         assert_eq!(
             self.admitted_by_sql(&filters, claims).await?,
             expected,
@@ -601,10 +605,16 @@ async fn equality_rules_treat_differently_written_numbers_as_one(app: Applicatio
             &equal,
         )
         .await?;
-        rows.assert_admits(
+        let mut nin_expected = different
+            .iter()
+            .map(|value| json!({ "value": value }))
+            .collect::<Vec<_>>();
+        nin_expected.push(json!({ "value": Value::Null }));
+        nin_expected.push(json!({}));
+        rows.assert_admits_data(
             json!([{ "field": "value", "operator": "nin", "values": listed }]),
             &claims,
-            &different,
+            &nin_expected,
         )
         .await?;
 
@@ -628,7 +638,7 @@ async fn equality_rules_treat_differently_written_numbers_as_one(app: Applicatio
 }
 
 #[laravel::test]
-async fn equality_rules_never_admit_missing_or_null_values(app: Application) -> laravel::Result<()> {
+async fn equality_rules_treat_missing_and_null_values(app: Application) -> laravel::Result<()> {
     let rows = Rows::of_values(&app, &[json!(5), json!(7), Value::Null]).await?;
     let claims = Claims {
         id: Some("5".to_string()),
@@ -636,20 +646,30 @@ async fn equality_rules_never_admit_missing_or_null_values(app: Application) -> 
 
     for (filter, expected) in [
         (json!({ "operator": "neq", "value": 5 }), vec![json!(7)]),
-        (json!({ "operator": "nin", "values": [5] }), vec![json!(7)]),
+        (json!({ "operator": "nin", "values": [5] }), vec![json!(7), Value::Null]),
         (json!({ "operator": "neq", "value": "abc" }), vec![json!(5), json!(7)]),
         (json!({ "operator": "eq", "value": null }), vec![]),
         (json!({ "operator": "neq", "value": null }), vec![]),
         (json!({ "operator": "in", "values": [5, null] }), vec![json!(5)]),
-        (json!({ "operator": "nin", "values": [5, null] }), vec![]),
-        (json!({ "operator": "nin", "values": ["abc", null] }), vec![]),
+        (json!({ "operator": "nin", "values": [5, null] }), vec![Value::Null]),
+        (json!({ "operator": "nin", "values": ["abc", null] }), vec![Value::Null]),
         (json!({ "operator": "eq", "claim": "id" }), vec![json!(5)]),
         (json!({ "operator": "neq", "claim": "id" }), vec![json!(7)]),
     ] {
         let mut filter = filter;
         filter["field"] = json!("value");
+        let filters = json!([filter]);
 
-        rows.assert_admits(json!([filter]), &claims, &expected).await?;
+        if filter["operator"] == "nin" {
+            let mut expected = expected
+                .iter()
+                .map(|value| json!({ "value": value }))
+                .collect::<Vec<_>>();
+            expected.push(json!({}));
+            rows.assert_admits_data(filters, &claims, &expected).await?;
+        } else {
+            rows.assert_admits(filters, &claims, &expected).await?;
+        }
     }
 
     Ok(())

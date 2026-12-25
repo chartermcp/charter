@@ -319,5 +319,5 @@ fn is_json_content_type(request: &Request) -> bool {
     };
     let media_type = content_type.split(';').next().unwrap_or(content_type).trim();
 
-    media_type.eq_ignore_ascii_case("application/json") || media_type.to_ascii_lowercase().ends_with("+json")
+    media_type.eq_ignore_ascii_case("application/json")
 }

@@ -15,7 +15,7 @@ use crate::support::api::authorized::{Caller, Grant, Plan, record_id};
 use crate::support::api::document;
 use crate::support::api::query::{self, MAX_OFFSET, Param};
 use crate::support::api::sql;
-use crate::support::api::write::Mode;
+use crate::support::api::write::{Mode, WriteFailure};
 use crate::support::api::{ApiError, ApiErrors};
 use crate::support::authz::{Action, Claims};
 use crate::support::ledger::{self, Entry, RecordChange};
@@ -76,9 +76,9 @@ struct RecordFieldMeta {
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-struct RelationOption {
-    id: String,
-    label: String,
+pub(crate) struct RelationOption {
+    pub(crate) id: String,
+    pub(crate) label: String,
 }
 
 #[derive(Serialize)]
@@ -282,7 +282,8 @@ pub async fn store(
     let access = match Grant::check(Arc::clone(&resource_def), Action::Create, caller, false).map_err(ApiErrors::from) {
         Ok(grant) => match grant.write(Mode::Create, None, Some(&body)).await {
             Ok(access) => access,
-            Err(errors) => invalid!(record => format_api_errors(&errors)),
+            Err(WriteFailure::Api(errors)) => invalid!(record => format_api_errors(&errors)),
+            Err(WriteFailure::Server(error)) => return Err(error),
         },
         Err(errors) => invalid!(record => format_api_errors(&errors)),
     };
@@ -385,7 +386,8 @@ pub async fn update(
     let access = match Grant::check(Arc::clone(&resource_def), Action::Update, caller, true).map_err(ApiErrors::from) {
         Ok(grant) => match grant.write(Mode::Patch, Some(id), Some(&body)).await {
             Ok(access) => access,
-            Err(errors) => invalid!(record => format_api_errors(&errors)),
+            Err(WriteFailure::Api(errors)) => invalid!(record => format_api_errors(&errors)),
+            Err(WriteFailure::Server(error)) => return Err(error),
         },
         Err(errors) => invalid!(record => format_api_errors(&errors)),
     };
@@ -708,26 +710,7 @@ async fn load_relation_options(
             continue;
         }
 
-        let mut candidates = if target == AUTH_USERS {
-            match User::query().order_by(User::name).limit(100).get().await {
-                Ok(users) => users
-                    .into_iter()
-                    .map(|user| RelationOption {
-                        id: user.id.to_string(),
-                        label: format!("{} ({})", user.name, user.email),
-                    })
-                    .collect(),
-                Err(error) => {
-                    tracing::warn!(target, %error, "Failed to load user options for relation field");
-                    Vec::new()
-                }
-            }
-        } else {
-            match snapshot.resource(target) {
-                Some(target_def) => readable_options(&target_def, caller).await?,
-                None => Vec::new(),
-            }
-        };
+        let mut candidates = options_for_target(target, snapshot, caller, None).await?;
 
         if let Some(needed) = current_ids.get(target) {
             include_current_options(target, snapshot, caller, needed, &mut candidates).await?;
@@ -848,10 +831,69 @@ async fn related_option(
     }))
 }
 
+pub(crate) async fn search_relation_options(
+    resource: &ResourceDef,
+    snapshot: &Snapshot,
+    caller: &Caller,
+    target: &str,
+    search: Option<&str>,
+    current: Option<&Map<String, Value>>,
+) -> laravel::Result<Vec<RelationOption>> {
+    let mut candidates = options_for_target(target, snapshot, caller, search).await?;
+    if let Some(needed) = current
+        .map(|attributes| relation_ids(resource, attributes))
+        .and_then(|ids| ids.get(target).cloned())
+    {
+        include_current_options(target, snapshot, caller, &needed, &mut candidates).await?;
+    }
+    Ok(candidates)
+}
+
+async fn options_for_target(
+    target: &str,
+    snapshot: &Snapshot,
+    caller: &Caller,
+    search: Option<&str>,
+) -> laravel::Result<Vec<RelationOption>> {
+    if target == AUTH_USERS {
+        return user_options(search).await;
+    }
+
+    match snapshot.resource(target) {
+        Some(target_def) => readable_options(&target_def, caller, search).await,
+        None => Ok(Vec::new()),
+    }
+}
+
+async fn user_options(search: Option<&str>) -> laravel::Result<Vec<RelationOption>> {
+    let mut query = User::query().order_by(User::name).limit(100);
+    if let Some(term) = search.map(str::trim).filter(|term| !term.is_empty()) {
+        query = query.filter(User::name.contains(term) | User::email.contains(term));
+    }
+
+    match query.get().await {
+        Ok(users) => Ok(users
+            .into_iter()
+            .map(|user| RelationOption {
+                id: user.id.to_string(),
+                label: format!("{} ({})", user.name, user.email),
+            })
+            .collect()),
+        Err(error) => {
+            tracing::warn!(target = AUTH_USERS, %error, "failed to load user options for relation field");
+            Ok(Vec::new())
+        }
+    }
+}
+
 /// Recent readable records of `resource`, labelled for relation pickers.
 ///
 /// Labels use the first naming field the caller can read, or the id.
-async fn readable_options(resource: &Arc<ResourceDef>, caller: &Caller) -> laravel::Result<Vec<RelationOption>> {
+async fn readable_options(
+    resource: &Arc<ResourceDef>,
+    caller: &Caller,
+    search: Option<&str>,
+) -> laravel::Result<Vec<RelationOption>> {
     if !table_exists(&resource.name).await {
         return Ok(Vec::new());
     }
@@ -861,7 +903,7 @@ async fn readable_options(resource: &Arc<ResourceDef>, caller: &Caller) -> larav
         (String::from("_sort"), Param::Text(String::from("-updated_at"))),
     ];
     // INTENTIONAL: a missing read grant yields no relation options rather than failing the editor.
-    let Ok(page) = list_page(resource, caller.clone(), params, None).await? else {
+    let Ok(page) = list_page(resource, caller.clone(), params, search).await? else {
         return Ok(Vec::new());
     };
 
@@ -877,7 +919,7 @@ async fn readable_options(resource: &Arc<ResourceDef>, caller: &Caller) -> larav
 fn relation_label(id: &str, attributes: Option<&Map<String, Value>>) -> String {
     attributes
         .and_then(|attributes| {
-            ["title", "name", "slug", "email", "label"]
+            ["title", "name", "full_name", "subject", "sku", "slug", "email", "label"]
                 .iter()
                 .find_map(|key| attributes.get(*key).and_then(Value::as_str))
         })

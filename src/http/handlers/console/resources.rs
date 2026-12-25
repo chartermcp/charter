@@ -100,15 +100,20 @@ const fn default_true() -> bool {
     true
 }
 
-pub async fn index() -> laravel::Result<Response> {
+pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<Response> {
     let mut live = Resource::all_live().await?;
     live.sort_by(|left, right| left.name.cmp(&right.name));
 
-    if let Some(first) = live.first() {
-        return Ok(Redirect::to(format!("/console/resources/{}/records", first.name)).into_response());
+    if live.is_empty() {
+        return Ok(inertia::render("console/resources/Empty", props! {}).into_response());
     }
 
-    Ok(inertia::render("console/resources/Empty", props! {}).into_response())
+    let mut resources = Vec::with_capacity(live.len());
+    for resource in live {
+        resources.push(resource_detail(&resource, &user).await?);
+    }
+
+    Ok(inertia::render("console/resources/Index", props! { resources }).into_response())
 }
 
 pub async fn store(Valid(input): Valid<StoreResourceInput>) -> laravel::Result<Redirect> {
@@ -376,6 +381,7 @@ async fn resource_detail(resource: &Resource, user: &User) -> laravel::Result<Re
 
 /// How many live records `caller` can read: none without a read grant.
 pub(crate) async fn readable_record_count(resource: &Arc<ResourceDef>, caller: Caller) -> laravel::Result<i64> {
+    // INTENTIONAL: a missing read grant means the caller can read no records of this resource.
     let Ok(grant) = Grant::check(Arc::clone(resource), Action::Read, caller, false) else {
         return Ok(0);
     };

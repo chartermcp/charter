@@ -212,7 +212,8 @@ async fn the_spec_matches_the_enabled_resources(app: Application) -> laravel::Re
     assert!(get["description"].as_str().is_some_and(|text| !text.is_empty()));
     assert!(parameter(get, "id").is_none());
     assert!(parameter(get, "fields").is_some());
-    assert!(parameter(get, "reveal").is_none());
+    assert!(parameter(get, "reveal").is_some());
+    assert!(parameter(get, "reveal_sensitive").is_some());
     assert_eq!(
         spec["paths"]["/v1/posts/{id}"]["parameters"][0]["$ref"],
         "#/components/parameters/RecordId"
@@ -320,7 +321,10 @@ async fn the_spec_matches_the_enabled_resources(app: Application) -> laravel::Re
     catalog
         .assert_ok()
         .assert_header("content-type", "application/linkset+json")
-        .assert_header("link", "</.well-known/api-catalog>; rel=\"api-catalog\"");
+        .assert_header(
+            "link",
+            "</.well-known/api-catalog>; rel=\"api-catalog\", </llms.txt>; rel=\"describedby\"; type=\"text/markdown\"",
+        );
     let catalog = catalog.json();
     let anchor = catalog["linkset"][0]["anchor"].as_str().expect("anchor");
     assert!(anchor.ends_with("/v1"), "{anchor}");
@@ -332,13 +336,22 @@ async fn the_spec_matches_the_enabled_resources(app: Application) -> laravel::Re
         .collect::<Vec<_>>();
     assert!(hrefs.iter().any(|href| href.ends_with("/openapi.json")));
     assert!(hrefs.iter().any(|href| href.ends_with("/openapi.yaml")));
-    assert!(catalog["linkset"][0].get("service-doc").is_none());
-    assert!(catalog["linkset"][0].get("service-meta").is_none());
+    let docs = catalog["linkset"][0]["service-doc"][0]["href"]
+        .as_str()
+        .expect("service-doc");
+    assert!(docs.ends_with("/docs"), "{docs}");
+    let llms = catalog["linkset"][0]["service-meta"][0]["href"]
+        .as_str()
+        .expect("service-meta");
+    assert!(llms.ends_with("/llms.txt"), "{llms}");
 
     app.request(Method::HEAD, "/.well-known/api-catalog")
         .await
         .assert_ok()
-        .assert_header("link", "</.well-known/api-catalog>; rel=\"api-catalog\"");
+        .assert_header(
+            "link",
+            "</.well-known/api-catalog>; rel=\"api-catalog\", </llms.txt>; rel=\"describedby\"; type=\"text/markdown\"",
+        );
 
     Ok(())
 }
@@ -394,6 +407,50 @@ async fn error_responses_document_the_error_document(app: Application) {
             .as_str()
             .is_some_and(|text| text.contains("bearer token"))
     );
+}
+
+#[laravel::test]
+async fn the_spec_is_cached_and_refreshes_after_a_schema_change(app: Application) -> laravel::Result<()> {
+    let mut posts = Resource::factory()
+        .state(|resource, _| resource.name("posts").description("Blog posts"))
+        .create()
+        .await?;
+
+    let first = app.get("/openapi.json").await;
+    first.assert_ok().assert_header("cache-control", "public, max-age=30");
+    assert!(
+        first.json()["paths"]["/v1/posts"]["get"]["description"]
+            .as_str()
+            .is_some_and(|text| text.contains("Blog posts"))
+    );
+
+    let cached = app.get("/openapi.json").await.assert_ok().json();
+    assert_eq!(cached, first.json());
+
+    laravel::model::update!(posts {
+        description: Some("Updated posts".to_string()),
+    })
+    .await?;
+
+    let fresh = app.get("/openapi.json").await.assert_ok().json();
+    assert!(
+        fresh["paths"]["/v1/posts"]["get"]["description"]
+            .as_str()
+            .is_some_and(|text| text.contains("Updated posts")),
+        "{fresh}"
+    );
+
+    app.travel(31.seconds());
+
+    let expired = app.get("/openapi.json").await.assert_ok().json();
+    assert!(
+        expired["paths"]["/v1/posts"]["get"]["description"]
+            .as_str()
+            .is_some_and(|text| text.contains("Updated posts")),
+        "{expired}"
+    );
+
+    Ok(())
 }
 
 #[laravel::test(app = without_openapi)]
@@ -573,7 +630,7 @@ async fn writable_enums_and_examples_follow_binding_rules(app: Application) -> l
         ["data"]["attributes"];
     assert_eq!(example["email"], "ada@example.com");
     assert_eq!(example["website"], "https://example.com");
-    assert_eq!(example["sku"], "ABC-1234");
+    assert_eq!(example["sku"], "DOC-0001");
     assert_eq!(example["status"], "published");
     let due = example["due_at"].as_str().expect("due_at");
     assert_ne!(due, "2020-01-01T00:00:00Z");

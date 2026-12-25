@@ -1,5 +1,5 @@
 import { Link, router } from '@inertiajs/react';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 
 import { ConfirmDialog } from '../../../components/console/ConfirmDialog';
 import { ConsoleButton } from '../../../components/console/ConsoleButton';
@@ -193,6 +193,164 @@ function findRelationOption(options: RelationOption[], id: string): RelationOpti
     return (
         options.find((option) => option.id === id) ??
         options.find((option) => option.id.toLowerCase() === id.toLowerCase())
+    );
+}
+
+function mergeRelationOptions(primary: RelationOption[], extra: RelationOption[]): RelationOption[] {
+    const seen = new Set(primary.map((option) => option.id.toLowerCase()));
+    const merged = [...primary];
+    for (const option of extra) {
+        if (!seen.has(option.id.toLowerCase())) {
+            seen.add(option.id.toLowerCase());
+            merged.push(option);
+        }
+    }
+    return merged;
+}
+
+function RelationPicker({
+    resourceName,
+    field,
+    options,
+    value,
+    disabled,
+    controlId,
+    labelledBy,
+    onChange,
+}: {
+    resourceName: string;
+    field: RecordFieldMeta;
+    options: RelationOption[];
+    value: unknown;
+    disabled: boolean;
+    controlId: string;
+    labelledBy: string;
+    onChange: (value: unknown) => void;
+}) {
+    const target = field.relationResource ?? '';
+    const [query, setQuery] = useState('');
+    const [remote, setRemote] = useState<RelationOption[] | null>(null);
+    const shown = remote ?? options;
+    const isMulti = isToMany(field);
+
+    useEffect(() => {
+        const term = query.trim();
+        if (!term) {
+            setRemote(null);
+            return;
+        }
+
+        const timer = window.setTimeout(() => {
+            const params = new URLSearchParams({ target, q: term });
+            void fetch(`/console/resources/${encodeURIComponent(resourceName)}/relation-options?${params}`, {
+                headers: { Accept: 'application/json' },
+            })
+                .then((response) => (response.ok ? response.json() : { options: [] }))
+                .then((body: { options?: RelationOption[] }) => {
+                    setRemote(Array.isArray(body.options) ? body.options : []);
+                })
+                .catch(() => setRemote([]));
+        }, 200);
+
+        return () => window.clearTimeout(timer);
+    }, [query, resourceName, target]);
+
+    if (isMulti) {
+        const selected = Array.isArray(value) ? value.map((item) => relationValueId(item)).filter(Boolean) : [];
+        const listed = mergeRelationOptions(
+            shown,
+            options.filter((option) =>
+                selected.some((id) => id === option.id || id.toLowerCase() === option.id.toLowerCase()),
+            ),
+        );
+        const unlisted = selected.filter((id) => !findRelationOption(listed, id)).length;
+
+        return (
+            <div className="space-y-1.5">
+                <input
+                    type="search"
+                    disabled={disabled}
+                    value={query}
+                    onChange={(event) => setQuery(event.target.value)}
+                    placeholder={`Search ${target}`}
+                    className="focus-ring h-9 w-full rounded-[9px] border border-line-strong bg-input-bg px-3 text-[13.5px] text-foreground disabled:opacity-60"
+                />
+                <div
+                    role="group"
+                    aria-labelledby={labelledBy}
+                    className="max-h-48 space-y-1 overflow-y-auto rounded-[10px] border border-line bg-surface-subtle p-2.5"
+                >
+                    {listed.length === 0 ? (
+                        <p className="text-[12.5px] text-muted">No {target} records available.</p>
+                    ) : (
+                        listed.map((opt) => {
+                            const checked = selected.some(
+                                (id) => id === opt.id || id.toLowerCase() === opt.id.toLowerCase(),
+                            );
+                            return (
+                                <label
+                                    key={opt.id}
+                                    className="flex items-center gap-2.5 rounded-[7px] px-2 py-1.5 text-[13px] hover:bg-surface"
+                                >
+                                    <input
+                                        type="checkbox"
+                                        disabled={disabled}
+                                        checked={checked}
+                                        onChange={() => {
+                                            const next = checked
+                                                ? selected.filter((id) => id !== opt.id)
+                                                : [...selected, opt.id];
+                                            onChange(next);
+                                        }}
+                                        className="size-4 accent-foreground"
+                                    />
+                                    <span className="truncate text-foreground">{opt.label}</span>
+                                </label>
+                            );
+                        })
+                    )}
+                </div>
+                {unlisted > 0 && (
+                    <p className="text-[12px] text-muted">
+                        {unlisted} linked record{unlisted === 1 ? ' is' : 's are'} not listed here and will be kept.
+                    </p>
+                )}
+            </div>
+        );
+    }
+
+    const current = relationValueId(value);
+    const listed =
+        current !== '' ? (findRelationOption(shown, current) ?? findRelationOption(options, current)) : undefined;
+    const selectOptions = listed ? mergeRelationOptions(shown, [listed]) : shown;
+    const selectValue = listed?.id ?? current;
+
+    return (
+        <div className="space-y-1.5">
+            <input
+                type="search"
+                disabled={disabled}
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+                placeholder={`Search ${target}`}
+                className="focus-ring h-9 w-full rounded-[9px] border border-line-strong bg-input-bg px-3 text-[13.5px] text-foreground disabled:opacity-60"
+            />
+            <select
+                id={controlId}
+                disabled={disabled}
+                value={selectValue}
+                onChange={(event) => onChange(event.target.value)}
+                className="focus-ring h-9 w-full rounded-[9px] border border-line-strong bg-input-bg px-3 text-[13.5px] text-foreground disabled:opacity-60"
+            >
+                <option value="">None ({target})</option>
+                {current !== '' && !listed && <option value={current}>{current} (not listed)</option>}
+                {selectOptions.map((opt) => (
+                    <option key={opt.id} value={opt.id}>
+                        {opt.label}
+                    </option>
+                ))}
+            </select>
+        </div>
     );
 }
 
@@ -794,82 +952,20 @@ export default function RecordEdit({
             case 'relation': {
                 const target = field.relationResource ?? '';
                 const options = relationOptions[target] ?? [];
-                const isMulti = isToMany(field);
-
-                if (isMulti) {
-                    const selected = Array.isArray(val) ? val.map((item) => relationValueId(item)).filter(Boolean) : [];
-                    const unlisted = selected.filter((id) => !findRelationOption(options, id)).length;
-                    return (
-                        <div key={field.name} className="space-y-1.5">
-                            {header}
-                            <div
-                                role="group"
-                                aria-labelledby={labelId}
-                                className="max-h-48 space-y-1 overflow-y-auto rounded-[10px] border border-line bg-surface-subtle p-2.5"
-                            >
-                                {options.length === 0 ? (
-                                    <p className="text-[12.5px] text-muted">No {target} records available.</p>
-                                ) : (
-                                    options.map((opt) => {
-                                        const checked = selected.some(
-                                            (id) => id === opt.id || id.toLowerCase() === opt.id.toLowerCase(),
-                                        );
-                                        return (
-                                            <label
-                                                key={opt.id}
-                                                className="flex items-center gap-2.5 rounded-[7px] px-2 py-1.5 text-[13px] hover:bg-surface"
-                                            >
-                                                <input
-                                                    type="checkbox"
-                                                    disabled={disabled}
-                                                    checked={checked}
-                                                    onChange={() => {
-                                                        const next = checked
-                                                            ? selected.filter((id) => id !== opt.id)
-                                                            : [...selected, opt.id];
-                                                        setFieldValue(field.name, next);
-                                                    }}
-                                                    className="size-4 accent-foreground"
-                                                />
-                                                <span className="truncate text-foreground">{opt.label}</span>
-                                            </label>
-                                        );
-                                    })
-                                )}
-                            </div>
-                            {unlisted > 0 && (
-                                <p className="text-[12px] text-muted">
-                                    {unlisted} linked record{unlisted === 1 ? ' is' : 's are'} not listed here and will
-                                    be kept.
-                                </p>
-                            )}
-                            {helper}
-                        </div>
-                    );
-                }
-
-                const current = relationValueId(val);
-                const listed = current !== '' ? findRelationOption(options, current) : undefined;
-                const selectValue = listed?.id ?? current;
 
                 return (
                     <div key={field.name} className="space-y-1.5">
                         {header}
-                        <select
-                            id={controlId}
+                        <RelationPicker
+                            resourceName={resource.name}
+                            field={field}
+                            options={options}
+                            value={val}
                             disabled={disabled}
-                            value={selectValue}
-                            onChange={(event) => setFieldValue(field.name, event.target.value)}
-                            className="focus-ring h-9 w-full rounded-[9px] border border-line-strong bg-input-bg px-3 text-[13.5px] text-foreground disabled:opacity-60"
-                        >
-                            <option value="">None ({target})</option>
-                            {current !== '' && !listed && <option value={current}>{current} (not listed)</option>}
-                            {options.map((opt) => (
-                                <option key={opt.id} value={opt.id}>
-                                    {opt.label}
-                                </option>
-                            ))}
-                        </select>
+                            controlId={controlId}
+                            labelledBy={labelId}
+                            onChange={(next) => setFieldValue(field.name, next)}
+                        />
                         {helper}
                     </div>
                 );

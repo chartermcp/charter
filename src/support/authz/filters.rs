@@ -129,7 +129,7 @@ fn compile_filter(filter: &Filter, claims: &Claims) -> Result<Option<Compiled>, 
             binds: Vec::new(),
         })),
         Filter::In { field, values } => compile_membership(field, values, true).map(Some),
-        Filter::Nin { field, values } => compile_membership(field, values, false).map(Some),
+        Filter::Nin { field, values } => compile_nin(field, values).map(Some),
         Filter::InRef {
             field,
             claim,
@@ -206,6 +206,17 @@ fn match_no_rows() -> Compiled {
     }
 }
 
+/// `nin` matches a missing or null field, the same way a client `nin` query does. A null among
+/// `values` still makes `NOT IN` unknown for every stored value.
+fn compile_nin(field: &str, values: &[Value]) -> Result<Compiled, ()> {
+    let compiled = compile_membership(field, values, false)?;
+
+    Ok(Compiled {
+        sql: format!("({} IS NULL OR {})", column_expr(field), compiled.sql),
+        binds: compiled.binds,
+    })
+}
+
 /// Whether the field equals one of `values`. Stored numbers compare with the values that are
 /// numbers, and everything else compares as text. A missing or null field, or a null among `values`
 /// that nothing else matched, makes the comparison NULL, which matches no rows either way.
@@ -265,14 +276,26 @@ fn compile_in_ref(
     let op_sql = if positive { "IN" } else { "NOT IN" };
 
     Ok(Some(Compiled {
-        sql: format!(
-            "{} {} (SELECT data->>'{}' FROM \"{}\" WHERE data->>'{}' = ? AND deleted_at IS NULL)",
-            column_expr(field),
-            op_sql,
-            escape_ident(&ref_table.field),
-            escape_ident(&ref_table.table),
-            escape_ident(&ref_table.claim_field),
-        ),
+        sql: if positive {
+            format!(
+                "{} {} (SELECT data->>'{}' FROM \"{}\" WHERE data->>'{}' = ? AND deleted_at IS NULL)",
+                column_expr(field),
+                op_sql,
+                escape_ident(&ref_table.field),
+                escape_ident(&ref_table.table),
+                escape_ident(&ref_table.claim_field),
+            )
+        } else {
+            format!(
+                "({} IS NULL OR {} {} (SELECT data->>'{}' FROM \"{}\" WHERE data->>'{}' = ? AND deleted_at IS NULL))",
+                column_expr(field),
+                column_expr(field),
+                op_sql,
+                escape_ident(&ref_table.field),
+                escape_ident(&ref_table.table),
+                escape_ident(&ref_table.claim_field),
+            )
+        },
         binds: vec![claim_value],
     }))
 }
@@ -284,12 +307,13 @@ fn match_filter(filter: &Filter, row: &Value, claims: &Claims) -> bool {
         Filter::IsNull { field } => row_field(row, field).is_none_or(Value::is_null),
         Filter::IsNotNull { field } => row_field(row, field).is_some_and(|value| !value.is_null()),
         Filter::In { field, values } => is_member(field, row, values) == Some(true),
-        Filter::Nin { field, values } => is_member(field, row, values) == Some(false),
+        Filter::Nin { field, values } => nin_matches(field, row, values),
         Filter::InRef { .. } | Filter::NinRef { .. } => {
             // Membership needs the database — fail closed in-memory.
             false
         }
         Filter::Compare { field, op, expected } => {
+            // INTENTIONAL: a claim the credential does not carry matches no in-memory row.
             let Ok(expected_value) = resolve_expected(expected, claims) else {
                 return false;
             };
@@ -360,6 +384,13 @@ fn rule_number(value: &Value) -> Option<String> {
 }
 
 /// Whether the row's field equals one of `values`, or `None` where SQL's `IN` is NULL.
+fn nin_matches(field: &str, row: &Value, values: &[Value]) -> bool {
+    match row_field(row, field) {
+        None | Some(Value::Null) => true,
+        Some(_) => is_member(field, row, values) == Some(false),
+    }
+}
+
 fn is_member(field: &str, row: &Value, values: &[Value]) -> Option<bool> {
     let actual = row_field(row, field)?;
     let results = values

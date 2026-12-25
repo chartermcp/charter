@@ -5,7 +5,7 @@ use laravel::testing::prelude::*;
 use super::create_admin;
 
 #[laravel::test]
-async fn resources_index_redirects_to_the_first_resource_records(app: Application) -> laravel::Result<()> {
+async fn resources_index_lists_every_resource(app: Application) -> laravel::Result<()> {
     let (admin, _) = create_admin().await?;
 
     resources::create(NewResource {
@@ -25,10 +25,17 @@ async fn resources_index_redirects_to_the_first_resource_records(app: Applicatio
     })
     .await?;
 
-    app.get("/console/resources")
+    let index = app
+        .get("/console/resources")
         .acting_as(&admin)
         .await
-        .assert_redirect_to("/console/resources/articles/records");
+        .assert_ok()
+        .assert_inertia();
+    assert_eq!(index.page().component, "console/resources/Index");
+    index
+        .has_count("resources", 2)
+        .equals("resources.0.name", "articles")
+        .equals("resources.1.name", "zebra");
 
     let records = app
         .get("/console/resources/articles/records")

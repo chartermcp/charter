@@ -12,7 +12,32 @@ use crate::support::api::authorized::{Authorized, Plan};
 use crate::support::api::document;
 use crate::support::api::sql;
 use crate::support::ledger::{self, RecordChange, Source};
+use crate::support::registry::Registry;
 use crate::support::tokens::Principal;
+
+pub async fn options_collection(Params(resource): Params<String>) -> laravel::Result<Response> {
+    options_allow(&resource, false).await
+}
+
+pub async fn options_member(Params((resource, _id)): Params<(String, String)>) -> laravel::Result<Response> {
+    options_allow(&resource, true).await
+}
+
+async fn options_allow(name: &str, member: bool) -> laravel::Result<Response> {
+    let snapshot = laravel::resolve::<Registry>().await?.snapshot().await?;
+    let Some(resource) = snapshot.resource(name).filter(|resource| resource.enabled) else {
+        return Err(laravel::abort(404));
+    };
+
+    let allow = match (member, resource.read_only) {
+        (false, true) => "GET, HEAD",
+        (false, false) => "GET, HEAD, POST",
+        (true, true) => "GET, HEAD",
+        (true, false) => "DELETE, GET, HEAD, PATCH, PUT",
+    };
+
+    Ok((StatusCode::OK, "").into_response().with_header("allow", allow))
+}
 
 pub async fn index(request: Request) -> laravel::Result<Response> {
     let access = Authorized::of(&request)?;
@@ -107,16 +132,10 @@ async fn live_attributes(access: &Authorized, id: Uuid) -> laravel::Result<Map<S
         .iter()
         .map(|field| field.name.clone())
         .collect::<Vec<_>>();
-    let row = sql::show(
-        &access.resource,
-        id,
-        &fields,
-        &access.permission.filters,
-        &access.claims,
-    )
-    .query()?
-    .select_one()
-    .await?;
+    let row = sql::show(&access.resource, id, &fields, &access.row_filters(), &access.claims)
+        .query()?
+        .select_one()
+        .await?;
 
     match row {
         Some(row) => match row.try_get::<Value>("attrs")? {

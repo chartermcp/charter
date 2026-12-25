@@ -1,6 +1,7 @@
 pub mod api;
 pub mod auth_gates;
 pub mod authz;
+pub(crate) mod docs_cache;
 pub mod field_validations;
 pub(crate) mod frontend;
 pub mod ledger;
