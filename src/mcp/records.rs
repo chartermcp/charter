@@ -20,7 +20,7 @@ use crate::support::api::authorized::{Authorized, Caller, Grant, record_id};
 use crate::support::api::document;
 use crate::support::api::query::Param;
 use crate::support::api::sql;
-use crate::support::api::write::Mode;
+use crate::support::api::write::{Mode, WriteFailure};
 use crate::support::api::{ApiError, ApiErrors};
 use crate::support::authz::Action;
 use crate::support::ledger::{self, RecordChange, Source};
@@ -190,7 +190,7 @@ impl Charter {
                 .grant(resource, Action::Create, false)?
                 .write(Mode::Create, None, Some(&body))
                 .await
-                .map_err(rejected)?;
+                .map_err(write_failure)?;
 
             let (statement, attributes) = access.insert()?;
             let row = statement.query()?.use_write_connection().select_one().await?;
@@ -218,7 +218,7 @@ impl Charter {
                 .grant(resource, Action::Update, true)?
                 .write(Mode::Patch, Some(id), Some(&body))
                 .await
-                .map_err(rejected)?;
+                .map_err(write_failure)?;
 
             let (statement, attributes) = access.update()?;
             let row = statement.query()?.use_write_connection().select_one().await?;
@@ -313,16 +313,10 @@ async fn live_attributes(access: &Authorized, id: Uuid) -> laravel::Result<Map<S
         .iter()
         .map(|field| field.name.clone())
         .collect::<Vec<_>>();
-    let row = sql::show(
-        &access.resource,
-        id,
-        &fields,
-        &access.permission.filters,
-        &access.claims,
-    )
-    .query()?
-    .select_one()
-    .await?;
+    let row = sql::show(&access.resource, id, &fields, &access.row_filters(), &access.claims)
+        .query()?
+        .select_one()
+        .await?;
 
     match row {
         Some(row) => match row.try_get::<Value>("attrs")? {
@@ -442,6 +436,13 @@ fn body(resource: &ResourceDef, id: Option<Uuid>, attributes: Map<String, Value>
 
 /// Turn the API's refusal into a tool error that reads like the API's error details and keeps the
 /// status the API would answer with.
+fn write_failure(failure: WriteFailure) -> laravel::Error {
+    match failure {
+        WriteFailure::Api(errors) => rejected(errors),
+        WriteFailure::Server(error) => error,
+    }
+}
+
 fn rejected(errors: impl Into<ApiErrors>) -> laravel::Error {
     let errors = errors.into();
     let status = errors

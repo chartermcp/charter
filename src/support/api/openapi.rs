@@ -154,16 +154,29 @@ pub(crate) fn auth_options() -> AuthOptions {
 #[must_use]
 pub(crate) fn catalog(base: &str) -> Value {
     let base = base.trim_end_matches('/');
+    let charter = laravel::config().section::<crate::config::charter::Charter>().clone();
+    let mut entry = json!({
+        "anchor": format!("{base}/v1"),
+        "service-desc": [
+            { "href": format!("{base}/openapi.json"), "type": "application/json" },
+            { "href": format!("{base}/openapi.yaml"), "type": "text/yaml" },
+        ]
+    });
 
-    json!({
-        "linkset": [{
-            "anchor": format!("{base}/v1"),
-            "service-desc": [
-                { "href": format!("{base}/openapi.json"), "type": "application/json" },
-                { "href": format!("{base}/openapi.yaml"), "type": "text/yaml" },
-            ]
-        }]
-    })
+    if !charter.disable_docs {
+        entry["service-doc"] = json!([{
+            "href": format!("{base}/docs"),
+            "type": "text/html",
+        }]);
+    }
+    if !charter.disable_llms {
+        entry["service-meta"] = json!([{
+            "href": format!("{base}/llms.txt"),
+            "type": "text/markdown",
+        }]);
+    }
+
+    json!({ "linkset": [entry] })
 }
 
 /// OpenAPI names for one resource. `singular_pascal` is the raw resource name when two resources
@@ -445,14 +458,16 @@ fn resource_schemas(resource: &ResourceDef, names: &Names) -> Map<String, Value>
             format!("Fields returned for {one}."),
         ),
     );
-    schemas.insert(
-        write_name.clone(),
-        with_description(
-            attributes(resource, Attrs::Write),
-            format!("Fields accepted when creating or replacing {one}."),
-        ),
-    );
-    schemas.insert(patch_name.clone(), attributes(resource, Attrs::Patch));
+    if !resource.read_only {
+        schemas.insert(
+            write_name.clone(),
+            with_description(
+                attributes(resource, Attrs::Write),
+                format!("Fields accepted when creating or replacing {one}."),
+            ),
+        );
+        schemas.insert(patch_name.clone(), attributes(resource, Attrs::Patch));
+    }
     schemas.insert(
         names.singular_pascal.clone(),
         with_description(
@@ -502,39 +517,41 @@ fn resource_schemas(resource: &ResourceDef, names: &Names) -> Map<String, Value>
             format!("A page of {}.", names.label_plural),
         ),
     );
-    schemas.insert(
-        create.clone(),
-        with_description(
-            data_object(&resource.name, &write_name, needs_attributes(resource), false),
-            format!("Data sent when creating {one}."),
-        ),
-    );
-    schemas.insert(
-        format!("{create}Request"),
-        with_description(request_document(&create), format!("Request body for creating {one}.")),
-    );
-    schemas.insert(
-        replace.clone(),
-        with_description(
-            data_object(&resource.name, &write_name, needs_attributes(resource), true),
-            format!("Data sent when replacing {one}."),
-        ),
-    );
-    schemas.insert(
-        format!("{replace}Request"),
-        with_description(request_document(&replace), format!("Request body for replacing {one}.")),
-    );
-    schemas.insert(
-        update.clone(),
-        with_description(
-            data_object(&resource.name, &patch_name, true, true),
-            format!("Data sent when updating {one}."),
-        ),
-    );
-    schemas.insert(
-        format!("{update}Request"),
-        with_description(request_document(&update), format!("Request body for updating {one}.")),
-    );
+    if !resource.read_only {
+        schemas.insert(
+            create.clone(),
+            with_description(
+                data_object(&resource.name, &write_name, needs_attributes(resource), false),
+                format!("Data sent when creating {one}."),
+            ),
+        );
+        schemas.insert(
+            format!("{create}Request"),
+            with_description(request_document(&create), format!("Request body for creating {one}.")),
+        );
+        schemas.insert(
+            replace.clone(),
+            with_description(
+                data_object(&resource.name, &write_name, needs_attributes(resource), true),
+                format!("Data sent when replacing {one}."),
+            ),
+        );
+        schemas.insert(
+            format!("{replace}Request"),
+            with_description(request_document(&replace), format!("Request body for replacing {one}.")),
+        );
+        schemas.insert(
+            update.clone(),
+            with_description(
+                data_object(&resource.name, &patch_name, true, true),
+                format!("Data sent when updating {one}."),
+            ),
+        );
+        schemas.insert(
+            format!("{update}Request"),
+            with_description(request_document(&update), format!("Request body for updating {one}.")),
+        );
+    }
     schemas
 }
 
@@ -818,7 +835,11 @@ fn datetime_example(field: &FieldDef) -> String {
 
 fn text_example(field: &FieldDef) -> String {
     if field.validations.contains_key("email") {
-        return "ada@example.com".to_string();
+        return if field.unique {
+            "docs-example@example.com".to_string()
+        } else {
+            "ada@example.com".to_string()
+        };
     }
     if field.validations.contains_key("url") {
         return "https://example.com".to_string();
@@ -883,16 +904,18 @@ fn readable_sample(name: &str) -> String {
 
 fn length_bound(field: &FieldDef, rule: &str) -> Option<usize> {
     let length = field.validations.get(rule)?.as_u64()?;
+    // INTENTIONAL: a length that does not fit in usize is omitted from the generated example bound.
     usize::try_from(length).ok()
 }
 
 fn number_example(field: &FieldDef) -> Value {
-    if let Some(step) = numeric(field, "multiple_of").filter(|step| *step > 0.0) {
-        return json_number(step);
-    }
-
     let minimum = numeric(field, "min_value").or_else(|| between(field, 0));
     let maximum = numeric(field, "max_value").or_else(|| between(field, 1));
+
+    if let Some(step) = numeric(field, "multiple_of").filter(|step| *step > 0.0) {
+        return json_number(stepped_example(step, minimum, maximum));
+    }
+
     let value = match (minimum, maximum) {
         (Some(minimum), Some(maximum)) if minimum <= maximum => minimum,
         (Some(minimum), _) => minimum,
@@ -900,6 +923,19 @@ fn number_example(field: &FieldDef) -> Value {
         (None, None) => 1.0,
     };
     json_number(value)
+}
+
+fn stepped_example(step: f64, minimum: Option<f64>, maximum: Option<f64>) -> f64 {
+    let mut value = step;
+    if let Some(minimum) = minimum {
+        value = (minimum / step).ceil() * step;
+    }
+    if let Some(maximum) = maximum
+        && value > maximum
+    {
+        value = (maximum / step).floor() * step;
+    }
+    value
 }
 
 fn numeric(field: &FieldDef, rule: &str) -> Option<f64> {
@@ -923,7 +959,7 @@ fn json_number(value: f64) -> Value {
 
 fn regex_example(pattern: &str) -> String {
     match pattern {
-        "^[A-Z]{3}-[0-9]{4}$" => "ABC-1234".to_string(),
+        "^[A-Z]{3}-[0-9]{4}$" => "DOC-0001".to_string(),
         r"^\+?[0-9 ()-]{7,20}$" => "555-0100".to_string(),
         _ => generate_regex_sample(pattern).unwrap_or_else(|| "example".to_string()),
     }
@@ -1269,7 +1305,7 @@ pub(crate) fn list_description(resource: &ResourceDef) -> String {
 #[must_use]
 pub(crate) fn get_parameters(resource: &ResourceDef) -> Vec<Value> {
     let mut parameters = vec![fields_parameter(resource)];
-    parameters.extend(reveal_parameters(resource));
+    parameters.extend(show_reveal_parameters(resource));
     parameters
 }
 
@@ -1281,16 +1317,12 @@ pub(crate) fn get_description(resource: &ResourceDef, label: &str) -> String {
             sensitive_read_note()
         )
     } else {
-        format!("Returns one {label}. `fields` is the only accepted query parameter.")
+        format!("Returns one {label}. Query parameters are `fields`, `reveal`, and `reveal_sensitive`.")
     }
 }
 
 fn get_operation(resource: &ResourceDef, names: &Names) -> Value {
-    let bad_request = if has_sensitive(resource) {
-        "invalid_query_param. A single record accepts `fields`, `reveal` and `reveal_sensitive`."
-    } else {
-        "invalid_query_param. A single record accepts `fields` only."
-    };
+    let bad_request = "invalid_query_param. A single record accepts `fields`, `reveal` and `reveal_sensitive`.";
     let mut responses = auth_responses(&[(ErrorCode::BadRequest, bad_request)]);
     responses.insert("404".into(), ref_response("NotFound"));
     responses.insert("200".into(), json_api("One record.", &names.schema("Document")));
@@ -1812,6 +1844,10 @@ fn reveal_parameters(resource: &ResourceDef) -> Vec<Value> {
         return Vec::new();
     }
 
+    show_reveal_parameters(resource)
+}
+
+fn show_reveal_parameters(_resource: &ResourceDef) -> Vec<Value> {
     vec![
         reveal_parameter("reveal"),
         reveal_parameter("reveal_sensitive"),

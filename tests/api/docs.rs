@@ -31,7 +31,14 @@ fn with_sso_and_signup() -> Application {
 #[laravel::test]
 async fn an_empty_registry_still_renders_the_index(app: Application) {
     // Act
-    let page = app.get("/docs").await.assert_ok().assert_inertia();
+    let page = app
+        .get("/docs")
+        .header("origin", "http://example.com")
+        .await
+        .assert_ok()
+        .assert_header("access-control-allow-origin", "*")
+        .assert_header_missing("set-cookie")
+        .assert_inertia();
 
     // Assert
     assert_eq!(page.page().component, "docs/Index");
@@ -61,6 +68,13 @@ async fn the_index_lists_enabled_resources(app: Application) -> laravel::Result<
     seed().await?;
 
     // Act
+    app.get("/docs/posts")
+        .header("origin", "http://example.com")
+        .await
+        .assert_ok()
+        .assert_header("access-control-allow-origin", "*")
+        .assert_header_missing("set-cookie");
+
     let page = app.get("/docs").await.assert_ok().assert_inertia();
 
     // Assert
@@ -753,7 +767,7 @@ async fn create_examples_follow_field_validations(app: Application) -> laravel::
     let created = request_json(create.prop("action").expect("action"));
     assert_eq!(created["data"]["attributes"]["email"], "ada@example.com");
     assert_eq!(created["data"]["attributes"]["website"], "https://example.com");
-    assert_eq!(created["data"]["attributes"]["sku"], "ABC-1234");
+    assert_eq!(created["data"]["attributes"]["sku"], "DOC-0001");
     assert_eq!(created["data"]["attributes"]["status"], "published");
     let due = created["data"]["attributes"]["due_at"].as_str().expect("due_at");
     assert_ne!(due, "2020-01-01T00:00:00Z");

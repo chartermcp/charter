@@ -2,6 +2,7 @@ pub mod api;
 pub mod channels;
 pub mod console;
 pub mod docs;
+pub mod llms;
 pub mod mcp;
 pub mod openapi;
 pub mod v1;

@@ -10,6 +10,14 @@ Before 1.0.0 there is no compatibility promise between releases.
 
 ### Fixed
 
+- Updates and deletes now apply the caller's read filters as well as the write filters. A row that `GET` hides is 404 on `PATCH`, `PUT`, and `DELETE` too.
+- Permission `nin` filters now match missing and null values, the same way a client `nin` query does.
+- Writes reject relation ids that do not belong to a live related record.
+- Generated create examples respect `min_value` together with `multiple_of`, and they use unique email and SKU samples that the seeded showcase does not already hold. Markdown create docs mark a field required only when runtime requires it.
+- Show docs list `fields`, `reveal`, and `reveal_sensitive`. Read-only resources omit unused OpenAPI write schemas. `OPTIONS` on a read-only collection advertises only `GET` and `HEAD`.
+- `/api` writes accept `application/json` only. Unknown Markdown docs URLs 404 as Markdown. Public `/docs` responses share the cookieless CORS policy of `/llms.txt`.
+- `/console/resources` lists every resource. Relation pickers search the full related set, and they label customers by `full_name`.
+- Seeded ledger objects name the field, resource, or record they describe.
 - Permission row filters that use `gt`, `gte`, `lt`, or `lte` with a number now compare by value. They used to compare as text, so "`views` at most 5000" let through 12000 and hid 900. Records with a missing or non-numeric value don't match. Existing rules need no edits, but some people may see different records after upgrading.
 - Permission row filters that use `eq`, `neq`, `in`, or `nin` now treat 5 and 5.0 as the same number. A "not equal to 5" rule used to let 5.0 through, and an "equals 5" rule hid it.
 - Relation dropdowns and record counts on the console's resource and record pages now follow the signed-in user's read permission. They leave out records that a row filter hides, and dropdown labels use only fields the user can read. Without read access to the related resource, the dropdown is empty.
@@ -20,6 +28,8 @@ Before 1.0.0 there is no compatibility promise between releases.
 
 ### Added
 
+- Added generated `/llms.txt` and `/llms-full.txt`, plus Markdown twins of the `/docs` pages. The index is built from the live registry. `CHARTER_LLMS_TITLE` and `CHARTER_LLMS_SUMMARY` replace the generated heading and summary. `CHARTER_LLMS_PATH` and `CHARTER_LLMS_FULL_PATH` serve operator files instead. `CHARTER_DISABLE_LLMS=true` hides those routes.
+- Generated `/llms.txt`, `/llms-full.txt`, Markdown docs twins, and OpenAPI documents are cached for `CHARTER_DOCS_CACHE_TTL` seconds (default 30). Set it to `0` to render those responses on every request. Resource, field, permission, and role edits drop the cache immediately.
 - Added `sensitive = true` on field definitions. Stored values are encrypted with `APP_KEY` inside the existing `data` JSON, and `APP_PREVIOUS_KEYS` can still decrypt them. Default REST, MCP, console, and Assistant reads return `"••••••••"` when a value is stored, or `null` when it is empty. Reveal requires field read permission, an explicit request (`?reveal=true`, `?reveal_sensitive=true`, `X-Reveal-Secrets: true`, MCP `reveal: true`, or console `?reveal=true`), and `CHARTER_REVEAL_SECRETS=true`. When that variable is false or unset, reveal is ignored. Assistant never reveals. Unique, searchable, sortable, client filters and sort, and permission filters and checks are refused on sensitive fields; `is_null` and `is_not_null` still work. Relation fields cannot be sensitive, and `generatedFrom` cannot involve them. Writing `"••••••••"` is refused. A `PATCH` that omits the field leaves the ciphertext unchanged. The ledger redacts sensitive fields.
 - Added a tag-triggered Release workflow. It publishes Linux and macOS binaries, the GHCR image, GitHub Release assets, and the Homebrew cask. Release artifacts are attested and `SHA256SUMS` is signed. Shipped binaries pack the runtime views and public assets, and leave out GitHub-only brand art, sourcemaps, and Vite's hot file.
 - Added Assistant, a chat at `/console/assistant` that answers questions about your resources and records. It runs on the Laravel AI SDK. Its tools are read-only and follow the signed-in user's permissions. Saved conversations keep each run's reasoning, tool calls, and results. You can stop a run and continue the conversation later.

@@ -233,6 +233,7 @@ Pass the pieces you already know on the create and grant tools, instead of one c
 | `CHARTER_TOKEN_CACHE_TTL` | `300` | How long a validated token is cached before it is checked again. Revocation and role changes clear the cache |
 | `CHARTER_TOKEN_KEY` | derived from `APP_KEY` | 32-byte hex key that signs access tokens |
 | `CHARTER_REGISTRY_TTL` | `30` | How long a process trusts its snapshot of resources, fields and permissions |
+| `CHARTER_DOCS_CACHE_TTL` | `30` | How long generated `/docs` Markdown, `/llms.txt`, and OpenAPI stay in the cache. `0` renders them on every request. Schema edits drop the cache immediately |
 | `CHARTER_AUTO_MIGRATE` | `true` | Run pending migrations on boot, including for `mcp:stdio` |
 | `CHARTER_REVEAL_SECRETS` | `false` | Allow `reveal: true` to return plaintext for sensitive fields. When false or unset, Charter ignores reveal and keeps the mask |
 | `CHARTER_LICENSE` | unset | Opaque license token generated like `APP_KEY`. Required on public hosts; private and local hosts may omit it. Charter keeps serving when unlicensed and warns in logs and the console |

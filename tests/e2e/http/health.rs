@@ -42,6 +42,35 @@ async fn openapi_json_lists_imported_resources() {
 }
 
 #[tokio::test]
+async fn llms_txt_renders() {
+    // Arrange
+    let world = imported().await;
+    world.serve().await;
+
+    // Act
+    let response = world.http().get("/llms.txt").send().await.expect("GET /llms.txt");
+    let status = response.status();
+    let content_type = response
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or("")
+        .to_owned();
+    let body = response.text().await.expect("llms.txt body");
+
+    // Assert
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(
+        content_type.contains("text/markdown"),
+        "GET /llms.txt should return Markdown, got {content_type}: {body}"
+    );
+    assert!(
+        body.starts_with("# ") && body.contains("docs/posts.md"),
+        "GET /llms.txt should describe the imported API, got {body}"
+    );
+}
+
+#[tokio::test]
 async fn docs_index_renders() {
     // Arrange
     let world = imported().await;

@@ -5,7 +5,7 @@ use laravel::prelude::*;
 use crate::http::handlers::{auth, social};
 use crate::models::User;
 
-pub fn routes(route: &mut Router, docs_enabled: bool, console_enabled: bool) {
+pub fn routes(route: &mut Router, console_enabled: bool) {
     route.get("/", root);
 
     route.middleware(RedirectIfAuthenticated).group(|route| {
@@ -36,10 +36,6 @@ pub fn routes(route: &mut Router, docs_enabled: bool, console_enabled: bool) {
 
     if console_enabled {
         crate::routes::console::routes(route);
-    }
-
-    if docs_enabled {
-        crate::routes::docs::routes(route);
     }
 
     route.fallback(async || laravel::abort(404));

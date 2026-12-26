@@ -1,6 +1,7 @@
 use app::actions::fields::{self, Binding, FieldInput};
 use app::models::Role;
 use app::support::authz::Action;
+use laravel::http::Method;
 use laravel::testing::prelude::*;
 
 use crate::support::{ALL, names, posts};
@@ -618,6 +619,122 @@ async fn get_v1_lists_enabled_resources_the_caller_can_read(app: Application) ->
             }],
             "links": { "self": "/v1" },
         }));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn update_and_delete_hide_rows_the_read_grant_hides(app: Application) -> laravel::Result<()> {
+    let api = posts(&app, &everything()).await?;
+    let hidden = create(&app, &api.token, json!({ "title": "Hidden", "published": true })).await;
+    let visible = create(&app, &api.token, json!({ "title": "Visible", "published": false })).await;
+
+    api.role.revoke_permission_to(api.resource.id, Action::Read).await?;
+    api.role
+        .give_permission_to(
+            &api.resource,
+            Action::Read,
+            names(ALL),
+            Some(json!([{ "field": "published", "operator": "eq", "value": false }])),
+            None,
+            None,
+        )
+        .await?;
+    app::support::registry::invalidate().await?;
+
+    app.get(format!("/v1/posts/{hidden}"))
+        .token(&api.token)
+        .await
+        .assert_not_found();
+    app.patch(format!("/v1/posts/{hidden}"))
+        .token(&api.token)
+        .json(json!({ "data": { "type": "posts", "id": hidden, "attributes": { "views": 9 } } }))
+        .header("content-type", JSON_API)
+        .await
+        .assert_not_found();
+    app.delete(format!("/v1/posts/{hidden}"))
+        .token(&api.token)
+        .await
+        .assert_not_found();
+    app.get(format!("/v1/posts/{visible}"))
+        .token(&api.token)
+        .await
+        .assert_ok();
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn relation_writes_reject_ids_that_are_not_live(app: Application) -> laravel::Result<()> {
+    let api = posts(&app, &everything()).await?;
+    let author = fields::create(FieldInput {
+        name: String::from("author_id"),
+        content_type: Some(String::from("relation")),
+        relations: Some(json!({
+            "resource": "auth_users",
+            "type": "many-to-one",
+            "name": "author",
+        })),
+        ..FieldInput::default()
+    })
+    .await?;
+    fields::attach(&author, &api.resource, Binding::default()).await?;
+    for action in [Action::Read, Action::Create] {
+        api.role.revoke_permission_to(api.resource.id, action).await?;
+        api.role
+            .give_permission_to(&api.resource, action, names(&["title", "author_id"]), None, None, None)
+            .await?;
+    }
+    app::support::registry::invalidate().await?;
+
+    app.post("/v1/posts")
+        .token(&api.token)
+        .json(json!({
+            "data": {
+                "type": "posts",
+                "attributes": {
+                    "title": "Dangling",
+                    "author_id": "00000000-0000-4000-8000-000000000000",
+                },
+            },
+        }))
+        .header("content-type", JSON_API)
+        .await
+        .assert_unprocessable();
+
+    app.post("/v1/posts")
+        .token(&api.token)
+        .json(json!({
+            "data": {
+                "type": "posts",
+                "attributes": {
+                    "title": "Linked",
+                    "author_id": api.user.id.to_string(),
+                },
+            },
+        }))
+        .header("content-type", JSON_API)
+        .await
+        .assert_created();
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn options_on_a_read_only_resource_lists_read_methods(app: Application) -> laravel::Result<()> {
+    let api = posts(&app, &everything()).await?;
+    let mut resource = api.resource.clone();
+    laravel::model::update!(resource { read_only: true }).await?;
+    app::support::registry::invalidate().await?;
+
+    app.request(Method::OPTIONS, "/v1/posts")
+        .await
+        .assert_ok()
+        .assert_header("allow", "GET, HEAD");
+    app.request(Method::OPTIONS, "/v1/posts/00000000-0000-4000-8000-000000000000")
+        .await
+        .assert_ok()
+        .assert_header("allow", "GET, HEAD");
 
     Ok(())
 }

@@ -79,7 +79,7 @@ charter
 Server running at `http://127.0.0.1:8000`. Press Ctrl+C to stop.
 ```
 
-REST is at `/v1`, OpenAPI at `/openapi.json`, docs at `/docs`, and MCP at `/mcp`. The release binary carries the HTML UI, so `/docs`, `/login`, and `/console` work even when the process starts outside this repository. Set `APP_BASE_PATH` only when you want those files loaded from a custom directory.
+REST is at `/v1`, OpenAPI at `/openapi.json`, docs at `/docs`, MCP at `/mcp`, and the agent index at `/llms.txt`. Markdown twins of the docs pages use a `.md` suffix, and `/llms-full.txt` is the complete Markdown guide. The release binary carries the HTML UI, so `/docs`, `/login`, and `/console` work even when the process starts outside this repository. Set `APP_BASE_PATH` only when you want those files loaded from a custom directory.
 
 Import a schema. The preview writes nothing until `--apply`:
 
@@ -95,7 +95,7 @@ Charter has [documentation](https://chartermcp.com/docs) for install, the schema
 
 - [docs/mcp.md](docs/mcp.md) — stdio and HTTP MCP
 - [docs/cli-errors.md](docs/cli-errors.md) — CLI error codes and exit statuses
-- [.env.example](.env.example) — environment variables
+- [.env.example](.env.example) — environment variables, including `CHARTER_DISABLE_LLMS` and the `CHARTER_LLMS_*` overrides
 
 ## Contributing
 

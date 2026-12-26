@@ -1,5 +1,6 @@
 mod budget;
 mod docs;
+mod llms;
 mod openapi;
 mod queries;
 mod records;

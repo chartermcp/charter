@@ -28,103 +28,103 @@ pub(crate) const USER_SECTION: &str = "user";
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct IndexPage {
-    nav: DocsNav,
-    base_url: String,
-    description: String,
-    sections: Vec<OverviewSection>,
-    spec: Option<SpecLinks>,
+    pub(crate) nav: DocsNav,
+    pub(crate) base_url: String,
+    pub(crate) description: String,
+    pub(crate) sections: Vec<OverviewSection>,
+    pub(crate) spec: Option<SpecLinks>,
 }
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct SectionPage {
-    nav: DocsNav,
-    section: SectionMeta,
-    object: Option<SectionObject>,
-    actions: Vec<ActionLink>,
+    pub(crate) nav: DocsNav,
+    pub(crate) section: SectionMeta,
+    pub(crate) object: Option<SectionObject>,
+    pub(crate) actions: Vec<ActionLink>,
 }
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ActionPage {
-    nav: DocsNav,
-    parent: ParentLink,
-    action: DocsAction,
+    pub(crate) nav: DocsNav,
+    pub(crate) parent: ParentLink,
+    pub(crate) action: DocsAction,
 }
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ResourcePage {
-    nav: DocsNav,
-    resource: ResourceDetail,
-    actions: Vec<ActionLink>,
+    pub(crate) nav: DocsNav,
+    pub(crate) resource: ResourceDetail,
+    pub(crate) actions: Vec<ActionLink>,
 }
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ErrorsPage {
-    nav: DocsNav,
-    fields: Vec<DocsField>,
-    statuses: Vec<ErrorStatus>,
+    pub(crate) nav: DocsNav,
+    pub(crate) fields: Vec<DocsField>,
+    pub(crate) statuses: Vec<ErrorStatus>,
 }
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct ErrorStatus {
-    code: &'static str,
-    title: &'static str,
-    summary: &'static str,
-    example: String,
+pub(crate) struct ErrorStatus {
+    pub(crate) code: &'static str,
+    pub(crate) title: &'static str,
+    pub(crate) summary: &'static str,
+    pub(crate) example: String,
 }
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct ParentLink {
-    id: String,
-    index: Option<&'static str>,
-    label: String,
-    href: String,
+pub(crate) struct ParentLink {
+    pub(crate) id: String,
+    pub(crate) index: Option<&'static str>,
+    pub(crate) label: String,
+    pub(crate) href: String,
 }
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct DocsNav {
-    authentication: NavGroup,
-    user: NavGroup,
-    resources: Vec<NavResource>,
-    spec: Option<SpecLinks>,
+pub(crate) struct DocsNav {
+    pub(crate) authentication: NavGroup,
+    pub(crate) user: NavGroup,
+    pub(crate) resources: Vec<NavResource>,
+    pub(crate) spec: Option<SpecLinks>,
 }
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct NavGroup {
-    id: &'static str,
-    label: &'static str,
-    href: String,
-    object: bool,
-    actions: Vec<ActionLink>,
+pub(crate) struct NavGroup {
+    pub(crate) id: &'static str,
+    pub(crate) label: &'static str,
+    pub(crate) href: String,
+    pub(crate) object: bool,
+    pub(crate) actions: Vec<ActionLink>,
 }
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct NavResource {
-    name: String,
-    label: String,
-    read_only: bool,
-    href: String,
-    actions: Vec<ActionLink>,
-    fields: Vec<String>,
+pub(crate) struct NavResource {
+    pub(crate) name: String,
+    pub(crate) label: String,
+    pub(crate) read_only: bool,
+    pub(crate) href: String,
+    pub(crate) actions: Vec<ActionLink>,
+    pub(crate) fields: Vec<String>,
 }
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct ActionLink {
-    id: &'static str,
-    label: &'static str,
-    method: String,
-    path: String,
-    summary: String,
-    href: String,
+pub(crate) struct ActionLink {
+    pub(crate) id: &'static str,
+    pub(crate) label: &'static str,
+    pub(crate) method: String,
+    pub(crate) path: String,
+    pub(crate) summary: String,
+    pub(crate) href: String,
 }
 
 /// Stable docs action id — URL slug and Laravel-style nav label.
@@ -208,132 +208,132 @@ impl FromStr for DocsActionKind {
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct OverviewSection {
-    id: String,
-    index: &'static str,
-    label: String,
-    intro: String,
-    href: String,
-    actions: Vec<ActionLink>,
-    resources: Vec<ResourceSummary>,
+pub(crate) struct OverviewSection {
+    pub(crate) id: String,
+    pub(crate) index: &'static str,
+    pub(crate) label: String,
+    pub(crate) intro: String,
+    pub(crate) href: String,
+    pub(crate) actions: Vec<ActionLink>,
+    pub(crate) resources: Vec<ResourceSummary>,
 }
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct SectionMeta {
-    id: &'static str,
-    index: &'static str,
-    label: &'static str,
-    intro: String,
-    href: String,
+pub(crate) struct SectionMeta {
+    pub(crate) id: &'static str,
+    pub(crate) index: &'static str,
+    pub(crate) label: &'static str,
+    pub(crate) intro: String,
+    pub(crate) href: String,
 }
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct SectionObject {
-    title: String,
-    summary: String,
-    status: u16,
-    fields: Vec<DocsField>,
-    example: String,
+pub(crate) struct SectionObject {
+    pub(crate) title: String,
+    pub(crate) summary: String,
+    pub(crate) status: u16,
+    pub(crate) fields: Vec<DocsField>,
+    pub(crate) example: String,
 }
 
 #[derive(Debug, Serialize)]
-struct SpecLinks {
-    json: &'static str,
-    yaml: &'static str,
-}
-
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct ResourceSummary {
-    name: String,
-    label: String,
-    description: Option<String>,
-    read_only: bool,
-    href: String,
+pub(crate) struct SpecLinks {
+    pub(crate) json: &'static str,
+    pub(crate) yaml: &'static str,
 }
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct ResourceDetail {
-    name: String,
-    label: String,
-    singular: String,
-    object_title: String,
-    description: Option<String>,
-    read_only: bool,
-    anonymous: bool,
-    href: String,
-    fields: Vec<DocsField>,
-    returns: Vec<ReturnRow>,
-    example: String,
+pub(crate) struct ResourceSummary {
+    pub(crate) name: String,
+    pub(crate) label: String,
+    pub(crate) description: Option<String>,
+    pub(crate) read_only: bool,
+    pub(crate) href: String,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ResourceDetail {
+    pub(crate) name: String,
+    pub(crate) label: String,
+    pub(crate) singular: String,
+    pub(crate) object_title: String,
+    pub(crate) description: Option<String>,
+    pub(crate) read_only: bool,
+    pub(crate) anonymous: bool,
+    pub(crate) href: String,
+    pub(crate) fields: Vec<DocsField>,
+    pub(crate) returns: Vec<ReturnRow>,
+    pub(crate) example: String,
 }
 
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct ReturnRow {
-    attribute: String,
+pub(crate) struct ReturnRow {
+    pub(crate) attribute: String,
     #[serde(rename = "type")]
-    kind: String,
-    required: bool,
+    pub(crate) kind: String,
+    pub(crate) required: bool,
 }
 
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct DocsField {
-    name: String,
+pub(crate) struct DocsField {
+    pub(crate) name: String,
     #[serde(rename = "type")]
-    kind: String,
-    required: bool,
-    sensitive: bool,
-    description: Option<String>,
+    pub(crate) kind: String,
+    pub(crate) required: bool,
+    pub(crate) sensitive: bool,
+    pub(crate) description: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct DocsAction {
-    id: &'static str,
-    label: &'static str,
-    method: String,
-    path: String,
-    summary: String,
-    description: String,
-    href: String,
-    parameters: Vec<DocsParameter>,
-    request: Option<DocsRequest>,
-    request_attributes: Vec<DocsField>,
-    response: DocsResponse,
-    returns: DocsReturns,
-    errors: Vec<String>,
+pub(crate) struct DocsAction {
+    pub(crate) id: &'static str,
+    pub(crate) label: &'static str,
+    pub(crate) method: String,
+    pub(crate) path: String,
+    pub(crate) summary: String,
+    pub(crate) description: String,
+    pub(crate) href: String,
+    pub(crate) parameters: Vec<DocsParameter>,
+    pub(crate) request: Option<DocsRequest>,
+    pub(crate) request_attributes: Vec<DocsField>,
+    pub(crate) response: DocsResponse,
+    pub(crate) returns: DocsReturns,
+    pub(crate) errors: Vec<String>,
 }
 
 #[derive(Clone, Debug, Serialize)]
-struct DocsReturns {
-    summary: String,
-    rows: Vec<ReturnRow>,
+pub(crate) struct DocsReturns {
+    pub(crate) summary: String,
+    pub(crate) rows: Vec<ReturnRow>,
 }
 
 #[derive(Debug, Serialize)]
-struct DocsParameter {
-    name: String,
-    description: String,
+pub(crate) struct DocsParameter {
+    pub(crate) name: String,
+    pub(crate) description: String,
     #[serde(skip_serializing_if = "Option::is_none")]
-    schema: Option<String>,
+    pub(crate) schema: Option<String>,
     #[serde(rename = "in", skip_serializing_if = "Option::is_none")]
-    location: Option<String>,
+    pub(crate) location: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
-struct DocsRequest {
-    curl: String,
-    body: Option<String>,
+pub(crate) struct DocsRequest {
+    pub(crate) curl: String,
+    pub(crate) body: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
-struct DocsResponse {
-    status: u16,
-    body: Option<String>,
+pub(crate) struct DocsResponse {
+    pub(crate) status: u16,
+    pub(crate) body: Option<String>,
 }
 
 struct Catalog {
@@ -456,6 +456,7 @@ pub(crate) async fn section_action(section_id: &str, action_id: &str) -> laravel
         return Ok(None);
     };
 
+    // INTENTIONAL: an unknown action id is a missing docs page, not a server error.
     let Ok(kind) = action_id.parse::<DocsActionKind>() else {
         return Ok(None);
     };
@@ -550,6 +551,7 @@ pub(crate) async fn resource_action(name: &str, action_id: &str) -> laravel::Res
     let options = openapi::auth_options();
     let resource = &catalog.resources[index];
     let names = &catalog.names[index];
+    // INTENTIONAL: an unknown action id is a missing docs page, not a server error.
     let Ok(kind) = action_id.parse::<DocsActionKind>() else {
         return Ok(None);
     };
@@ -1268,13 +1270,15 @@ fn operation(base: &str, href: String, operation: Operation<'_>) -> DocsAction {
     }
 }
 
-fn write_request_attributes(_resource: &ResourceDef, fields: &[DocsField], patch: bool) -> Vec<DocsField> {
+fn write_request_attributes(resource: &ResourceDef, fields: &[DocsField], patch: bool) -> Vec<DocsField> {
     fields
         .iter()
         .map(|field| {
             let mut field = field.clone();
             if patch {
                 field.required = false;
+            } else if let Some(definition) = resource.field(&field.name) {
+                field.required = definition.required && definition.default_value.is_none();
             }
             if field.sensitive {
                 let note = format!("Send the plaintext value. Charter refuses `{MASK}`.");
@@ -1610,7 +1614,7 @@ fn field_docs(field: &FieldDef) -> Option<String> {
     }
     if let Some(relation) = &field.relation {
         parts.push(format!(
-            "Relates to {} ({}).",
+            "Relates to {} ({}). The id must belong to a live related record.",
             relation.resource,
             relation.kind.as_str()
         ));

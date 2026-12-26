@@ -4,6 +4,7 @@ pub mod auth;
 pub mod auth_tokens;
 pub mod console;
 pub mod docs;
+pub mod llms;
 pub mod mcp;
 pub mod openapi;
 pub mod records;
