@@ -123,12 +123,12 @@ pub(crate) fn info_description() -> String {
     );
     if auth_options().mode == AuthMode::Sso {
         description.push_str(
-            " Password login is disabled (`CHARTER_AUTH_MODE=sso`); use the web UI social-login flow, then create a token from `/account` or `POST /api/auth/token/session`.",
+            "\n\nPassword login is off (`CHARTER_AUTH_MODE=sso`). Sign in through the web UI, then create a token from `/account` or `POST /api/auth/token/session`.",
         );
     }
     write!(
         description,
-        " Charter masks a sensitive field as `{MASK}` when a value is stored, and returns `null` when the field is empty. To read the plaintext, send `?reveal=true`, `?reveal_sensitive=true`, or `X-Reveal-Secrets: true`. The caller must be allowed to read the field, and `CHARTER_REVEAL_SECRETS` must be true. If that variable is false or unset, Charter ignores the reveal request."
+        "\n\nCharter masks a stored sensitive field as `{MASK}` and returns `null` when the field is empty. To read the plaintext, send `?reveal=true`, `?reveal_sensitive=true`, or `X-Reveal-Secrets: true`. The caller must be allowed to read the field, and `CHARTER_REVEAL_SECRETS` must be true. If that variable is false or unset, Charter ignores the reveal request."
     )
     .expect("BUG: fmt::Write for String is infallible");
     description
@@ -2007,7 +2007,7 @@ fn auth_paths(paths: &mut Map<String, Value>) {
                 "delete": {
                     "tags": ["Auth"],
                     "operationId": "revokeToken",
-                    "summary": "Revoke the access token sent as Bearer credential",
+                    "summary": "Revoke the Bearer access token",
                     "security": [{ "bearerAuth": [] }],
                     "responses": {
                         "204": { "description": "Token revoked." },
@@ -2023,7 +2023,7 @@ fn auth_paths(paths: &mut Map<String, Value>) {
                 "delete": {
                     "tags": ["Auth"],
                     "operationId": "revokeToken",
-                    "summary": "Revoke the access token sent as Bearer credential",
+                    "summary": "Revoke the Bearer access token",
                     "security": [{ "bearerAuth": [] }],
                     "responses": {
                         "204": { "description": "Token revoked." },
@@ -2038,7 +2038,7 @@ fn auth_paths(paths: &mut Map<String, Value>) {
                 "post": {
                     "tags": ["Auth"],
                     "operationId": "issueTokenFromSession",
-                    "summary": "Issue an access token for the current web session (after SSO)",
+                    "summary": "Issue an access token for the current web session after SSO",
                     "description": "Requires a web session cookie from the SSO/login UI. CSRF applies. A body without a JSON Content-Type returns 415.",
                     "requestBody": {
                         "required": false,
@@ -2134,7 +2134,7 @@ fn auth_paths(paths: &mut Map<String, Value>) {
         json!({
             "tags": ["Auth"],
             "operationId": "updateCurrentUser",
-            "summary": "Update the authenticated user's name and/or email",
+            "summary": "Update the authenticated user's name or email",
             "security": [{ "bearerAuth": [] }],
             "requestBody": {
                 "required": true,

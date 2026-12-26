@@ -390,7 +390,7 @@ pub(crate) async fn index() -> laravel::Result<IndexPage> {
                 id: "resources".to_string(),
                 index: "03",
                 label: "Resources".to_string(),
-                intro: "JSON:API record endpoints for each enabled resource. `GET /v1` lists the enabled resources the caller can read and returns `application/vnd.api+json`. An unauthenticated caller with no anonymous resources receives 401.".to_string(),
+                intro: "Each enabled resource has JSON:API record endpoints. `GET /v1` lists the enabled resources the caller can read and returns `application/vnd.api+json`. An unauthenticated request returns 401 when no resource allows anonymous access.".to_string(),
                 href: "/docs".to_string(),
                 actions: Vec::new(),
                 resources,
@@ -609,23 +609,23 @@ fn section_actions(id: &str, base: &str, options: &openapi::AuthOptions) -> Vec<
 
 fn auth_intro(options: &openapi::AuthOptions) -> String {
     let mode = if options.mode == crate::config::charter::AuthMode::Password {
-        "Password authentication is enabled"
+        "This server uses password login"
     } else {
-        "Single sign-on is enabled"
+        "This server uses single sign-on"
     };
     let signup = if options.allow_signup {
-        "signup is allowed"
+        "Signup is open"
     } else {
-        "signup is closed"
+        "Signup is closed"
     };
-    format!("{mode} and {signup}.")
+    format!("{mode}. {signup}.")
 }
 
 fn user_intro(options: &openapi::AuthOptions) -> String {
     if options.allow_signup && options.mode == crate::config::charter::AuthMode::Password {
-        "Manage the signed-in account. Signup is available when enabled.".to_string()
+        "Read and update the signed-in account. You can also create an account.".to_string()
     } else {
-        "Manage the signed-in account over `/api/user`.".to_string()
+        "Read and update the signed-in account over `/api/user`.".to_string()
     }
 }
 
@@ -931,7 +931,7 @@ fn auth_actions(base: &str, options: &openapi::AuthOptions) -> Vec<DocsAction> {
             id: DocsActionKind::RevokeToken,
             method: "DELETE",
             path: "/api/auth/token",
-            summary: "Revoke the access token sent as Bearer credential".to_string(),
+            summary: "Revoke the Bearer access token".to_string(),
             description: "Revokes the access token sent as the bearer credential.".to_string(),
             parameters: Vec::new(),
             body: None,
@@ -952,7 +952,7 @@ fn auth_actions(base: &str, options: &openapi::AuthOptions) -> Vec<DocsAction> {
                 id: DocsActionKind::IssueTokenFromSession,
                 method: "POST",
                 path: "/api/auth/token/session",
-                summary: "Issue an access token for the current web session (after SSO)".to_string(),
+                summary: "Issue an access token for the current web session after SSO".to_string(),
                 description: "Requires a web session cookie from the SSO/login UI. CSRF applies. A body without a JSON Content-Type returns 415.".to_string(),
                 parameters: Vec::new(),
                 body: Some(RequestBody::new(JSON, json!({ "name": "api" }))),
@@ -1031,9 +1031,9 @@ fn user_actions(base: &str, options: &openapi::AuthOptions) -> Vec<DocsAction> {
             id: DocsActionKind::Update,
             method: "PATCH",
             path: "/api/user",
-            summary: "Update the authenticated user's name and/or email".to_string(),
+            summary: "Update the authenticated user's name or email".to_string(),
             description:
-                "Updates the authenticated user's name and/or email. A body without a JSON Content-Type returns 415."
+                "Updates the authenticated user's name or email. A body without a JSON Content-Type returns 415."
                     .to_string(),
             parameters: Vec::new(),
             body: Some(RequestBody::new(
