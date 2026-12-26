@@ -2,6 +2,7 @@ pub mod account;
 pub mod assistant;
 pub mod auth;
 pub mod auth_tokens;
+pub mod auth_users;
 pub mod console;
 pub mod docs;
 pub mod llms;

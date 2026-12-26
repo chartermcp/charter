@@ -2,14 +2,24 @@ import { useEffect, useState } from 'react';
 import { Link } from '@inertiajs/react';
 
 import { ActionList } from '../../components/docs/ActionList';
+import { RequestBlock } from '../../components/docs/CodeBlock';
+import { firstListableResource, loginHref } from '../../components/docs/docsMeta';
 import { InlineCode } from '../../components/docs/InlineCode';
 import { DocsLayout } from '../../components/docs/DocsLayout';
 import { ReadOnlyBadge } from '../../components/docs/ReadOnlyBadge';
 import type { DocsIndexProps } from '../../components/docs/types';
+import { useDocsToken } from '../../components/docs/useDocsToken';
 
 const focusRing = 'focus-ring';
 
-export default function Index({ nav, baseUrl, description, sections }: DocsIndexProps) {
+export default function Index({ nav, baseUrl, description, sections, spec }: DocsIndexProps) {
+    const stored = useDocsToken();
+    const listable = firstListableResource(nav);
+    const listAction = listable?.actions.find((action) => action.id === 'list');
+    const createAction = listable?.actions.find((action) => action.id === 'create');
+    const listCurl = listAction
+        ? `curl -X GET ${baseUrl}${listAction.path} \\\n  -H "Authorization: Bearer {token}"`
+        : null;
     const resourceMeta = new Map(
         nav.resources.map((item) => [
             item.name,
@@ -24,7 +34,7 @@ export default function Index({ nav, baseUrl, description, sections }: DocsIndex
         <DocsLayout title="Overview" nav={nav} active={{ group: 'overview' }}>
             <header className="max-w-[51.25rem]">
                 <h1 className="text-[28px] leading-[34px] font-semibold tracking-[-0.025em] text-foreground">
-                    Overview
+                    Make the first call
                 </h1>
                 <div className="mt-3.5 max-w-[65ch] space-y-3.5">
                     {paragraphs(description).map((paragraph, index) => (
@@ -46,6 +56,69 @@ export default function Index({ nav, baseUrl, description, sections }: DocsIndex
                     </div>
                 </div>
             </header>
+
+            <section className="mt-10 grid items-start gap-8 lg:grid-cols-[minmax(0,1fr)_minmax(18rem,24rem)]">
+                <div className="max-w-[36rem]">
+                    <p className="text-[15px] leading-6 text-soft">
+                        This server returns JSON:API records under <code className="font-mono text-[13px]">/v1</code>.
+                        Log in, list {listable ? listable.label.toLowerCase() : 'a resource'} with Try it, then create a
+                        record.
+                    </p>
+                    <ol className="mt-6 space-y-5">
+                        <li>
+                            <p className="text-[15px] font-semibold text-foreground">1 Log in</p>
+                            <p className="mt-1 text-[13px] leading-5 text-muted">
+                                Use Log in on the right. Charter issues a token and keeps it for Try it requests.
+                            </p>
+                            <Link
+                                href={stored ? (listAction?.href ?? '/docs') : loginHref(nav)}
+                                className={`mt-1 inline-flex text-[13px] font-medium text-accent-text ${focusRing}`}
+                            >
+                                {stored ? 'Token ready' : 'Open log in →'}
+                            </Link>
+                        </li>
+                        {listAction && (
+                            <li>
+                                <p className="text-[15px] font-semibold text-foreground">
+                                    2 List {listable?.label.toLowerCase()} with Try it
+                                </p>
+                                <p className="mt-1 text-[13px] leading-5 text-muted">
+                                    Open {listable?.label} List, expand Try it, and send. Charter attaches the stored
+                                    token.
+                                </p>
+                                <Link
+                                    href={listAction.href}
+                                    className={`mt-1 inline-flex text-[13px] font-medium text-accent-text ${focusRing}`}
+                                >
+                                    Open list {listable?.label.toLowerCase()} →
+                                </Link>
+                            </li>
+                        )}
+                        {createAction && (
+                            <li>
+                                <p className="text-[15px] font-semibold text-foreground">3 {createAction.summary}</p>
+                                <p className="mt-1 text-[13px] leading-5 text-muted">
+                                    After the first list, open Create and fill the form. You never paste JSON.
+                                </p>
+                                <Link
+                                    href={createAction.href}
+                                    className={`mt-1 inline-flex text-[13px] font-medium text-accent-text ${focusRing}`}
+                                >
+                                    Open create →
+                                </Link>
+                            </li>
+                        )}
+                    </ol>
+                </div>
+                {listCurl && (
+                    <div>
+                        <p className="mb-2 text-[12px] font-semibold tracking-[0.08em] text-muted uppercase">
+                            Or call it yourself
+                        </p>
+                        <RequestBlock curl={listCurl} body={null} />
+                    </div>
+                )}
+            </section>
 
             <div className="mt-10 space-y-10">
                 {sections.map((section) => (
@@ -121,6 +194,40 @@ export default function Index({ nav, baseUrl, description, sections }: DocsIndex
                     </section>
                 ))}
             </div>
+
+            <section className="mt-10 max-w-[51.25rem]">
+                <h2 className="text-[17px] font-semibold tracking-[-0.015em] text-foreground">Use with tools</h2>
+                <div className="mt-3 flex flex-wrap gap-2">
+                    {spec && (
+                        <>
+                            <a
+                                href={spec.json}
+                                className={`focus-ring rounded-[7px] border border-line bg-surface px-2.5 py-1 font-mono text-[12px] font-medium text-muted hover:text-foreground ${focusRing}`}
+                            >
+                                openapi.json
+                            </a>
+                            <a
+                                href={spec.yaml}
+                                className={`focus-ring rounded-[7px] border border-line bg-surface px-2.5 py-1 font-mono text-[12px] font-medium text-muted hover:text-foreground ${focusRing}`}
+                            >
+                                openapi.yaml
+                            </a>
+                        </>
+                    )}
+                    <a
+                        href="/llms.txt"
+                        className={`focus-ring rounded-[7px] border border-line bg-surface px-2.5 py-1 font-mono text-[12px] font-medium text-muted hover:text-foreground ${focusRing}`}
+                    >
+                        /llms.txt
+                    </a>
+                    <a
+                        href="/console"
+                        className={`focus-ring rounded-[7px] border border-line bg-surface px-2.5 py-1 text-[12px] font-medium text-muted hover:text-foreground ${focusRing}`}
+                    >
+                        Console ↗
+                    </a>
+                </div>
+            </section>
         </DocsLayout>
     );
 }

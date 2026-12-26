@@ -21,8 +21,18 @@ pub struct Login {
     remember: bool,
 }
 
+#[laravel::query]
+pub struct LoginPageQuery {
+    #[serde(default)]
+    pub intended: Option<String>,
+}
+
 #[laravel::auth::page(login)]
-pub async fn show() -> laravel::Result<Page> {
+pub async fn show(session: Session, Query(query): Query<LoginPageQuery>) -> laravel::Result<Page> {
+    if let Some(intended) = query.intended.as_deref() {
+        super::remember_docs_intent(&session, intended);
+    }
+
     let charter = auth_gates::charter();
 
     Ok(inertia::render(

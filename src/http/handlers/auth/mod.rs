@@ -19,6 +19,26 @@ pub(crate) fn forget_inaccessible_console_intent(session: &Session) {
     }
 }
 
+/// Keep a docs return path so SSO login can send the user back to Try it.
+pub(crate) fn remember_docs_intent(session: &Session, intended: &str) {
+    if let Some(path) = docs_return_path(intended) {
+        session.put("url.intended", path);
+    }
+}
+
+fn docs_return_path(url: &str) -> Option<String> {
+    let trimmed = url.trim();
+    if trimmed.contains("://") || trimmed.starts_with("//") || trimmed.contains("..") {
+        return None;
+    }
+    let path = intended_path(trimmed);
+    if path == "/docs" || path.starts_with("/docs/") {
+        Some(path.to_string())
+    } else {
+        None
+    }
+}
+
 fn is_console_url(url: &str) -> bool {
     let path = intended_path(url);
     path == "/console" || path.starts_with("/console/")

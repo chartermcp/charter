@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import { Link } from '@inertiajs/react';
 
 import { ActionList } from '../../components/docs/ActionList';
@@ -5,12 +6,29 @@ import { InlineCode } from '../../components/docs/InlineCode';
 import { MethodLabel } from '../../components/docs/MethodLabel';
 import { ResponseBlock } from '../../components/docs/CodeBlock';
 import { DocsLayout } from '../../components/docs/DocsLayout';
+import { loadDocsAction } from '../../components/docs/docsMeta';
 import { AttributeList, ReturnsTable } from '../../components/docs/FieldList';
 import { ReadOnlyBadge } from '../../components/docs/ReadOnlyBadge';
-import type { DocsShowProps } from '../../components/docs/types';
+import { TryIt, TryItActionPicker } from '../../components/docs/TryIt';
+import type { DocsAction, DocsShowProps } from '../../components/docs/types';
 
 export default function Show({ nav, resource, actions }: DocsShowProps) {
     const description = resource.description?.trim() ? resource.description : null;
+    const defaultAction = actions.find((action) => action.id === 'list')?.id ?? actions[0]?.id ?? 'list';
+    const [actionId, setActionId] = useState(defaultAction);
+    const selected = actions.find((action) => action.id === actionId) ?? actions[0];
+    const [loaded, setLoaded] = useState<DocsAction | null>(null);
+
+    useEffect(() => {
+        if (!selected) return;
+        let cancelled = false;
+        void loadDocsAction(selected.href).then((action) => {
+            if (!cancelled) setLoaded(action);
+        });
+        return () => {
+            cancelled = true;
+        };
+    }, [selected]);
 
     return (
         <DocsLayout
@@ -19,8 +37,8 @@ export default function Show({ nav, resource, actions }: DocsShowProps) {
             active={{ group: 'resource', name: resource.name, action: 'object' }}
         >
             <article>
-                <div className="grid items-start gap-7 lg:grid-cols-[minmax(0,1fr)_minmax(21rem,24.75rem)] xl:grid-cols-[minmax(0,1fr)_minmax(22rem,25.5rem)] lg:gap-9">
-                    <header className="min-w-0 lg:col-start-1">
+                <div className="flex flex-col gap-7 lg:grid lg:grid-cols-[minmax(0,1fr)_minmax(21rem,24.75rem)] lg:items-start xl:grid-cols-[minmax(0,1fr)_minmax(22rem,25.5rem)] lg:gap-9">
+                    <header className="order-1 min-w-0 lg:col-start-1">
                         <div className="flex flex-wrap items-center gap-2.5">
                             <h1 className="text-[28px] leading-[34px] font-semibold tracking-[-0.025em] text-foreground">
                                 {resource.objectTitle}
@@ -62,11 +80,11 @@ export default function Show({ nav, resource, actions }: DocsShowProps) {
                         )}
                     </header>
 
-                    <div className="min-w-0 overscroll-contain max-lg:max-h-80 max-lg:overflow-y-auto lg:sticky lg:top-[84px] lg:col-start-2 lg:row-span-2 lg:max-h-[calc(100svh-6.5rem)] lg:self-start lg:overflow-y-auto">
+                    <div className="order-3 min-w-0 overscroll-contain max-lg:max-h-80 max-lg:overflow-y-auto lg:sticky lg:top-[84px] lg:col-start-2 lg:row-span-2 lg:max-h-[calc(100svh-6.5rem)] lg:self-start lg:overflow-y-auto">
                         <ResponseBlock status={200} label={resource.objectTitle} body={resource.example} />
                     </div>
 
-                    <div className="min-w-0 lg:col-start-1">
+                    <div className="order-2 min-w-0 lg:col-start-1">
                         <AttributeList fields={resource.fields} />
                         <ReturnsTable
                             rows={resource.returns}
@@ -82,6 +100,25 @@ export default function Show({ nav, resource, actions }: DocsShowProps) {
                         </section>
                     </div>
                 </div>
+
+                {loaded && (
+                    <div className="mt-4 max-w-[52rem]">
+                        <TryIt
+                            action={loaded}
+                            nav={nav}
+                            resourceLabel={resource.label.toLowerCase()}
+                            resourceHref={resource.href}
+                            anonymous={resource.anonymous}
+                            picker={
+                                <TryItActionPicker
+                                    actions={actions.map((action) => ({ id: action.id, label: action.label }))}
+                                    value={actionId}
+                                    onChange={setActionId}
+                                />
+                            }
+                        />
+                    </div>
+                )}
             </article>
         </DocsLayout>
     );

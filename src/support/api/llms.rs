@@ -388,7 +388,7 @@ fn render_action(page: &ActionPage) -> String {
     )
     .expect(FMT_INFALLIBLE);
     out.push('\n');
-    write_action_body(&mut out, page, action);
+    write_action_body(&mut out, action);
     out
 }
 
@@ -414,7 +414,7 @@ fn render_errors(page: &ErrorsPage) -> String {
     out
 }
 
-fn write_action_body(out: &mut String, page: &ActionPage, action: &DocsAction) {
+fn write_action_body(out: &mut String, action: &DocsAction) {
     if !action.parameters.is_empty() {
         writeln!(out, "## Parameters").expect(FMT_INFALLIBLE);
         out.push('\n');
@@ -445,13 +445,9 @@ fn write_action_body(out: &mut String, page: &ActionPage, action: &DocsAction) {
     }
     writeln!(out, "## Request").expect(FMT_INFALLIBLE);
     out.push('\n');
-    if let Some(request) = &action.request {
-        write_fence(out, "sh", &request.curl);
-        if let Some(body) = &request.body {
-            write_fence(out, "json", body);
-        }
-    } else {
-        write_fence(out, "sh", &default_curl(page, action));
+    write_fence(out, "sh", &action.request.curl);
+    if let Some(body) = &action.request.body {
+        write_fence(out, "json", body);
     }
     writeln!(out, "## Response").expect(FMT_INFALLIBLE);
     out.push('\n');
@@ -513,24 +509,6 @@ fn push_link(out: &mut String, name: &str, url: impl AsRef<str>, notes: &str) {
         writeln!(out, "- [{name}]({url})").expect(FMT_INFALLIBLE);
     } else {
         writeln!(out, "- [{name}]({url}): {notes}").expect(FMT_INFALLIBLE);
-    }
-}
-
-fn default_curl(page: &ActionPage, action: &DocsAction) -> String {
-    let origin = openapi::origin();
-    let url = format!("{}{}", origin.trim_end_matches('/'), action.path);
-    let mut lines = vec![format!("curl -X {} {url}", action.method)];
-    if needs_bearer(page, action) {
-        lines.push("-H \"Authorization: Bearer {token}\"".to_string());
-    }
-    lines.join(" \\\n  ")
-}
-
-fn needs_bearer(page: &ActionPage, action: &DocsAction) -> bool {
-    match page.parent.id.as_str() {
-        docs::AUTH_SECTION => action.id == "revoke-token",
-        docs::USER_SECTION => action.id != "sign-up",
-        _ => true,
     }
 }
 
