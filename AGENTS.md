@@ -48,5 +48,5 @@ Load the relevant skill under `.agents/skills/` when working on these areas:
 - `testing-laravel-rust-apps` — Writing feature tests, database/factory/seeder setup, faking subsystems, and testing jobs and scheduled code directly.
 - `inertia-frontend` — Building Inertia v3 + React + TypeScript pages, forms, shared props, and Vite Plus assets.
 - `capturing-screenshots` — Recapturing the dark and light README screenshots from the seeded 90-day dataset.
-- `auditing-http-and-console` — Live HTTP, OpenAPI, and console bug hunt against the seeded 90-day dataset, with findings written to `REPORT.md`.
+- `charter-qa` — Full-product QA pass against the seeded 90-day dataset covering CLI, HTTP, MCP, OpenAPI, docs, auth, and the console, with findings written to `REPORT.md`.
 - `upgrading-laravel-rust` — Upgrading `laravel-rust` to the latest release and applying applicable changes from the bundled `docs/upgrade.md`.
