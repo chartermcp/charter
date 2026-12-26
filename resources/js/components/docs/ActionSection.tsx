@@ -5,7 +5,8 @@ import { InlineCode } from './InlineCode';
 import { MethodLabel } from './MethodLabel';
 import { RequestBlock, ResponseBlock } from './CodeBlock';
 import { RequestAttributesTable, ReturnsTable } from './FieldList';
-import type { DocsAction, DocsParameter } from './types';
+import { TryIt } from './TryIt';
+import type { DocsAction, DocsNav, DocsParameter } from './types';
 
 function isFilter(name: string): boolean {
     return (
@@ -38,11 +39,17 @@ export function ActionSection({
     action,
     heading = 'h1',
     objectHref,
+    nav,
+    resourceLabel,
+    anonymous = false,
 }: {
     action: DocsAction;
     heading?: 'h1' | 'h2';
     /** Resource object page — enables deep links from request/returns tables. */
     objectHref?: string;
+    nav: DocsNav;
+    resourceLabel?: string;
+    anonymous?: boolean;
 }) {
     const pathParams = pathParameters(action.path);
     const visible = action.parameters.filter((parameter) => !isFilter(parameter.name));
@@ -51,64 +58,66 @@ export function ActionSection({
     const Heading = heading;
 
     return (
-        <article>
-            <div className="grid items-start gap-7 lg:grid-cols-[minmax(0,1fr)_minmax(21rem,24.75rem)] xl:grid-cols-[minmax(0,1fr)_minmax(22rem,25.5rem)] lg:gap-9">
-                <div className="min-w-0 lg:col-start-1">
-                    <Heading className="text-[28px] leading-[34px] font-semibold tracking-[-0.025em] text-foreground">
-                        {action.summary}
-                    </Heading>
-                    <EndpointBar method={action.method} path={action.path} />
-                    {action.description.trim() !== '' && (
-                        <p className="mt-4 max-w-[65ch] text-[15px] leading-6 break-words whitespace-pre-line text-soft">
-                            <InlineCode text={action.description} />
-                        </p>
-                    )}
-                </div>
+        <article className="max-w-[52rem]">
+            <Heading className="text-[28px] leading-[34px] font-semibold tracking-[-0.025em] text-foreground">
+                {action.summary}
+            </Heading>
+            <EndpointBar method={action.method} path={action.path} />
+            {action.description.trim() !== '' && (
+                <p className="mt-4 max-w-[65ch] text-[15px] leading-6 break-words whitespace-pre-line text-soft">
+                    <InlineCode text={action.description} />
+                </p>
+            )}
 
-                <div className="flex min-w-0 flex-col gap-4 overscroll-contain max-lg:max-h-80 max-lg:overflow-y-auto lg:sticky lg:top-[84px] lg:col-start-2 lg:row-span-2 lg:max-h-[calc(100svh-6.5rem)] lg:self-start lg:overflow-y-auto">
-                    {action.request && <RequestBlock curl={action.request.curl} body={action.request.body} />}
-                    <ResponseBlock status={action.response.status} body={action.response.body} />
-                </div>
-
-                <div className="min-w-0 lg:col-start-1">
-                    {hasParameters && (
-                        <section id="parameters" className="scroll-mt-20">
-                            <h2 className="group/heading flex items-center gap-2 text-[17px] font-semibold tracking-[-0.015em] text-foreground">
-                                <span>Parameters</span>
-                                <a
-                                    href="#parameters"
-                                    aria-label="Link to Parameters"
-                                    className="focus-ring rounded-sm font-mono text-[13px] font-normal text-faint opacity-0 transition-opacity group-hover/heading:opacity-100 hover:text-accent-text focus:opacity-100"
-                                >
-                                    #
-                                </a>
-                            </h2>
-                            {(pathParams.length > 0 || visible.length > 0) && (
-                                <div className="mt-3">
-                                    <ParameterList parameters={[...pathParams, ...visible]} />
-                                </div>
-                            )}
-                            <FilterDisclosure actionId={action.id} filters={filters} />
-                        </section>
-                    )}
-                    <RequestAttributesTable fields={action.requestAttributes} objectHref={objectHref} />
-                    <ReturnsTable rows={action.returns.rows} summary={action.returns.summary} objectHref={objectHref} />
-                    {action.errors.length > 0 && (
-                        <div className="mt-6 flex flex-wrap items-center gap-2 text-[13px] text-muted">
-                            <span>Possible errors:</span>
-                            {action.errors.map((code) => (
-                                <Link
-                                    key={code}
-                                    href={`/docs/errors#${code}`}
-                                    className="focus-ring inline-flex items-center rounded-[6px] border border-line bg-surface px-2 py-0.5 font-mono text-[12px] font-medium text-foreground transition-colors hover:border-line-strong hover:text-accent-text"
-                                >
-                                    {code}
-                                </Link>
-                            ))}
+            {hasParameters && (
+                <section id="parameters" className="mt-9 scroll-mt-20">
+                    <h2 className="group/heading flex items-center gap-2 text-[17px] font-semibold tracking-[-0.015em] text-foreground">
+                        <span>Parameters</span>
+                        <a
+                            href="#parameters"
+                            aria-label="Link to Parameters"
+                            className="focus-ring rounded-sm font-mono text-[13px] font-normal text-faint opacity-0 transition-opacity group-hover/heading:opacity-100 hover:text-accent-text focus:opacity-100"
+                        >
+                            #
+                        </a>
+                    </h2>
+                    {(pathParams.length > 0 || visible.length > 0) && (
+                        <div className="mt-3">
+                            <ParameterList parameters={[...pathParams, ...visible]} />
                         </div>
                     )}
+                    <FilterDisclosure actionId={action.id} filters={filters} />
+                </section>
+            )}
+            <RequestAttributesTable fields={action.requestAttributes} objectHref={objectHref} />
+            <ReturnsTable rows={action.returns.rows} summary={action.returns.summary} objectHref={objectHref} />
+            {action.errors.length > 0 && (
+                <div className="mt-6 flex flex-wrap items-center gap-2 text-[13px] text-muted">
+                    <span>Possible errors:</span>
+                    {action.errors.map((code) => (
+                        <Link
+                            key={code}
+                            href={`/docs/errors#${code}`}
+                            className="focus-ring inline-flex items-center rounded-[6px] border border-line bg-surface px-2 py-0.5 font-mono text-[12px] font-medium text-foreground transition-colors hover:border-line-strong hover:text-accent-text"
+                        >
+                            {code}
+                        </Link>
+                    ))}
                 </div>
+            )}
+
+            <div className="mt-8 flex flex-col gap-4">
+                {action.request?.curl && <RequestBlock curl={action.request.curl} body={action.request.body} />}
+                <ResponseBlock status={action.response.status} body={action.response.body} />
             </div>
+
+            <TryIt
+                action={action}
+                nav={nav}
+                resourceLabel={resourceLabel}
+                resourceHref={objectHref}
+                anonymous={anonymous}
+            />
         </article>
     );
 }

@@ -8,7 +8,7 @@ use serde::Serialize;
 use serde_json::{Map, Value, json};
 
 use super::openapi::{self, Names};
-use super::query;
+use super::query::{self, Column, Op, SystemColumn};
 use crate::config::charter::Charter;
 use crate::support::registry::{FieldDef, FieldKind, Registry, ResourceDef};
 use crate::support::sensitive::MASK;
@@ -288,6 +288,22 @@ pub(crate) struct DocsField {
     pub(crate) required: bool,
     pub(crate) sensitive: bool,
     pub(crate) description: Option<String>,
+    pub(crate) enum_values: Vec<String>,
+    pub(crate) relation_resource: Option<String>,
+    pub(crate) searchable: bool,
+    pub(crate) writable: bool,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct DocsFilter {
+    pub(crate) field: String,
+    #[serde(rename = "type")]
+    pub(crate) kind: String,
+    pub(crate) operators: Vec<String>,
+    pub(crate) sensitive: bool,
+    pub(crate) enum_values: Vec<String>,
+    pub(crate) relation_resource: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -301,7 +317,8 @@ pub(crate) struct DocsAction {
     pub(crate) description: String,
     pub(crate) href: String,
     pub(crate) parameters: Vec<DocsParameter>,
-    pub(crate) request: Option<DocsRequest>,
+    pub(crate) filters: Vec<DocsFilter>,
+    pub(crate) request: DocsRequest,
     pub(crate) request_attributes: Vec<DocsField>,
     pub(crate) response: DocsResponse,
     pub(crate) returns: DocsReturns,
@@ -759,6 +776,7 @@ fn resource_actions(resource: &ResourceDef, names: &Names, base: &str) -> Vec<Do
             summary: format!("List {}", names.label_plural),
             description: openapi::list_description(resource),
             parameters: parameters(openapi::list_parameters(resource)),
+            filters: list_filters(resource),
             body: None,
             status: 200,
             response_body: Some(list_document(resource)),
@@ -781,6 +799,7 @@ fn resource_actions(resource: &ResourceDef, names: &Names, base: &str) -> Vec<Do
                 openapi::get_description(resource, &names.label_singular)
             ),
             parameters: parameters(openapi::get_parameters(resource)),
+            filters: Vec::new(),
             body: None,
             status: 200,
             response_body: Some(single_document(resource, true, AttributeSet::Response)),
@@ -808,6 +827,7 @@ fn resource_actions(resource: &ResourceDef, names: &Names, base: &str) -> Vec<Do
                 resource.name
             ),
             parameters: Vec::new(),
+            filters: Vec::new(),
             body: Some(RequestBody::new(
                 JSON_API,
                 single_document(resource, false, AttributeSet::Write),
@@ -830,6 +850,7 @@ fn resource_actions(resource: &ResourceDef, names: &Names, base: &str) -> Vec<Do
             summary: format!("Replace {phrase}"),
             description: "Replaces the record. Omitted fields without a default are cleared. Omitted fields the caller cannot read or write keep their values. Requires `Content-Type: application/vnd.api+json`. The record id is the `{id}` path segment.".to_string(),
             parameters: Vec::new(),
+            filters: Vec::new(),
             body: Some(RequestBody::new(
                 JSON_API,
                 single_document(resource, true, AttributeSet::Write),
@@ -852,6 +873,7 @@ fn resource_actions(resource: &ResourceDef, names: &Names, base: &str) -> Vec<Do
             summary: format!("Update {phrase}"),
             description: "Merges the attributes sent. At least one attribute is required. Requires `Content-Type: application/vnd.api+json`. The record id is the `{id}` path segment.".to_string(),
             parameters: Vec::new(),
+            filters: Vec::new(),
             body: Some(RequestBody::new(
                 JSON_API,
                 single_document(resource, true, AttributeSet::Patch),
@@ -874,6 +896,7 @@ fn resource_actions(resource: &ResourceDef, names: &Names, base: &str) -> Vec<Do
             summary: format!("Delete {phrase}"),
             description: format!("Deletes {phrase}. The record id is the `{{id}}` path segment."),
             parameters: Vec::new(),
+            filters: Vec::new(),
             body: None,
             status: 204,
             response_body: None,
@@ -906,6 +929,7 @@ fn auth_actions(base: &str, options: &openapi::AuthOptions) -> Vec<DocsAction> {
                 summary: "Issue an access token with email and password".to_string(),
                 description: "Exchange an email and password for a bearer token. Requires a JSON Content-Type. Rate limited to 10 requests per minute.".to_string(),
                 parameters: Vec::new(),
+                filters: Vec::new(),
                 body: Some(RequestBody::new(
                     JSON,
                     json!({
@@ -934,6 +958,7 @@ fn auth_actions(base: &str, options: &openapi::AuthOptions) -> Vec<DocsAction> {
             summary: "Revoke the Bearer access token".to_string(),
             description: "Revokes the access token sent as the bearer credential.".to_string(),
             parameters: Vec::new(),
+            filters: Vec::new(),
             body: None,
             status: 204,
             response_body: None,
@@ -944,27 +969,26 @@ fn auth_actions(base: &str, options: &openapi::AuthOptions) -> Vec<DocsAction> {
         },
     ));
 
-    if !password {
-        actions.push(operation(
-            base,
-            section_action_href(AUTH_SECTION, DocsActionKind::IssueTokenFromSession),
-            Operation {
-                id: DocsActionKind::IssueTokenFromSession,
-                method: "POST",
-                path: "/api/auth/token/session",
-                summary: "Issue an access token for the current web session after SSO".to_string(),
-                description: "Requires a web session cookie from the SSO/login UI. CSRF applies. A body without a JSON Content-Type returns 415.".to_string(),
-                parameters: Vec::new(),
-                body: Some(RequestBody::new(JSON, json!({ "name": "api" }))),
-                status: 201,
-                response_body: Some(token_document()),
-                request_attributes: Vec::new(),
-                returns: token,
-                errors: &["401", "415"],
-                bearer: false,
-            },
-        ));
-    }
+    actions.push(operation(
+        base,
+        section_action_href(AUTH_SECTION, DocsActionKind::IssueTokenFromSession),
+        Operation {
+            id: DocsActionKind::IssueTokenFromSession,
+            method: "POST",
+            path: "/api/auth/token/session",
+            summary: "Issue an access token for the current web session".to_string(),
+            description: "Requires a web session cookie from the login UI. CSRF applies. A body without a JSON Content-Type returns 415.".to_string(),
+            parameters: Vec::new(),
+            filters: Vec::new(),
+            body: Some(RequestBody::new(JSON, json!({ "name": "api" }))),
+            status: 201,
+            response_body: Some(token_document()),
+            request_attributes: Vec::new(),
+            returns: token,
+            errors: &["401", "415"],
+            bearer: false,
+        },
+    ));
 
     actions
 }
@@ -987,6 +1011,7 @@ fn user_actions(base: &str, options: &openapi::AuthOptions) -> Vec<DocsAction> {
                 summary: "Create a user account".to_string(),
                 description: "Creates a user account when `CHARTER_ALLOW_SIGNUP` is enabled. Requires a JSON Content-Type. Rate limited to 10 requests per minute.".to_string(),
                 parameters: Vec::new(),
+                filters: Vec::new(),
                 body: Some(RequestBody::new(
                     JSON,
                     json!({
@@ -1015,6 +1040,7 @@ fn user_actions(base: &str, options: &openapi::AuthOptions) -> Vec<DocsAction> {
             summary: "Get the authenticated user".to_string(),
             description: "Returns the authenticated user's profile and roles.".to_string(),
             parameters: Vec::new(),
+            filters: Vec::new(),
             body: None,
             status: 200,
             response_body: Some(user_document()),
@@ -1036,6 +1062,7 @@ fn user_actions(base: &str, options: &openapi::AuthOptions) -> Vec<DocsAction> {
                 "Updates the authenticated user's name or email. A body without a JSON Content-Type returns 415."
                     .to_string(),
             parameters: Vec::new(),
+            filters: Vec::new(),
             body: Some(RequestBody::new(
                 JSON,
                 json!({
@@ -1063,6 +1090,7 @@ fn user_actions(base: &str, options: &openapi::AuthOptions) -> Vec<DocsAction> {
                 summary: "Change the authenticated user's password".to_string(),
                 description: "Changes the authenticated user's password. A wrong current password returns 422. 401 means the bearer token is missing, invalid, expired, or revoked. A body without a JSON Content-Type returns 415.".to_string(),
                 parameters: Vec::new(),
+                filters: Vec::new(),
                 body: Some(RequestBody::new(
                     JSON,
                     json!({
@@ -1090,27 +1118,9 @@ fn token_object() -> SectionObject {
             .to_string(),
         status: 201,
         fields: vec![
-            DocsField {
-                name: "access_token".to_string(),
-                kind: "string".to_string(),
-                required: true,
-                sensitive: false,
-                description: Some("The bearer credential.".to_string()),
-            },
-            DocsField {
-                name: "token_type".to_string(),
-                kind: "string".to_string(),
-                required: true,
-                sensitive: false,
-                description: Some("Always `Bearer`.".to_string()),
-            },
-            DocsField {
-                name: "expires_at".to_string(),
-                kind: "datetime".to_string(),
-                required: true,
-                sensitive: false,
-                description: Some("When the token stops being accepted.".to_string()),
-            },
+            plain_docs_field("access_token", "string", true, "The bearer credential."),
+            plain_docs_field("token_type", "string", true, "Always `Bearer`."),
+            plain_docs_field("expires_at", "datetime", true, "When the token stops being accepted."),
         ],
         example: pretty(&token_document()),
     }
@@ -1130,62 +1140,29 @@ fn user_object() -> SectionObject {
         summary: "Reading the current user returns this object.".to_string(),
         status: 200,
         fields: vec![
-            DocsField {
-                name: "id".to_string(),
-                kind: "uuid".to_string(),
-                required: true,
-                sensitive: false,
-                description: Some("User id.".to_string()),
-            },
-            DocsField {
-                name: "name".to_string(),
-                kind: "string".to_string(),
-                required: true,
-                sensitive: false,
-                description: Some("Display name.".to_string()),
-            },
-            DocsField {
-                name: "email".to_string(),
-                kind: "string".to_string(),
-                required: true,
-                sensitive: false,
-                description: Some("Email address.".to_string()),
-            },
-            DocsField {
-                name: "email_verified_at".to_string(),
-                kind: "datetime | null".to_string(),
-                required: false,
-                sensitive: false,
-                description: Some("When the email was verified.".to_string()),
-            },
-            DocsField {
-                name: "provider".to_string(),
-                kind: "string | null".to_string(),
-                required: false,
-                sensitive: false,
-                description: Some("SSO provider, or null for a password account.".to_string()),
-            },
-            DocsField {
-                name: "created_at".to_string(),
-                kind: "datetime".to_string(),
-                required: true,
-                sensitive: false,
-                description: Some("When the account was created.".to_string()),
-            },
-            DocsField {
-                name: "updated_at".to_string(),
-                kind: "datetime".to_string(),
-                required: true,
-                sensitive: false,
-                description: Some("When the account was last updated.".to_string()),
-            },
-            DocsField {
-                name: "roles".to_string(),
-                kind: "array of { id, name }".to_string(),
-                required: true,
-                sensitive: false,
-                description: Some("Assigned roles. Each item has `id` and `name`.".to_string()),
-            },
+            plain_docs_field("id", "uuid", true, "User id."),
+            plain_docs_field("name", "string", true, "Display name."),
+            plain_docs_field("email", "string", true, "Email address."),
+            plain_docs_field(
+                "email_verified_at",
+                "datetime | null",
+                false,
+                "When the email was verified.",
+            ),
+            plain_docs_field(
+                "provider",
+                "string | null",
+                false,
+                "SSO provider, or null for a password account.",
+            ),
+            plain_docs_field("created_at", "datetime", true, "When the account was created."),
+            plain_docs_field("updated_at", "datetime", true, "When the account was last updated."),
+            plain_docs_field(
+                "roles",
+                "array of { id, name }",
+                true,
+                "Assigned roles. Each item has `id` and `name`.",
+            ),
         ],
         example: pretty(&user_document()),
     }
@@ -1225,6 +1202,7 @@ struct Operation<'a> {
     summary: String,
     description: String,
     parameters: Vec<DocsParameter>,
+    filters: Vec<DocsFilter>,
     body: Option<RequestBody<'a>>,
     status: u16,
     response_body: Option<Value>,
@@ -1236,19 +1214,25 @@ struct Operation<'a> {
 
 fn operation(base: &str, href: String, operation: Operation<'_>) -> DocsAction {
     let url = format!("{base}{}", operation.path);
-    let request = operation.body.as_ref().map(|request_body| {
-        let body = pretty(&request_body.value);
-        DocsRequest {
-            curl: curl(
-                operation.method,
-                &url,
-                operation.bearer,
-                Some(request_body.content_type),
-                Some(&body),
-            ),
-            body: Some(body),
+    let request = match operation.body.as_ref() {
+        Some(request_body) => {
+            let body = pretty(&request_body.value);
+            DocsRequest {
+                curl: curl(
+                    operation.method,
+                    &url,
+                    operation.bearer,
+                    Some(request_body.content_type),
+                    Some(&body),
+                ),
+                body: Some(body),
+            }
         }
-    });
+        None => DocsRequest {
+            curl: curl(operation.method, &url, operation.bearer, None, None),
+            body: None,
+        },
+    };
 
     DocsAction {
         id: operation.id.slug(),
@@ -1259,6 +1243,7 @@ fn operation(base: &str, href: String, operation: Operation<'_>) -> DocsAction {
         description: operation.description,
         href,
         parameters: operation.parameters,
+        filters: operation.filters,
         request,
         request_attributes: operation.request_attributes,
         response: DocsResponse {
@@ -1279,6 +1264,11 @@ fn write_request_attributes(resource: &ResourceDef, fields: &[DocsField], patch:
                 field.required = false;
             } else if let Some(definition) = resource.field(&field.name) {
                 field.required = definition.required && definition.default_value.is_none();
+            }
+            if let Some(definition) = resource.field(&field.name)
+                && definition.kind == FieldKind::Enum
+            {
+                field.enum_values = openapi::writable_enum_values(definition);
             }
             if field.sensitive {
                 let note = format!("Send the plaintext value. Charter refuses `{MASK}`.");
@@ -1559,6 +1549,76 @@ fn field_page(field: &FieldDef) -> DocsField {
         required: field.required,
         sensitive: field.sensitive,
         description: field_docs(field),
+        enum_values: field.enum_values.clone(),
+        relation_resource: relation_resource(field),
+        searchable: field.searchable,
+        writable: true,
+    }
+}
+
+fn relation_resource(field: &FieldDef) -> Option<String> {
+    field.relation.as_ref().map(|relation| relation.resource.clone())
+}
+
+fn list_filters(resource: &ResourceDef) -> Vec<DocsFilter> {
+    let mut filters = Vec::with_capacity(resource.fields.len() + 3);
+    for field in &resource.fields {
+        let column = Column::Field(Arc::clone(field));
+        filters.push(DocsFilter {
+            field: field.name.clone(),
+            kind: field.kind.as_str().to_string(),
+            operators: advertised_operators(&column),
+            sensitive: field.sensitive,
+            enum_values: field.enum_values.clone(),
+            relation_resource: relation_resource(field),
+        });
+    }
+    for column in [SystemColumn::Id, SystemColumn::CreatedAt, SystemColumn::UpdatedAt] {
+        filters.push(DocsFilter {
+            field: column.name().to_string(),
+            kind: match column {
+                SystemColumn::Id => "uuid".to_string(),
+                SystemColumn::CreatedAt | SystemColumn::UpdatedAt => "datetime".to_string(),
+            },
+            operators: advertised_operators(&Column::System(column)),
+            sensitive: false,
+            enum_values: Vec::new(),
+            relation_resource: None,
+        });
+    }
+    filters
+}
+
+fn advertised_operators(column: &Column) -> Vec<String> {
+    Op::ALL
+        .into_iter()
+        .filter(|op| filter_advertised(column, *op))
+        .map(|op| op.name().to_string())
+        .collect()
+}
+
+fn filter_advertised(column: &Column, op: Op) -> bool {
+    if let Column::Field(field) = column
+        && field.sensitive
+        && !matches!(op, Op::IsNull | Op::IsNotNull)
+    {
+        return false;
+    }
+
+    query::operator_allowed(column, op)
+}
+
+fn plain_docs_field(name: &str, kind: &str, required: bool, description: &str) -> DocsField {
+    DocsField {
+        name: name.to_string(),
+        kind: kind.to_string(),
+        required,
+        sensitive: false,
+        description: Some(description.to_string()),
+        enum_values: Vec::new(),
+        relation_resource: None,
+        searchable: false,
+        writable: false,
     }
 }
 
@@ -1624,13 +1684,7 @@ fn field_docs(field: &FieldDef) -> Option<String> {
 }
 
 fn error_field(name: &str, kind: &str, required: bool, description: &str) -> DocsField {
-    DocsField {
-        name: name.to_string(),
-        kind: kind.to_string(),
-        required,
-        sensitive: false,
-        description: Some(description.to_string()),
-    }
+    plain_docs_field(name, kind, required, description)
 }
 
 fn error_fields() -> Vec<DocsField> {

@@ -13,7 +13,8 @@
         "types:check": "tsc --noEmit",
         "check": "vp check",
         "check:fix": "vp check --fix",
-        "test:e2e:console": "npm run build && cargo build && playwright test --config tests/e2e/console/playwright.config.ts"
+        "test:e2e:console": "npm run build && cargo build && playwright test --config tests/e2e/console/playwright.config.ts",
+        "test:e2e:docs": "npm run build && cargo build && playwright test --config tests/e2e/docs/playwright.config.ts"
     },
     "dependencies": {
         "@inertiajs/react": "^3.8.0",

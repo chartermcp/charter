@@ -2,10 +2,13 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { Head, Link, router } from '@inertiajs/react';
 
 import { BrandMark } from '../ui';
+import { loginHref } from './docsMeta';
 import { DocsNav } from './DocsNav';
 import { MethodLabel } from './MethodLabel';
 import { NavDrawer } from './NavDrawer';
+import { tokenDisplayName, tokenInitials } from './token';
 import type { DocsActive, DocsNav as DocsNavData } from './types';
+import { useDocsToken } from './useDocsToken';
 
 interface SearchEntry {
     id: string;
@@ -86,7 +89,7 @@ export function DocsLayout({
     const closeSearch = useCallback(() => setSearchOpen(false), []);
     const menuRef = useRef<HTMLButtonElement>(null);
     const searchTriggerRef = useRef<HTMLButtonElement>(null);
-    const spec = nav.spec;
+    const stored = useDocsToken();
 
     useEffect(() => {
         setIsMac(/Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent));
@@ -110,76 +113,91 @@ export function DocsLayout({
             <Head title={`${title} — Charter docs`} />
 
             <header className="sticky top-0 z-30 border-b border-line bg-bg/95 backdrop-blur-sm" inert={searchOpen}>
-                <div className="mx-auto flex h-[60px] w-full max-w-[1320px] items-center gap-3 px-4 sm:px-6 lg:px-10">
-                    <button
-                        ref={menuRef}
-                        type="button"
-                        className="focus-ring inline-flex size-11 shrink-0 items-center justify-center rounded-[8px] hover:bg-surface lg:hidden"
-                        aria-expanded={open}
-                        aria-controls="docs-nav"
-                        aria-label={open ? 'Close navigation' : 'Open navigation'}
-                        onClick={() => setOpen((value) => !value)}
-                    >
-                        <MenuIcon open={open} />
-                    </button>
+                <div className="mx-auto grid h-[60px] w-full max-w-[1320px] grid-cols-[1fr_auto] items-center gap-3 px-4 sm:grid-cols-[minmax(0,1fr)_minmax(12rem,22rem)_minmax(0,1fr)] sm:px-6 lg:px-10">
+                    <div className="flex min-w-0 items-center gap-3">
+                        <button
+                            ref={menuRef}
+                            type="button"
+                            className="focus-ring inline-flex size-11 shrink-0 items-center justify-center rounded-[8px] hover:bg-surface lg:hidden"
+                            aria-expanded={open}
+                            aria-controls="docs-nav"
+                            aria-label={open ? 'Close navigation' : 'Open navigation'}
+                            onClick={() => setOpen((value) => !value)}
+                        >
+                            <MenuIcon open={open} />
+                        </button>
 
-                    <div className="flex min-w-0 flex-1 items-center gap-3" inert={open}>
-                        <Link href="/docs" className="focus-ring flex min-w-0 items-center gap-2.5 rounded-sm">
-                            <BrandMark className="size-6 shrink-0" />
-                            <span className="flex items-center gap-1.5">
-                                <span className="text-[15px] font-bold tracking-[-0.02em] text-foreground">
-                                    Charter
+                        <div className="flex min-w-0 items-center gap-3" inert={open}>
+                            <Link href="/docs" className="focus-ring flex min-w-0 items-center gap-2.5 rounded-sm">
+                                <BrandMark className="size-6 shrink-0" />
+                                <span className="flex items-center gap-1.5">
+                                    <span className="text-[15px] font-bold tracking-[-0.02em] text-foreground">
+                                        Charter
+                                    </span>
+                                    <span className="text-sm text-line-strong">/</span>
+                                    <span className="text-sm font-medium text-muted">Docs</span>
                                 </span>
-                                <span className="text-sm text-line-strong">/</span>
-                                <span className="text-sm font-medium text-muted">Docs</span>
+                            </Link>
+
+                            <span className="hidden items-center rounded-full bg-success/12 px-2 py-0.5 font-mono text-[11px] font-semibold text-[#14532D] sm:inline-flex dark:text-success">
+                                v1
                             </span>
-                        </Link>
-
-                        <span className="hidden items-center rounded-full bg-success/12 px-2 py-0.5 font-mono text-[11px] font-semibold text-[#14532D] sm:inline-flex dark:text-success">
-                            v1
-                        </span>
-
-                        <div className="ml-auto flex shrink-0 items-center gap-2 sm:gap-3">
-                            <button
-                                ref={searchTriggerRef}
-                                type="button"
-                                onClick={() => setSearchOpen(true)}
-                                aria-label="Search documentation"
-                                className="focus-ring inline-flex size-11 items-center justify-center gap-3 rounded-[8px] border border-line bg-surface text-[13px] text-faint shadow-[0_1px_2px_rgba(24,18,31,0.03)] transition-colors hover:border-line-strong hover:text-muted sm:h-8 sm:w-[220px] sm:justify-between sm:px-2.5 dark:shadow-none"
-                            >
-                                <span className="flex items-center gap-2">
-                                    <SearchIcon />
-                                    <span className="hidden sm:inline">Search docs...</span>
-                                </span>
-                                <kbd className="hidden rounded border border-line bg-bg px-1.5 py-px font-mono text-[10px] font-medium text-faint sm:inline-block">
-                                    {isMac ? '⌘K' : 'Ctrl K'}
-                                </kbd>
-                            </button>
-
-                            {spec && (
-                                <div className="hidden items-center gap-1.5 md:flex">
-                                    <a
-                                        href={spec.json}
-                                        className="focus-ring rounded-[7px] border border-line bg-surface px-2.5 py-1 font-mono text-[12px] font-medium whitespace-nowrap text-muted transition-colors hover:border-line-strong hover:text-foreground"
-                                    >
-                                        openapi.json
-                                    </a>
-                                    <a
-                                        href={spec.yaml}
-                                        className="focus-ring rounded-[7px] border border-line bg-surface px-2.5 py-1 font-mono text-[12px] font-medium whitespace-nowrap text-muted transition-colors hover:border-line-strong hover:text-foreground"
-                                    >
-                                        openapi.yaml
-                                    </a>
-                                </div>
-                            )}
-
-                            <a
-                                href="/console"
-                                className="focus-ring hidden rounded-sm px-1 text-[13px] font-medium whitespace-nowrap text-muted transition-colors hover:text-foreground sm:inline-block"
-                            >
-                                Console ↗
-                            </a>
                         </div>
+                    </div>
+
+                    <div className="hidden justify-center sm:flex" inert={open || searchOpen}>
+                        <button
+                            ref={searchTriggerRef}
+                            type="button"
+                            onClick={() => setSearchOpen(true)}
+                            aria-label="Search documentation"
+                            className="focus-ring inline-flex h-8 w-full max-w-[22rem] items-center justify-between gap-3 rounded-[8px] border border-line bg-surface px-2.5 text-[13px] text-faint shadow-[0_1px_2px_rgba(24,18,31,0.03)] transition-colors hover:border-line-strong hover:text-muted dark:shadow-none"
+                        >
+                            <span className="flex items-center gap-2">
+                                <SearchIcon />
+                                <span>Search docs...</span>
+                            </span>
+                            <kbd className="rounded border border-line bg-bg px-1.5 py-px font-mono text-[10px] font-medium text-faint">
+                                {isMac ? '⌘K' : 'Ctrl K'}
+                            </kbd>
+                        </button>
+                    </div>
+
+                    <div className="flex items-center justify-end gap-2" inert={open}>
+                        <button
+                            type="button"
+                            onClick={(event) => {
+                                searchTriggerRef.current = event.currentTarget;
+                                setSearchOpen(true);
+                            }}
+                            aria-label="Search documentation"
+                            className="focus-ring inline-flex size-11 items-center justify-center rounded-[8px] border border-line bg-surface text-faint sm:hidden"
+                        >
+                            <SearchIcon />
+                        </button>
+                        {stored ? (
+                            <Link
+                                href={loginHref(nav)}
+                                className="focus-ring inline-flex items-center gap-2 rounded-full border border-line bg-surface py-1 pr-3 pl-1"
+                            >
+                                <span className="inline-flex size-7 items-center justify-center rounded-full bg-foreground text-[11px] font-semibold text-ink">
+                                    {tokenInitials(stored)}
+                                </span>
+                                <span className="hidden min-w-0 sm:block">
+                                    <span className="block max-w-[10rem] truncate text-[12px] font-medium text-foreground">
+                                        {tokenDisplayName(stored)}
+                                    </span>
+                                    <span className="block text-[11px] text-success">Token ready</span>
+                                </span>
+                            </Link>
+                        ) : (
+                            <Link
+                                href={loginHref(nav)}
+                                className="focus-ring inline-flex h-8 items-center rounded-[8px] bg-foreground px-3 text-[13px] font-medium text-ink"
+                            >
+                                Log in
+                            </Link>
+                        )}
                     </div>
                 </div>
             </header>

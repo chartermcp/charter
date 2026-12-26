@@ -38,6 +38,15 @@ export type DocsParameter = {
     in?: string;
 };
 
+export type DocsListFilter = {
+    field: string;
+    type: string;
+    operators: string[];
+    sensitive: boolean;
+    enumValues: string[];
+    relationResource: string | null;
+};
+
 export type DocsAction = {
     id: string;
     label: string;
@@ -47,7 +56,8 @@ export type DocsAction = {
     description: string;
     href: string;
     parameters: DocsParameter[];
-    request: { curl: string; body: string | null } | null;
+    filters: DocsListFilter[];
+    request: { curl: string; body: string | null };
     requestAttributes: DocsField[];
     response: { status: number; body: string | null };
     returns: { summary: string; rows: DocsReturnRow[] };
@@ -60,6 +70,10 @@ export type DocsField = {
     required: boolean;
     sensitive?: boolean;
     description: string | null;
+    enumValues: string[];
+    relationResource: string | null;
+    searchable: boolean;
+    writable: boolean;
 };
 
 export type DocsParent = {

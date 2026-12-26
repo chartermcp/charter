@@ -2,6 +2,7 @@ import { Link } from '@inertiajs/react';
 
 import { ActionSection } from '../../components/docs/ActionSection';
 import { DocsLayout } from '../../components/docs/DocsLayout';
+import { DocsLogin } from '../../components/docs/DocsLogin';
 import type { DocsActionLink, DocsActionProps, DocsNav } from '../../components/docs/types';
 
 const focusRing = 'focus-ring';
@@ -22,9 +23,11 @@ export default function Action({ nav, parent, action }: DocsActionProps) {
     const currentIndex = siblings.findIndex((item) => item.id === action.id);
     const previous = currentIndex > 0 ? siblings[currentIndex - 1] : null;
     const next = currentIndex >= 0 && currentIndex < siblings.length - 1 ? siblings[currentIndex + 1] : null;
+    const loginPage = action.id === 'issue-token' || action.id === 'issue-token-from-session';
+    const resource = nav.resources.find((item) => item.name === parent.id);
 
     return (
-        <DocsLayout title={action.summary} nav={nav} active={active}>
+        <DocsLayout title={loginPage ? 'Log in' : action.summary} nav={nav} active={active}>
             <nav aria-label="Breadcrumb" className="mb-3 flex items-center gap-2 text-[13px]">
                 <Link
                     href={parent.href}
@@ -35,15 +38,24 @@ export default function Action({ nav, parent, action }: DocsActionProps) {
                 <span aria-hidden="true" className="text-line-strong">
                     /
                 </span>
-                <span className="font-medium text-foreground">{action.label}</span>
+                <span className="font-medium text-foreground">{loginPage ? 'Issue token' : action.label}</span>
             </nav>
 
-            <ActionSection action={action} objectHref={parent.index == null ? parent.href : undefined} />
+            {loginPage ? (
+                <DocsLogin nav={nav} action={action} />
+            ) : (
+                <ActionSection
+                    action={action}
+                    objectHref={parent.index == null ? parent.href : undefined}
+                    nav={nav}
+                    resourceLabel={resource?.label.toLowerCase()}
+                />
+            )}
 
             {(previous || next) && (
                 <nav
                     aria-label="Adjacent endpoints"
-                    className="mt-12 flex flex-wrap items-center justify-between gap-4 border-t border-line pt-5 text-[13px] lg:max-w-[calc(100%-26rem)]"
+                    className="mt-12 flex max-w-[52rem] flex-wrap items-center justify-between gap-4 border-t border-line pt-5 text-[13px]"
                 >
                     <div>
                         {previous && (

@@ -1,3 +1,4 @@
+mod auth_users;
 mod budget;
 mod docs;
 mod llms;

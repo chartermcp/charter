@@ -147,7 +147,12 @@ export class World {
         await this.waitUntilUp();
     }
 
-    async cli(args: string[], stdin?: string): Promise<CliResult> {
+    async migrateAndSeed(): Promise<void> {
+        this.assertSuccess(await this.cli(['migrate', '-n'], undefined, 60_000), 'migrate');
+        this.assertSuccess(await this.cli(['db:seed', '-n'], undefined, 180_000), 'db:seed');
+    }
+
+    async cli(args: string[], stdin?: string, timeoutMs = 30_000): Promise<CliResult> {
         if (stdin !== undefined) {
             return this.cliWithPty(args, stdin);
         }
@@ -169,7 +174,7 @@ export class World {
             const timer = setTimeout(() => {
                 child.kill('SIGKILL');
                 reject(new Error(`charter ${args.join(' ')} timed out`));
-            }, 30_000);
+            }, timeoutMs);
             child.on('error', (error) => {
                 clearTimeout(timer);
                 reject(error);

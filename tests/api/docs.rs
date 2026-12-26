@@ -49,6 +49,20 @@ async fn an_empty_registry_still_renders_the_index(app: Application) {
         .equals("sections.2.id", "resources")
         .equals("spec.json", "/openapi.json")
         .equals("spec.yaml", "/openapi.yaml");
+    app.get("/docs")
+        .await
+        .assert_ok()
+        .assert_header_missing("set-cookie")
+        .assert_dont_see("csrf-token");
+
+    let login = app.get("/login").await;
+    login.assert_ok().assert_see("csrf-token");
+    app.get("/docs")
+        .with_cookies_from(&login)
+        .await
+        .assert_ok()
+        .assert_see("csrf-token");
+
     let description = page.prop("description").and_then(Value::as_str).expect("description");
     assert!(description.contains("JSON:API"), "{description}");
     assert!(description.contains("GET /v1"), "{description}");
@@ -90,7 +104,10 @@ async fn the_index_lists_enabled_resources(app: Application) -> laravel::Result<
     let auth = page.prop("nav.authentication.actions").expect("auth actions");
     assert_eq!(action(auth, "issue-token")["href"], "/docs/authentication/issue-token");
     assert_eq!(action(auth, "revoke-token")["path"], "/api/auth/token");
-    assert!(find_action(auth, "issue-token-from-session").is_none());
+    assert_eq!(
+        action(auth, "issue-token-from-session")["href"],
+        "/docs/authentication/issue-token-from-session"
+    );
 
     let user = page.prop("nav.user.actions").expect("user actions");
     assert_eq!(action(user, "get")["href"], "/docs/user/get");
@@ -375,17 +392,43 @@ async fn a_writable_resource_documents_each_action(app: Application) -> laravel:
     );
 
     let list = app.get("/docs/posts/list").await.assert_ok().assert_inertia();
-    let list_parameters = parameter_names(list.prop("action").expect("action"));
+    let list_action = list.prop("action").expect("action");
+    let list_parameters = parameter_names(list_action);
     assert!(list_parameters.contains(&"_limit"));
     assert!(list_parameters.contains(&"title__contains"));
     assert!(!list_parameters.contains(&"views__contains"));
     assert!(
-        list.prop("action").expect("action")["returns"]["rows"]
+        list_action["returns"]["rows"]
             .as_array()
             .expect("returns")
             .iter()
             .any(|row| row["attribute"] == "meta.total")
     );
+    let list_curl = list_action["request"]["curl"].as_str().expect("list curl");
+    assert!(list_curl.contains("GET"), "{list_curl}");
+    assert!(list_curl.contains("/v1/posts"), "{list_curl}");
+    assert!(list_curl.contains("Authorization: Bearer {token}"), "{list_curl}");
+    assert!(list_action["request"]["body"].is_null());
+
+    let title_filter = list_filter(list_action, "title");
+    assert_eq!(title_filter["type"], "string");
+    assert_eq!(title_filter["sensitive"], false);
+    let title_operators = operator_names(title_filter);
+    assert!(title_operators.contains(&"eq"));
+    assert!(title_operators.contains(&"contains"));
+    assert!(title_operators.contains(&"starts_with"));
+
+    let views_filter = list_filter(list_action, "views");
+    let views_operators = operator_names(views_filter);
+    assert!(views_operators.contains(&"gte"));
+    assert!(!views_operators.contains(&"contains"));
+
+    let status_filter = list_filter(list_action, "status");
+    assert_eq!(status_filter["enumValues"], json!(["draft", "live"]));
+    assert!(!operator_names(status_filter).contains(&"contains"));
+
+    let author_filter = list_filter(list_action, "author_id");
+    assert_eq!(author_filter["relationResource"], "auth_users");
 
     let listed = response_json(list.prop("action").expect("action"));
     assert_eq!(listed["meta"]["limit"], 100);
@@ -398,12 +441,27 @@ async fn a_writable_resource_documents_each_action(app: Application) -> laravel:
         listed["data"][0]["attributes"]["title"]
     );
 
+    let get = app.get("/docs/posts/get").await.assert_ok().assert_inertia();
+    let get_curl = get.prop("action").expect("action")["request"]["curl"]
+        .as_str()
+        .expect("get curl");
+    assert!(get_curl.contains("GET"), "{get_curl}");
+    assert!(get_curl.contains("/v1/posts/{id}"), "{get_curl}");
+    assert!(get.prop("action").expect("action")["request"]["body"].is_null());
+    assert_eq!(get.prop("action").expect("action")["filters"], json!([]));
+
     let delete = app.get("/docs/posts/delete").await.assert_ok().assert_inertia();
     assert_eq!(
         delete.prop("action").expect("action")["returns"]["summary"],
         "Empty body."
     );
     assert_eq!(delete.prop("action").expect("action")["returns"]["rows"], json!([]));
+    let delete_curl = delete.prop("action").expect("action")["request"]["curl"]
+        .as_str()
+        .expect("delete curl");
+    assert!(delete_curl.contains("DELETE"), "{delete_curl}");
+    assert!(delete_curl.contains("/v1/posts/{id}"), "{delete_curl}");
+    assert!(delete.prop("action").expect("action")["request"]["body"].is_null());
 
     let title = page
         .prop("resource.fields")
@@ -415,6 +473,31 @@ async fn a_writable_resource_documents_each_action(app: Application) -> laravel:
         .expect("title");
     assert_eq!(title["type"], "string");
     assert_eq!(title["required"], true);
+    assert_eq!(title["enumValues"], json!([]));
+    assert_eq!(title["relationResource"], Value::Null);
+    assert_eq!(title["searchable"], true);
+    assert_eq!(title["writable"], true);
+
+    let status = page
+        .prop("resource.fields")
+        .expect("fields")
+        .as_array()
+        .expect("fields")
+        .iter()
+        .find(|field| field["name"] == "status")
+        .expect("status");
+    assert_eq!(status["enumValues"], json!(["draft", "live"]));
+
+    let author = page
+        .prop("resource.fields")
+        .expect("fields")
+        .as_array()
+        .expect("fields")
+        .iter()
+        .find(|field| field["name"] == "author_id")
+        .expect("author_id");
+    assert_eq!(author["relationResource"], "auth_users");
+    assert_eq!(author["type"], "relation");
 
     Ok(())
 }
@@ -510,6 +593,9 @@ async fn sensitive_fields_are_masked_in_docs(app: Application) -> laravel::Resul
     assert!(list_parameters.contains(&"X-Reveal-Secrets"));
     assert!(!list_parameters.contains(&"pin"));
     assert!(list_parameters.contains(&"pin__is_null"));
+    let pin_filter = list_filter(list.prop("action").expect("action"), "pin");
+    assert_eq!(pin_filter["sensitive"], true);
+    assert_eq!(pin_filter["operators"], json!(["is_null", "is_not_null"]));
     let listed = response_json(list.prop("action").expect("action"));
     assert_eq!(listed["data"][0]["attributes"]["pin"], "••••••••");
 
@@ -948,6 +1034,24 @@ fn parameter_names(action: &Value) -> Vec<&str> {
         .expect("parameters")
         .iter()
         .filter_map(|parameter| parameter["name"].as_str())
+        .collect()
+}
+
+fn list_filter<'a>(action: &'a Value, field: &str) -> &'a Value {
+    action["filters"]
+        .as_array()
+        .expect("filters")
+        .iter()
+        .find(|filter| filter["field"] == field)
+        .unwrap_or_else(|| panic!("missing filter {field}"))
+}
+
+fn operator_names(filter: &Value) -> Vec<&str> {
+    filter["operators"]
+        .as_array()
+        .expect("operators")
+        .iter()
+        .filter_map(Value::as_str)
         .collect()
 }
 
