@@ -91,10 +91,11 @@ charter config:import --path ./charter.toml --apply
 
 ## Learning Charter
 
-Charter has [documentation](https://chartermcp.com/docs) for install, the schema, and each surface the runtime serves. If you are new to Charter, start with the [installation guide](https://chartermcp.com/docs/install) and the [quickstart](https://chartermcp.com/docs/quickstart). Docs for an API you define are served by the runtime at `/docs`.
+Charter has [documentation](https://chartermcp.com/docs) for install, the schema, and each surface the runtime serves. If you are new to Charter, start with the [installation guide](https://chartermcp.com/docs/install) and the [quickstart](https://chartermcp.com/docs/quickstart). The website serves those pages from [docs/](docs/). Docs for an API you define are served by the runtime at `/docs`.
 
+- [docs/](docs/) — product documentation for chartermcp.com/docs
 - [docs/mcp.md](docs/mcp.md) — stdio and HTTP MCP
-- [docs/cli-errors.md](docs/cli-errors.md) — CLI error codes and exit statuses
+- [docs/errors.md](docs/errors.md) — REST, CLI, and MCP error codes
 - [.env.example](.env.example) — environment variables, including `CHARTER_DISABLE_LLMS` and the `CHARTER_LLMS_*` overrides
 
 ## Contributing

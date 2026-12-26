@@ -1,4 +1,42 @@
-# CLI error reference
+Charter returns a machine-readable `code` on every failure so clients and scripts can branch without parsing free text.
+
+## REST
+
+Failed HTTP calls return a JSON:API-style document:
+
+```json
+{
+  "errors": [
+    {
+      "status": "404",
+      "code": "not_found",
+      "title": "Not Found",
+      "detail": "No posts record matched that id"
+    }
+  ]
+}
+```
+
+| Code | Status | Meaning |
+| --- | --- | --- |
+| `unauthenticated` | 401 | No usable credential |
+| `forbidden` | 403 | Authenticated but not allowed |
+| `not_found` | 404 | No matching record, resource, or route |
+| `bad_request` | 400 | The body or document is not usable |
+| `invalid_json` | 400 | The body is not JSON |
+| `invalid_query_param` | 400 | A query parameter is invalid, including a filter on a sensitive field other than `is_null` or `is_not_null` |
+| `field_not_sortable` | 400 | `_sort` named a field that cannot be sorted, including a sensitive field |
+| `field_not_searchable` | 400 | A filter used a field that cannot be searched |
+| `conflict` | 409 | A unique field already holds the value, or `data.id` does not match the URL |
+| `type_mismatch` | 409 | `data.type` does not match the resource |
+| `required` | 422 | A required field is missing |
+| `unknown_field` | 422 | The body named a field the resource does not have |
+| `invalid_type` | 422 | A field value has the wrong type |
+| `invalid_value` | 422 | A field value failed its validation rules, including writing `"••••••••"` to a sensitive field |
+
+A field error includes `source.pointer`. A query error includes `source.parameter`. Login, register, token issue, and sign-up are rate limited; those routes are not the JSON:API `/v1` catalog.
+
+## CLI
 
 Don't worry if a `charter` command fails while you explore. Every failure carries a dotted error
 code, a one-line summary, and, where there is something concrete to do, a numbered list of next
@@ -7,10 +45,7 @@ without parsing text.
 
 `Code` in `src/console/error.rs` defines them. The code string and the exit code are both
 exhaustive `const fn` matches with no wildcard arm, so nobody can add a variant without
-deciding both. A test asserts every variant has a row in this file.
-
-The marketing-site overview of REST, CLI, and MCP shapes is
-[Errors](https://chartermcp.com/docs/errors/).
+deciding both. A test asserts every variant has a row on this page.
 
 ## Reading an error
 
@@ -69,7 +104,7 @@ shape. Summaries and paths vary; the `error[<code>]` line and exit class stay st
 
 ### `args.*`
 
-#### `args.confirmation_required` — exit 6
+### `args.confirmation_required` — exit 6
 
 Fires when a destructive command ran without `--yes`. Today that is
 `config:import --apply --prune`.
@@ -91,7 +126,7 @@ error[args.confirmation_required]: --prune deletes rows and drops their data tab
 
 ### `assistant.*`
 
-#### `assistant.unavailable` — exit 5
+### `assistant.unavailable` — exit 5
 
 Fires when `charter assistant` cannot run: `CHARTER_DISABLE_AI` is set, an operator turned
 Assistant off in the console, or no provider has a usable credential. The summary gives the reason.
@@ -114,7 +149,7 @@ Ollama key is saved.
 
 ### `config.*`
 
-#### `config.invalid_file` — exit 5
+### `config.invalid_file` — exit 5
 
 Fires when a config path or file could not be used. That includes a YAML path (config is TOML
 only).
@@ -132,7 +167,7 @@ error[config.invalid_file]: schema.yaml is not supported. The config file is TOM
 
 ### `db.*`
 
-#### `db.connect_failed` — exit 5
+### `db.connect_failed` — exit 5
 
 Fires when the process cannot open the default database connection. The usual case is a
 missing or invalid `.env` while `CHARTER_AUTO_MIGRATE` is still on, so even `charter help`
@@ -156,7 +191,7 @@ error[db.connect_failed]: couldn't acquire a connection to database `postgres`
 {"error":{"code":"db.connect_failed","summary":"couldn't acquire a connection to database `postgres`","detail":"couldn't acquire a connection to database `postgres`: invalid configuration","fields":[],"next_steps":["Check `DB_*` / `DATABASE_URL` in `.env` and that Postgres is reachable.","Set `CHARTER_AUTO_MIGRATE=false` if you only need commands that skip the database."],"exit_code":5}}
 ```
 
-#### `db.conflict` — exit 4
+### `db.conflict` — exit 4
 
 Fires when a unique name, email, or attachment already exists.
 
@@ -177,7 +212,7 @@ fields, permissions, and “already attached” field bindings.
 
 ### `registry.*`
 
-#### `registry.invalid` — exit 1
+### `registry.invalid` — exit 1
 
 Fires when a record failed validation (name rules, email, password, content type, authz
 filters, invalid times, and similar).
@@ -196,7 +231,7 @@ error[registry.invalid]: Enter a valid email address
 Under `--json`, field-level failures can arrive as a `fields` array when present
 (`name` / `message` / `code` per entry).
 
-#### `registry.not_found` — exit 3
+### `registry.not_found` — exit 3
 
 Fires when the registry has no such record (for example a field that is not attached, or a
 planned permission that disappeared mid-apply).
@@ -208,7 +243,7 @@ error[registry.not_found]: field `title` is not attached to resource `posts`
     1. List what exists with the matching `list` command.
 ```
 
-#### `registry.bound` — exit 1
+### `registry.bound` — exit 1
 
 Fires when a field definition is still bound to one or more resources; detach it first.
 
@@ -221,7 +256,7 @@ error[registry.bound]: field `title` is still bound to one or more resources
 
 ### `lookup.*`
 
-#### `lookup.not_found` — exit 3
+### `lookup.not_found` — exit 3
 
 Fires when a name, email, or id on the command line matched no record (ledger prefixes,
 missing roles/resources/users, model-not-found, and similar).
@@ -243,7 +278,7 @@ error[lookup.not_found]: no ledger entry starts with `ffffffff`
 
 ### `file.*`
 
-#### `file.not_found` — exit 3
+### `file.not_found` — exit 3
 
 Fires when a file the command needs does not exist.
 
@@ -258,7 +293,7 @@ error[file.not_found]: could not read /tmp/missing-charter.toml: No such file or
     1. Check the path and permissions.
 ```
 
-#### `file.exists` — exit 4
+### `file.exists` — exit 4
 
 Fires when a file the command would write already exists. The CLI never overwrites one
 silently.
@@ -274,7 +309,7 @@ error[file.exists]: charter.toml already exists and will not be overwritten
     1. Pass a different `--path`, or remove the file first.
 ```
 
-#### `file.unreadable` — exit 1
+### `file.unreadable` — exit 1
 
 Fires when a file exists but could not be read (usually permissions).
 
@@ -285,7 +320,7 @@ error[file.unreadable]: could not read /etc/charter.toml: Permission denied (os 
     1. Check the path and permissions.
 ```
 
-#### `file.unwritable` — exit 1
+### `file.unwritable` — exit 1
 
 Fires when a file could not be written (permissions, or a missing parent directory).
 
@@ -298,7 +333,7 @@ error[file.unwritable]: could not write /readonly/charter.toml: Permission denie
 
 ### `import.*`
 
-#### `import.parse_failed` — exit 1
+### `import.parse_failed` — exit 1
 
 Fires when a config file could not be parsed as TOML. The message names the file.
 
@@ -313,7 +348,7 @@ error[import.parse_failed]: could not parse broken.toml: TOML parse error at lin
     1. Check the file is valid TOML.
 ```
 
-#### `import.undeclared_resource` — exit 1
+### `import.undeclared_resource` — exit 1
 
 Fires when a binding or permission names a resource or field the file does not declare.
 
@@ -326,7 +361,7 @@ error[import.undeclared_resource]: unknown resource `pages` in permission for ro
 
 ### `prompt.*`
 
-#### `prompt.cancelled` — exit 7
+### `prompt.cancelled` — exit 7
 
 Fires when the person answering cancelled (Ctrl+C / Escape at a prompt). The CLI wrote
 nothing.
@@ -338,7 +373,7 @@ error[prompt.cancelled]: prompt cancelled
     1. The CLI wrote nothing.
 ```
 
-#### `prompt.input_ended` — exit 7
+### `prompt.input_ended` — exit 7
 
 Fires when input ended before every question was answered, usually because a pipe ran dry or
 `--no-interaction` had no default.
@@ -354,7 +389,7 @@ error[prompt.input_ended]: can't ask `Name of the user` without an interactive t
     1. Pass the arguments on the command line instead. `--json` never prompts.
 ```
 
-#### `prompt.failed` — exit 1
+### `prompt.failed` — exit 1
 
 Fires when a prompt could not be run at all. The detail carries the cause.
 
@@ -365,7 +400,7 @@ error[prompt.failed]: invalid choice for `Which role?`: no options
 
 ### `runtime.*`
 
-#### `runtime.serialization_failed` — exit 1
+### `runtime.serialization_failed` — exit 1
 
 Fires when rendering output as JSON failed. Rare; worth reporting if you can reproduce it.
 
@@ -373,7 +408,7 @@ Fires when rendering output as JSON failed. Rare; worth reporting if you can rep
 error[runtime.serialization_failed]: failed to serialize ledger entry
 ```
 
-#### `runtime.internal` — exit 1
+### `runtime.internal` — exit 1
 
 Anything without a more specific code (including unexpected MCP startup failures).
 
@@ -408,3 +443,13 @@ error[runtime.internal]: could not start the MCP server: address already in use
 | `prompt.failed` | 1 | Prompt cannot run (empty choice set, I/O) |
 | `runtime.serialization_failed` | 1 | JSON render failure |
 | `runtime.internal` | 1 | Unclassified failure |
+
+## MCP
+
+A missing or invalid HTTP token gets the same `401` JSON:API body as `/v1`, with `WWW-Authenticate: Bearer`. A tool that is not offered to the caller fails as tool not found. A failed tool call returns the error text. A remote caller sees refusals and the application's own messages; other failures are logged and reported as a server error. Record permission behavior still follows the same roles as REST. See [MCP](/docs/mcp) and [Roles and permissions](/docs/roles-and-permissions).
+
+## Next steps
+
+- [REST API](/docs/rest-api)
+- [MCP](/docs/mcp)
+- [CLI](/docs/cli)

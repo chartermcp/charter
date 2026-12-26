@@ -1,6 +1,6 @@
 # Product surfaces
 
-Inventory the live tree at the start of the hunt. `cargo run -- list` is the CLI source of truth. MCP `tools/list` is the tool source of truth for each caller. HTTP routes live in `src/routes/`. Protocol and error shapes are in `docs/mcp.md` and `docs/cli-errors.md`.
+Inventory the live tree at the start of the hunt. `cargo run -- list` is the CLI source of truth. MCP `tools/list` is the tool source of truth for each caller. HTTP routes live in `src/routes/`. Protocol and error shapes are in `docs/mcp.md` and `docs/errors.md`.
 
 ## CLI
 

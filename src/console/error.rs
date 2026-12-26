@@ -11,7 +11,7 @@ use crate::actions::ledger::LedgerError;
 
 /// Stable failure class for a CLI command.
 ///
-/// Every variant has a row in `docs/cli-errors.md`. `as_str` and `exit_code` are exhaustive.
+/// Every variant has a row in `docs/errors.md`. `as_str` and `exit_code` are exhaustive.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Code {
     ArgsConfirmationRequired,
@@ -181,7 +181,7 @@ impl CliError {
         if !self.next_steps.is_empty() {
             out.push_str("\n\n  next steps:");
             for (index, step) in self.next_steps.iter().enumerate() {
-                let _ = write!(out, "\n    {}. {step}", index + 1);
+                write!(out, "\n    {}. {step}", index + 1).expect("writing to a String cannot fail");
             }
         }
 
@@ -439,12 +439,12 @@ mod tests {
 
     #[test]
     fn every_code_has_a_docs_row() {
-        let docs = include_str!("../../docs/cli-errors.md");
+        let docs = include_str!("../../docs/errors.md");
         for code in Code::ALL {
             let needle = format!("`{}`", code.as_str());
             assert!(
                 docs.contains(&needle),
-                "docs/cli-errors.md is missing a row for {}",
+                "docs/errors.md is missing a row for {}",
                 code.as_str()
             );
         }

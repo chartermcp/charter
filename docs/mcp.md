@@ -1,5 +1,3 @@
-# MCP
-
 Operators manage the registry from a trusted local client over stdio, and authenticated users read and write records over HTTP under the same permissions as REST `/v1`.
 
 Charter speaks the Model Context Protocol (MCP) over two transports:
@@ -277,3 +275,9 @@ Spans are exported with the rest of the application's traces when `OTEL_EXPORTER
 ## Compared with the CLI and REST
 
 The registry tools mirror the `resources:*`, `fields:*`, `roles:*`, `permissions:*`, `users:*`, `ledger:*` and `config:*` console commands. Self-service signup and token issue also exist on the HTTP API and web UI when configured. The record tools are the MCP counterpart to REST `/v1` and enforce the same permissions. They don't offer full replacement (`PUT`) or anonymous access.
+
+## Next steps
+
+- [REST API](/docs/rest-api)
+- [Roles and permissions](/docs/roles-and-permissions)
+- [CLI](/docs/cli)

@@ -34,7 +34,7 @@ docker compose exec -T postgres psql -U pguser -d pgdb
 
 Smoke-check `GET /up`, `/openapi.json`, `/docs`, `/login`, `/llms.txt`, and `cargo run -- list`. Expected seed counts: 5 resources, 40 fields, 3,642 records (`orders` is read-only), 182 users, 303 ledger rows.
 
-Read [surfaces.md](surfaces.md) for the CLI commands, MCP tools, and HTTP routes to cover. Read `docs/mcp.md` and `docs/cli-errors.md` when probing those surfaces.
+Read [surfaces.md](surfaces.md) for the CLI commands, MCP tools, and HTTP routes to cover. Read `docs/mcp.md` and `docs/errors.md` when probing those surfaces.
 
 ## Identities and tokens
 
@@ -81,7 +81,7 @@ Severity:
 
 ## Surfaces
 
-- **CLI:** operator commands under `src/console/`. Human output, `--json`, dotted error codes from `docs/cli-errors.md`. CLI manages the registry; records are exercised over `/v1`, the console, and MCP.
+- **CLI:** operator commands under `src/console/`. Human output, `--json`, dotted error codes from `docs/errors.md`. CLI manages the registry; records are exercised over `/v1`, the console, and MCP.
 - **JSON:API:** `/v1/{resource}` and `/v1/{resource}/{id}` (`src/routes/v1.rs`)
 - **Auth/account:** `POST/DELETE /api/auth/token`, `POST /api/users`, `GET/PATCH /api/user`, `PUT /api/user/password` (`src/routes/api.rs`)
 - **MCP HTTP:** `POST /mcp` with a Bearer token. Record tools follow `/v1` grants. Registry tools require the admin role.
