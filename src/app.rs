@@ -8,7 +8,7 @@ use serde_json::json;
 
 use crate::http::middleware::{HandleInertiaRequests, example_middleware};
 use crate::models::User;
-use crate::providers::{AutoMigrateServiceProvider, LicenseServiceProvider};
+use crate::providers::{AutoMigrateServiceProvider, LicenseServiceProvider, WebhookServiceProvider};
 use crate::routes;
 use crate::support::ledger;
 use crate::support::registry::{self, Registry};
@@ -20,6 +20,7 @@ pub fn configure() -> ApplicationBuilder {
         .with_providers(|providers| {
             providers.add(AutoMigrateServiceProvider);
             providers.add(LicenseServiceProvider);
+            providers.add(WebhookServiceProvider);
         })
         .with_schema(laravel::db::schema!("database/schema"))
         .with_migrations(migrations())
@@ -28,6 +29,7 @@ pub fn configure() -> ApplicationBuilder {
         })
         .with_services(|app| {
             app.singleton(async |_| Ok(Registry::default()));
+            app.singleton(async |_| Ok(crate::support::webhooks::EnabledWebhooks::default()));
         })
         .with_events(|events, _| {
             ledger::register(events);

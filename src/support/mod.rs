@@ -10,3 +10,4 @@ pub mod names;
 pub mod registry;
 pub mod sensitive;
 pub mod tokens;
+pub mod webhooks;

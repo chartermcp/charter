@@ -29,6 +29,7 @@ impl Scratch {
 
 impl Drop for Scratch {
     fn drop(&mut self) {
+        // INTENTIONAL: leftover scratch files are not actionable during Drop
         let _ = std::fs::remove_dir_all(&self.0);
     }
 }
@@ -142,7 +143,7 @@ async fn an_existing_git_repository_is_left_alone(app: Application) -> laravel::
 }
 
 #[laravel::test]
-async fn copying_the_example_env_writes_an_application_key(app: Application) -> laravel::Result<()> {
+async fn copying_the_example_env_fills_blank_secrets(app: Application) -> laravel::Result<()> {
     let directory = Scratch::new();
     std::fs::write(directory.path().join(".env.example"), "APP_NAME=Custom\nAPP_KEY=\n").unwrap();
     let processes = process::fake().prevent_stray_processes();
@@ -165,6 +166,9 @@ async fn copying_the_example_env_writes_an_application_key(app: Application) -> 
         env.lines()
             .any(|line| line.starts_with("CHARTER_LICENSE=base64:") && line.len() > "CHARTER_LICENSE=base64:".len())
     );
+    assert!(env.lines().any(|line| {
+        line.starts_with("CHARTER_WEBHOOK_SECRET=base64:") && line.len() > "CHARTER_WEBHOOK_SECRET=base64:".len()
+    }));
     assert_eq!(
         std::fs::read_to_string(directory.path().join(".env.example")).unwrap(),
         "APP_NAME=Custom\nAPP_KEY=\n"
@@ -190,9 +194,14 @@ async fn a_missing_example_env_is_written_before_the_copy(app: Application) -> l
     assert!(example.contains("APP_NAME=Charter"));
     assert!(example.lines().any(|line| line.trim() == "APP_KEY="));
     assert!(example.lines().any(|line| line.trim() == "CHARTER_LICENSE="));
+    assert!(example.lines().any(|line| line.trim() == "CHARTER_WEBHOOK_SECRET="));
     assert!(env.contains("APP_NAME=Charter"));
     assert!(env.lines().any(|line| line.starts_with("APP_KEY=base64:")));
     assert!(env.lines().any(|line| line.starts_with("CHARTER_LICENSE=base64:")));
+    assert!(
+        env.lines()
+            .any(|line| line.starts_with("CHARTER_WEBHOOK_SECRET=base64:"))
+    );
 
     Ok(())
 }

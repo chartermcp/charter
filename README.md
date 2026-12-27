@@ -28,7 +28,8 @@ Charter handles the work most APIs share, such as:
 - [Roles and permissions](https://chartermcp.com/docs/roles-and-permissions) that limit fields and rows on every request.
 - A [config file](https://chartermcp.com/docs/config-file) you can preview, apply, and export.
 - Generated [OpenAPI](https://chartermcp.com/docs/openapi) and live API docs at `/docs`.
-- An [operator console](https://chartermcp.com/docs) for resources, records, users, tokens, and the audit ledger.
+- An [operator console](https://chartermcp.com/docs) for resources, records, users, tokens, webhooks, and the audit ledger.
+- [Outbound webhooks](https://chartermcp.com/docs/webhooks) that POST signed JSON when a system event matches.
 - [Assistant](https://chartermcp.com/docs/assistant), a read-only chat over the records the signed-in user can see.
 - Access tokens, password login, and optional [Google, GitHub, and Microsoft sign-in](https://chartermcp.com/docs/sso).
 - [OpenTelemetry](https://chartermcp.com/docs/opentelemetry) export when an OTLP endpoint is set.

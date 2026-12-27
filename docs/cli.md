@@ -30,6 +30,7 @@ Management commands need a reachable Postgres at `DATABASE_URL`. Pending migrati
 | `CHARTER_EXPORT_PATH` | `charter.toml` | Default file for `config:export` |
 | `CHARTER_TOKEN_TTL` | `2592000` | Lifetime of tokens issued by `tokens:create`, in seconds |
 | `CHARTER_LICENSE` | unset | Opaque license token. `charter new` fills a blank value |
+| `CHARTER_WEBHOOK_SECRET` | unset | HMAC secret for outbound webhooks. `charter new` fills a blank value |
 | `SERVER_HOST` | `127.0.0.1` | Bind address for `serve` |
 | `SERVER_PORT` | `8000` | Bind port for `serve` |
 
@@ -47,7 +48,7 @@ Health is `GET /up`. Production deploys use `charter serve`. The release binary 
 
 ## Project setup
 
-`charter new [PATH]` prepares a directory. It asks before it writes `compose.yaml`, runs `git init`, copies `.env.example` to `.env`, fills blank `APP_KEY` and `CHARTER_LICENSE` values, and starts Postgres. `PATH` defaults to the current directory and is created when it does not exist.
+`charter new [PATH]` prepares a directory. It asks before it writes `compose.yaml`, runs `git init`, copies `.env.example` to `.env`, fills blank `APP_KEY`, `CHARTER_LICENSE`, and `CHARTER_WEBHOOK_SECRET` values, and starts Postgres. `PATH` defaults to the current directory and is created when it does not exist.
 
 ```sh
 charter new
@@ -180,6 +181,24 @@ charter tokens:revoke <token-id>
 ```
 
 Remote MCP and REST callers send the token as `Authorization: Bearer <token>`. See [MCP](/docs/mcp) and [REST API](/docs/rest-api).
+
+## Webhooks
+
+| Command | Arguments | What it does |
+| --- | --- | --- |
+| `webhooks:list` | | List webhooks |
+| `webhooks:create` | `[NAME] [URL] [EVENTS]` | Create a webhook |
+| `webhooks:view` | `[NAME]` | Show a webhook |
+| `webhooks:update` | `[NAME]` | Update a webhook |
+| `webhooks:delete` | `[NAME]` | Delete a webhook |
+| `webhooks:enable` | `[NAME]` | Enable a webhook |
+| `webhooks:disable` | `[NAME]` | Disable a webhook |
+| `webhooks:deliveries` | `[NAME]` | List deliveries |
+| `webhooks:delivery` | `[ID]` | Inspect a delivery |
+| `webhooks:test` | `[NAME]` | Send a signed ping |
+| `webhooks:retry` | `[ID]` | Retry a failed delivery |
+
+See [Webhooks](/docs/webhooks).
 
 ## Ledger
 

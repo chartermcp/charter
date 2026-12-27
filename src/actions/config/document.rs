@@ -2,11 +2,10 @@
 
 use std::collections::HashMap;
 
-use serde::de::IgnoredAny;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::models::{Field, Permission, Resource, Role};
+use crate::models::{Field, Permission, Resource, Role, Webhook, WebhookHeader};
 use crate::support::authz::Action;
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -18,9 +17,8 @@ pub struct ConfigFile {
     pub fields: Vec<FieldEntry>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub permissions: Vec<PermissionEntry>,
-    /// Webhooks are not supported yet; the section is accepted and ignored.
-    #[serde(default, skip_serializing)]
-    webhooks: Vec<IgnoredAny>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub webhooks: Vec<WebhookEntry>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -100,6 +98,37 @@ pub struct PermissionEntry {
     pub checks: Option<Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WebhookHeaderEntry {
+    pub name: String,
+    pub value_env: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WebhookEntry {
+    pub name: String,
+    pub url: String,
+    #[serde(default = "enabled_by_default")]
+    pub enabled: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub events: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub secret_env: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub headers: Vec<WebhookHeaderEntry>,
+}
+
+impl From<&WebhookHeader> for WebhookHeaderEntry {
+    fn from(header: &WebhookHeader) -> Self {
+        Self {
+            name: header.name.clone(),
+            value_env: header.value_env.clone(),
+        }
+    }
 }
 
 impl PermissionEntry {
@@ -217,6 +246,20 @@ impl ConfigFile {
             (&a.resource_name, &a.role, a.action.as_str()).cmp(&(&b.resource_name, &b.role, b.action.as_str()))
         });
 
+        let mut webhooks = Webhook::all_live().await?;
+        webhooks.sort_by(|a, b| a.name.cmp(&b.name));
+        config.webhooks = webhooks
+            .into_iter()
+            .map(|webhook| WebhookEntry {
+                name: webhook.name.clone(),
+                url: webhook.url.clone(),
+                enabled: webhook.enabled,
+                events: webhook.event_list(),
+                secret_env: webhook.secret_env.clone(),
+                headers: webhook.header_list().iter().map(WebhookHeaderEntry::from).collect(),
+            })
+            .collect();
+
         config.normalize();
 
         Ok(config)
@@ -255,6 +298,14 @@ impl ConfigFile {
             }
         }
         self.permissions = deduped;
+
+        for webhook in &mut self.webhooks {
+            webhook.secret_env = webhook
+                .secret_env
+                .take()
+                .map(|value| value.trim().to_string())
+                .filter(|value| !value.is_empty());
+        }
     }
 }
 

@@ -23,6 +23,7 @@ import {
     ShieldIcon,
     SlidersIcon,
     UsersIcon,
+    WebhookIcon,
 } from './icons';
 
 export function ConsoleSidebar() {
@@ -274,6 +275,14 @@ export function ConsoleSidebar() {
                         label="Assistant"
                         icon={<AssistantIcon className="size-[15px]" />}
                         active={path === '/console/assistant' || path.startsWith('/console/assistant/')}
+                        collapsed={collapsed}
+                    />
+
+                    <NavItem
+                        href="/console/webhooks"
+                        label="Webhooks"
+                        icon={<WebhookIcon className="size-[15px]" />}
+                        active={path.startsWith('/console/webhooks')}
                         collapsed={collapsed}
                     />
 

@@ -199,15 +199,21 @@ fields = [{ field = "title" }]
 }
 
 #[laravel::test]
-async fn the_webhooks_section_is_ignored(app: Application) -> laravel::Result<()> {
+async fn the_webhooks_section_is_imported(app: Application) -> laravel::Result<()> {
     let _events = event::fake();
     let config = TempConfig::with(&format!(
-        "{SAMPLE}\n[[webhooks]]\nname = \"notify\"\nurl = \"https://example.com\"\n"
+        "{SAMPLE}\n[[webhooks]]\nname = \"notify\"\nurl = \"https://example.com/hooks\"\nevents = [\"record.*\"]\nheaders = [{{ name = \"Authorization\", valueEnv = \"CHARTER_WEBHOOK_NOTIFY_AUTH\" }}]\n"
     ));
 
     app.command(&config.import("--apply")).await.assert_successful();
 
-    assert!(Resource::find_live_by_name_or_fail("posts").await.is_ok());
+    let webhook = app::models::Webhook::find_live_by_name_or_fail("notify").await?;
+    assert_eq!(webhook.url, "https://example.com/hooks");
+    assert_eq!(webhook.header_list()[0].value_env, "CHARTER_WEBHOOK_NOTIFY_AUTH");
+
+    let export = app::actions::config::export().await?;
+    assert!(export.contains("CHARTER_WEBHOOK_NOTIFY_AUTH"));
+    assert!(!export.contains("testing-webhook-secret"));
 
     Ok(())
 }

@@ -7,6 +7,7 @@ mod records;
 mod resources;
 mod roles;
 mod users;
+mod webhooks;
 
 use app::mcp::Charter;
 use app::models::User;
@@ -174,6 +175,10 @@ async fn the_server_offers_a_tool_for_each_console_operation(_app: laravel::Appl
         "users_list",
         "users_update",
         "users_view",
+        "webhook_deliveries_list",
+        "webhook_delivery_view",
+        "webhooks_list",
+        "webhooks_view",
     ] {
         assert!(names.iter().any(|name| name == expected), "missing tool `{expected}`");
     }

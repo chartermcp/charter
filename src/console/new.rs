@@ -141,10 +141,11 @@ async fn copy_env(directory: &Path) -> laravel::Result<()> {
     write_file(&directory.join(".env"), &fill_empty_secrets(&contents)).await
 }
 
-/// Fill blank `APP_KEY` and `CHARTER_LICENSE` values. Keys that are already set stay put.
+/// Fill blank `APP_KEY`, `CHARTER_LICENSE`, and `CHARTER_WEBHOOK_SECRET` values. Keys that are already set stay put.
 fn fill_empty_secrets(contents: &str) -> String {
     let contents = fill_empty_assignment(contents, "APP_KEY");
-    fill_empty_assignment(&contents, "CHARTER_LICENSE")
+    let contents = fill_empty_assignment(&contents, "CHARTER_LICENSE");
+    fill_empty_assignment(&contents, "CHARTER_WEBHOOK_SECRET")
 }
 
 fn fill_empty_assignment(contents: &str, name: &str) -> String {

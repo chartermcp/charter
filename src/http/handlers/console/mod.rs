@@ -11,5 +11,8 @@ pub mod resources;
 pub mod roles;
 pub mod tokens;
 pub mod users;
+pub mod webhook_delivery_retries;
+pub mod webhook_tests;
+pub mod webhooks;
 
 pub use dashboard::index;
