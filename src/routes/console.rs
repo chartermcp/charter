@@ -89,7 +89,18 @@ pub fn routes(route: &mut Router) {
             route.patch("/console/assistant/keys/{id}", assistant::keys::update);
             route.delete("/console/assistant/keys/{id}", assistant::keys::destroy);
 
-            // System: audit ledger & charter.toml
+            // System: webhooks, audit ledger & charter.toml
+            route.get("/console/webhooks", console::webhooks::index);
+            route.post("/console/webhooks", console::webhooks::store);
+            route.get("/console/webhooks/{webhook}", console::webhooks::show);
+            route.patch("/console/webhooks/{webhook}", console::webhooks::update);
+            route.delete("/console/webhooks/{webhook}", console::webhooks::destroy);
+            route.post("/console/webhooks/{webhook}/tests", console::webhook_tests::store);
+            route.post(
+                "/console/webhook-deliveries/{id}/retries",
+                console::webhook_delivery_retries::store,
+            );
+
             route.get("/console/ledger", console::ledger::index);
             route.get("/console/config", console::config::show);
             route.get("/console/config/export", console::config::export);

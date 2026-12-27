@@ -5,12 +5,13 @@ use std::collections::HashSet;
 use laravel::db;
 use laravel::model::{create, joined, update};
 
-use super::document::{BindingEntry, ConfigFile, FieldEntry, PermissionEntry, ResourceEntry};
+use super::document::{BindingEntry, ConfigFile, FieldEntry, PermissionEntry, ResourceEntry, WebhookEntry};
 use crate::actions::fields;
+use crate::actions::webhooks::{self, NewWebhook, WebhookChanges};
 use crate::events::{
     FieldCreated, FieldDeleted, FieldUpdated, ResourceCreated, ResourceDeleted, ResourceDisabled, ResourceEnabled,
 };
-use crate::models::{Field, Permission, Resource, ResourceField, Role};
+use crate::models::{Field, Permission, Resource, ResourceField, Role, Webhook, WebhookHeader};
 use crate::support::authz::Action;
 use crate::support::ledger::{self, Link};
 use crate::support::sensitive;
@@ -46,6 +47,7 @@ pub enum Subject {
         role: String,
         action: Action,
     },
+    Webhook(String),
 }
 
 impl Subject {
@@ -56,6 +58,7 @@ impl Subject {
             Self::Resource(_) => "resource",
             Self::Binding { .. } => "binding",
             Self::Permission { .. } => "permission",
+            Self::Webhook(_) => "webhook",
         }
     }
 
@@ -64,6 +67,7 @@ impl Subject {
             Self::Field(name) | Self::Role(name) | Self::Resource(name) => name.clone(),
             Self::Binding { resource, field } => format!("{resource}.{field}"),
             Self::Permission { resource, role, action } => format!("{resource} / {role} / {action}"),
+            Self::Webhook(name) => name.clone(),
         }
     }
 }
@@ -153,6 +157,11 @@ pub async fn plan(desired: &ConfigFile, current: &ConfigFile, prune: bool) -> la
         plan.compare(permission_subject(permission), permission, existing);
     }
 
+    for webhook in &desired.webhooks {
+        let existing = current.webhooks.iter().find(|existing| existing.name == webhook.name);
+        plan.compare(Subject::Webhook(webhook.name.clone()), webhook, existing);
+    }
+
     if prune {
         plan_prune(&mut plan, desired, current);
     }
@@ -200,6 +209,12 @@ fn plan_prune(plan: &mut Plan, desired: &ConfigFile, current: &ConfigFile) {
     for field in &current.fields {
         if !desired.fields.iter().any(|candidate| candidate.name == field.name) {
             plan.push(Subject::Field(field.name.clone()), Op::Delete);
+        }
+    }
+
+    for webhook in &current.webhooks {
+        if !desired.webhooks.iter().any(|candidate| candidate.name == webhook.name) {
+            plan.push(Subject::Webhook(webhook.name.clone()), Op::Delete);
         }
     }
 }
@@ -300,6 +315,10 @@ async fn apply_changes(desired: &ConfigFile, plan: &Plan) -> laravel::Result<Vec
                     .find(|permission| permission.key() == (resource.as_str(), role.as_str(), *action))
                     .expect("BUG: planned permission is in the desired file");
                 upsert_permission(permission, op).await?;
+            }
+            (Subject::Webhook(name), Op::Delete) => delete_webhook(name).await?,
+            (Subject::Webhook(name), op) => {
+                upsert_webhook(entry(&desired.webhooks, name, |webhook| &webhook.name), op).await?;
             }
         }
     }
@@ -499,4 +518,49 @@ async fn revoke_permission(resource: &str, role: &str, action: Action) -> larave
     }
 
     Ok(())
+}
+
+async fn upsert_webhook(entry: &WebhookEntry, op: Op) -> laravel::Result<()> {
+    let headers = entry
+        .headers
+        .iter()
+        .map(|header| WebhookHeader {
+            name: header.name.clone(),
+            value_env: header.value_env.clone(),
+        })
+        .collect();
+
+    if op == Op::Create {
+        webhooks::create_webhook(NewWebhook {
+            name: entry.name.clone(),
+            url: entry.url.clone(),
+            enabled: entry.enabled,
+            events: entry.events.clone(),
+            secret_env: entry.secret_env.clone(),
+            headers,
+        })
+        .await?;
+        return Ok(());
+    }
+
+    let webhook = Webhook::find_live_by_name_or_fail(&entry.name).await?;
+    webhooks::update_webhook(
+        webhook,
+        WebhookChanges {
+            url: Some(entry.url.clone()),
+            enabled: Some(entry.enabled),
+            events: Some(entry.events.clone()),
+            secret_env: Some(entry.secret_env.clone()),
+            headers: Some(headers),
+            ..WebhookChanges::default()
+        },
+    )
+    .await?;
+
+    Ok(())
+}
+
+async fn delete_webhook(name: &str) -> laravel::Result<()> {
+    let webhook = Webhook::find_live_by_name_or_fail(name).await?;
+    webhooks::delete_webhook(webhook).await
 }

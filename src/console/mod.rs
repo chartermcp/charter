@@ -13,6 +13,7 @@ mod resources;
 mod roles;
 mod tokens;
 mod users;
+mod webhooks;
 
 use laravel::console::Console;
 use laravel::schedule::{self, Schedule};

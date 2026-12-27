@@ -9,6 +9,9 @@ mod role;
 mod role_user;
 mod token;
 mod user;
+mod webhook;
+mod webhook_delivery;
+mod webhook_delivery_attempt;
 
 pub use ai_provider_key::{AiProviderKey, AiProviderKeyFactory};
 pub use ai_setting::AiSetting;
@@ -21,3 +24,6 @@ pub use role::{Role, RoleFactory, validate_role_name};
 pub use role_user::RoleUser;
 pub use token::{AccessToken, AccessTokenFactory};
 pub use user::{User, UserFactory, normalize_email, validate_user_email, validate_user_name, validate_user_password};
+pub use webhook::{Webhook, WebhookFactory, WebhookHeader};
+pub use webhook_delivery::{WebhookDelivery, WebhookDeliveryFactory};
+pub use webhook_delivery_attempt::{WebhookDeliveryAttempt, WebhookDeliveryAttemptFactory};

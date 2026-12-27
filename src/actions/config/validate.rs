@@ -2,11 +2,13 @@
 
 use std::collections::{HashMap, HashSet};
 
-use super::document::{BindingEntry, ConfigFile, FieldEntry, PermissionEntry, ResourceEntry};
+use super::document::{BindingEntry, ConfigFile, FieldEntry, PermissionEntry, ResourceEntry, WebhookEntry};
 use crate::actions::fields::{self, Binding, BoundField, CONTENT_TYPES, is_valid_content_type};
 use crate::actions::resources;
-use crate::models::{Permission, validate_role_name};
+use crate::actions::webhooks;
+use crate::models::{Permission, WebhookHeader, validate_role_name};
 use crate::support::names;
+use crate::support::webhooks as webhook_support;
 
 /// Names a reference in the file may point at.
 ///
@@ -51,6 +53,11 @@ pub async fn validate(config: &mut ConfigFile, current: &ConfigFile, prune: bool
         "field",
         &mut errors,
     );
+    check_unique(
+        config.webhooks.iter().map(|webhook| webhook.name.as_str()),
+        "webhook",
+        &mut errors,
+    );
 
     for field in &config.fields {
         check_field(field, &known, &mut errors);
@@ -64,12 +71,16 @@ pub async fn validate(config: &mut ConfigFile, current: &ConfigFile, prune: bool
         check_permission(permission, &known, &mut errors);
     }
 
+    for webhook in &config.webhooks {
+        check_webhook(webhook, &mut errors);
+    }
+
     if errors.is_empty() {
         return Ok(());
     }
 
     Err(laravel::Error::msg(format!(
-        "Invalid config:\n{}",
+        "invalid config:\n{}",
         errors
             .iter()
             .map(|error| format!("  - {error}"))
@@ -268,6 +279,38 @@ fn refuse_sensitive_rules(permission: &PermissionEntry, known: &Known, at: &str,
             if sensitive.contains(name.as_str()) {
                 errors.push(format!("{at}: checks cannot name sensitive field `{name}`"));
             }
+        }
+    }
+}
+
+fn check_webhook(webhook: &WebhookEntry, errors: &mut Vec<String>) {
+    let at = format!("webhooks.{}", webhook.name);
+
+    if let Err(error) = webhooks::validate_name(&webhook.name) {
+        errors.push(format!("{at}: {error}"));
+    }
+
+    if let Err(error) = webhook_support::validate_url(&webhook.url) {
+        errors.push(format!("{at}: {error}"));
+    }
+
+    if let Err(error) = webhooks::validate_events(&webhook.events) {
+        errors.push(format!("{at}: {error}"));
+    }
+
+    if let Some(secret_env) = webhook.secret_env.as_deref()
+        && let Err(error) = webhook_support::validate_env_name(secret_env)
+    {
+        errors.push(format!("{at}: {error}"));
+    }
+
+    for header in &webhook.headers {
+        let header = WebhookHeader {
+            name: header.name.clone(),
+            value_env: header.value_env.clone(),
+        };
+        if let Err(error) = webhook_support::validate_header(&header) {
+            errors.push(format!("{at}: {error}"));
         }
     }
 }

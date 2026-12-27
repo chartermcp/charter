@@ -38,6 +38,7 @@ mod records;
 mod resources;
 mod roles;
 mod users;
+mod webhooks;
 
 const REGISTRY_INSTRUCTIONS: &str = "\
 Manage a Charter registry. A resource is a data collection exposed by the API, a field is a typed \
@@ -158,6 +159,7 @@ impl Charter {
             + Self::users_router()
             + Self::ledger_router()
             + Self::config_router()
+            + Self::webhooks_router()
     }
 
     /// Run a tool in the application's context, turning errors into tool errors the model can read and act on.

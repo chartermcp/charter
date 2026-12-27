@@ -20,7 +20,7 @@ charter new
 charter
 ```
 
-`charter new` asks before it writes `compose.yaml`, runs `git init`, copies `.env.example` to `.env`, fills blank `APP_KEY` and `CHARTER_LICENSE` values, and starts Postgres. Pass a path to prepare another directory. `charter` and `charter serve` listen on `http://127.0.0.1:8000`.
+`charter new` asks before it writes `compose.yaml`, runs `git init`, copies `.env.example` to `.env`, fills blank `APP_KEY`, `CHARTER_LICENSE`, and `CHARTER_WEBHOOK_SECRET` values, and starts Postgres. Pass a path to prepare another directory. `charter` and `charter serve` listen on `http://127.0.0.1:8000`.
 
 REST is at `/v1`, OpenAPI at `/openapi.json`, docs at `/docs`, and MCP at `/mcp`. Health is `GET /up`. HTTP MCP needs an access token. Local Admin MCP uses `charter mcp:stdio`.
 

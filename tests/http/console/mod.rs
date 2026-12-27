@@ -8,6 +8,7 @@ mod resources;
 mod sensitive;
 mod system;
 mod users_tokens;
+mod webhooks;
 
 use app::models::{Role, User};
 

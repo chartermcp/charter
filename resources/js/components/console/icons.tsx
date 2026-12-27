@@ -143,6 +143,25 @@ export function ClockListIcon(props: IconProps) {
     );
 }
 
+export function WebhookIcon(props: IconProps) {
+    return (
+        <svg
+            viewBox="0 0 16 16"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth={1.5}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            {...props}
+        >
+            <circle cx="5" cy="11.25" r="2.15" />
+            <circle cx="11.15" cy="11.25" r="2.15" />
+            <circle cx="8.1" cy="4.6" r="2.15" />
+            <path d="M6.55 6.35 5.7 9.2M9.55 6.4l1.05 2.85M7.15 11.25h1.85" />
+        </svg>
+    );
+}
+
 export function FileCodeIcon(props: IconProps) {
     return (
         <svg

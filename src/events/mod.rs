@@ -36,3 +36,32 @@ pub struct FieldUpdated {
 pub struct FieldDeleted {
     pub field: Field,
 }
+
+#[derive(Event)]
+pub struct WebhookDispatching {
+    pub delivery_id: laravel::str::Uuid,
+    pub webhook_id: laravel::str::Uuid,
+    pub event: String,
+}
+
+#[derive(Event)]
+pub struct WebhookSucceeded {
+    pub delivery_id: laravel::str::Uuid,
+    pub webhook_id: laravel::str::Uuid,
+    pub status: u16,
+}
+
+#[derive(Event)]
+pub struct WebhookFailed {
+    pub delivery_id: laravel::str::Uuid,
+    pub webhook_id: laravel::str::Uuid,
+    pub attempt: i32,
+    pub error: String,
+}
+
+#[derive(Event)]
+pub struct WebhookFinalFailure {
+    pub delivery_id: laravel::str::Uuid,
+    pub webhook_id: laravel::str::Uuid,
+    pub error: String,
+}

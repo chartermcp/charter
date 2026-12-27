@@ -67,6 +67,7 @@ export function CommandPalette({ open, onClose }: Props) {
             },
             { id: 'users', label: 'Users', section: 'Access Control', href: '/console/users' },
             { id: 'tokens', label: 'API Tokens', section: 'Access Control', href: '/console/tokens' },
+            { id: 'webhooks', label: 'Webhooks', section: 'System', href: '/console/webhooks' },
             { id: 'ledger', label: 'Audit Ledger', section: 'System', href: '/console/ledger' },
             { id: 'assistant', label: 'Assistant', section: 'System', href: '/console/assistant' },
             {

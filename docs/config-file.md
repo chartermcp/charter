@@ -54,7 +54,7 @@ charter config:import --path ./charter.toml --apply
 | `[[resources]]` | Named collections of records, plus the field bindings for each resource |
 | `[[fields]]` | Reusable field definitions |
 | `[[permissions]]` | Per role, resource, and action: fields, row filters, and write checks |
-| `[[webhooks]]` | Accepted and ignored. Webhooks are not served |
+| `[[webhooks]]` | Outbound webhook endpoints. Header values and secrets are environment variable names |
 
 Roles are not a section of their own. Import creates a role name when a permission row first mentions it.
 

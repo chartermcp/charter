@@ -12,7 +12,7 @@ use laravel::str::Uuid;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
-use crate::models::{AccessToken, AiProviderKey, Field, LedgerEntry, Permission, Resource, Role, User};
+use crate::models::{AccessToken, AiProviderKey, Field, LedgerEntry, Permission, Resource, Role, User, Webhook};
 use crate::support::registry::ResourceDef;
 
 const ACTOR_KEY: &str = "ledger.actor";
@@ -143,6 +143,7 @@ pub fn register(events: &mut Dispatcher) {
     register_model::<Permission>(events);
     register_model::<AccessToken>(events);
     register_model::<AiProviderKey>(events);
+    register_model::<Webhook>(events);
 }
 
 fn register_model<M: Ledgered>(events: &mut Dispatcher) {
@@ -207,6 +208,7 @@ pub async fn record(entry: Entry) -> laravel::Result<LedgerEntry> {
     .await?;
 
     log_recorded(&recorded);
+    crate::support::webhooks::fanout(&recorded).await;
 
     Ok(recorded)
 }

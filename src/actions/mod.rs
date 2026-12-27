@@ -10,3 +10,4 @@ pub mod permissions;
 pub mod resources;
 pub mod roles;
 pub mod users;
+pub mod webhooks;

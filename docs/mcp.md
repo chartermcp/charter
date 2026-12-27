@@ -205,6 +205,7 @@ Offered on stdio, and over HTTP to holders of the admin role. They call the same
 - Users: `users_list`, `users_view`, `users_update` (name, email and roles; passwords can't be changed here)
 - Ledger: `ledger_list`, `ledger_view`, `ledger_history`, `ledger_summary`
 - Config: `config_export`, `config_import`
+- Webhooks: `webhooks_list`, `webhooks_view`, `webhook_deliveries_list`, `webhook_delivery_view` (read-only, environment variable names only)
 
 Pass the pieces you already know on the create and grant tools, instead of one call per step:
 

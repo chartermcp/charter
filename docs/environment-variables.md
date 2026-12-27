@@ -52,6 +52,7 @@
 | `CHARTER_CONFIG_PATH` | `charter.toml` | Default file for `config:import` |
 | `CHARTER_EXPORT_PATH` | `charter.toml` | Default file for `config:export` |
 | `CHARTER_LICENSE` | unset | Opaque license token. Private hosts may omit it |
+| `CHARTER_WEBHOOK_SECRET` | unset | Default HMAC secret for outbound webhooks. `charter new` fills a blank value. A webhook can override it with `secretEnv` |
 | `CHARTER_LICENSE_VERIFY_URL` | `https://chartermcp.com/api/licenses/verify` | Endpoint that reports whether the license is valid for the host |
 
 ## Auth
