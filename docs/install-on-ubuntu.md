@@ -2,7 +2,7 @@
 
 - Ubuntu 22.04 or newer
 - A Postgres database Charter can own
-- A DNS name if you will terminate TLS in front of Charter
+- A DNS name if callers will use HTTPS
 
 ## Install the binary
 
@@ -23,6 +23,9 @@ Create `/etc/charter/charter.env`:
 | `APP_URL` | Public URL |
 | `CHARTER_LICENSE` | License token for a public host |
 | `SERVER_HOST` | `127.0.0.1` behind a local reverse proxy, or `0.0.0.0` when callers reach the process directly |
+| `SERVER_TLS_CERT` | PEM file path or PEM text, when Charter terminates TLS |
+| `SERVER_TLS_KEY` | PEM file path or PEM text. Omit it when the cert file also holds the key |
+| `SERVER_TLS_CLIENT_CA` | PEM file path or PEM text, when clients must present a certificate signed by that CA |
 
 ## Run with systemd
 
@@ -48,10 +51,21 @@ sudo systemctl enable --now charter
 curl -sS http://127.0.0.1:8000/up
 ```
 
-Put TLS on a reverse proxy in front of Charter.
+## TLS
+
+Leave the TLS variables unset and put TLS on a reverse proxy in front of Charter. Bind `SERVER_HOST=127.0.0.1` in that setup.
+
+To terminate TLS on Charter, set `SERVER_HOST=0.0.0.0`, set `APP_URL` to the public `https://` URL, and point `SERVER_TLS_CERT` at a PEM file the `charter` user can read. That port then speaks HTTPS only.
+
+```sh
+curl -sS https://127.0.0.1:8000/up
+```
+
+Issue the certificate with cert-manager, Caddy, a load balancer, or another issuer, then put the files where the `charter` user can read them. Charter does not request Let's Encrypt certificates. File paths, PEM text, systemd, and mTLS are on [TLS](/docs/tls).
 
 ## Next steps
 
+- [TLS](/docs/tls)
 - [Deploy with Docker](/docs/docker)
 - [Environment variables](/docs/environment-variables)
 - [Requirements](/docs/requirements)

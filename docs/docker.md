@@ -55,6 +55,38 @@ docker compose up -d
 curl -sS http://localhost:8000/up
 ```
 
+## TLS
+
+Leave the TLS variables unset when a reverse proxy or the platform load balancer terminates TLS. Charter stays on plain HTTP.
+
+To terminate TLS in the container, mount the PEM files and set `SERVER_TLS_CERT` and `SERVER_TLS_KEY` to those paths. PEM text also works. If you omit `SERVER_TLS_KEY`, Charter reads the key from the cert file. The port then speaks HTTPS only.
+
+```yaml
+  charter:
+    image: ghcr.io/chartermcp/charter:1.0.0-beta.1
+    ports:
+      - "8443:8443"
+    volumes:
+      - ./tls:/tls:ro
+    environment:
+      APP_ENV: production
+      APP_URL: "https://localhost:8443"
+      SERVER_HOST: "0.0.0.0"
+      SERVER_PORT: "8443"
+      SERVER_TLS_CERT: /tls/cert.pem
+      SERVER_TLS_KEY: /tls/key.pem
+```
+
+Set `APP_URL` to the public `https://` URL. Health is `GET /up` over HTTPS:
+
+```sh
+curl -sS --cacert ./tls/ca.pem https://localhost:8443/up
+```
+
+Set `SERVER_TLS_CLIENT_CA` to require a client certificate signed by that CA.
+
+Issue the certificate with cert-manager, Caddy, a load balancer, or another issuer, then mount the files. Charter does not request Let's Encrypt certificates. See [TLS](/docs/tls).
+
 ## Apply your config
 
 The schema is not baked into the image. After the stack is up:
@@ -78,6 +110,7 @@ docker compose up -d
 
 ## Next steps
 
+- [TLS](/docs/tls)
 - [Install on Ubuntu](/docs/install-on-ubuntu)
 - [Requirements](/docs/requirements)
 - [Environment variables](/docs/environment-variables)

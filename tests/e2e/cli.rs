@@ -8,6 +8,7 @@ mod misc;
 mod permissions;
 mod resources;
 mod roles;
+mod serve;
 mod tokens;
 mod users;
 

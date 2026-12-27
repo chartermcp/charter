@@ -137,6 +137,16 @@ impl World {
     /// Panics when `serve` cannot be spawned, exits before becoming healthy, or
     /// `GET /up` does not succeed within 30s.
     pub async fn serve(&self) {
+        self.spawn_serve(&[]).await;
+        self.wait_until_up(&self.http, &format!("{}/up", self.origin)).await;
+    }
+
+    /// Start `charter serve` with extra environment variables, without waiting for `/up`.
+    ///
+    /// # Panics
+    ///
+    /// Panics when `serve` cannot be spawned.
+    pub async fn spawn_serve(&self, extra_env: &[(&str, &str)]) {
         {
             let serve = self.serve.lock().expect("serve lock");
             if serve.is_some() {
@@ -144,8 +154,12 @@ impl World {
             }
         }
 
-        let mut child = self
-            .command()
+        let mut command = self.command();
+        for (key, value) in extra_env {
+            command.env(key, value);
+        }
+
+        let mut child = command
             .arg("serve")
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -169,7 +183,33 @@ impl World {
         }
 
         *self.serve.lock().expect("serve lock") = Some(child);
-        self.wait_until_up().await;
+    }
+
+    /// Wait until `GET url` succeeds with `client`, or panic after 30s.
+    ///
+    /// # Panics
+    ///
+    /// Panics when `serve` exits before becoming healthy, or the URL does not succeed within 30s.
+    pub async fn wait_until_up(&self, client: &reqwest::Client, url: &str) {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+
+        loop {
+            if let Some(status) = self.serve_exited() {
+                panic!("charter serve exited {status} before GET {url} succeeded");
+            }
+
+            if let Ok(response) = client.get(url).send().await
+                && response.status().is_success()
+            {
+                return;
+            }
+
+            if tokio::time::Instant::now() >= deadline {
+                panic!("GET {url} did not succeed within 30s");
+            }
+
+            sleep(Duration::from_millis(50)).await;
+        }
     }
 
     /// Reqwest client bound to this world's origin. Call [`Self::serve`] first.
@@ -290,29 +330,6 @@ impl World {
             command.env(key, value);
         }
         command
-    }
-
-    async fn wait_until_up(&self) {
-        let url = format!("{}/up", self.origin);
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
-
-        loop {
-            if let Some(status) = self.serve_exited() {
-                panic!("charter serve exited {status} before GET /up succeeded");
-            }
-
-            if let Ok(response) = self.http.get(&url).send().await
-                && response.status().is_success()
-            {
-                return;
-            }
-
-            if tokio::time::Instant::now() >= deadline {
-                panic!("GET {url} did not succeed within 30s");
-            }
-
-            sleep(Duration::from_millis(50)).await;
-        }
     }
 
     fn serve_exited(&self) -> Option<i32> {

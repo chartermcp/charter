@@ -8,6 +8,7 @@
 | Public URL | `APP_URL` |
 | Encrypt cookies and sessions | `APP_KEY` |
 | Listen in a container | `SERVER_HOST=0.0.0.0` |
+| Terminate TLS on Charter | `SERVER_TLS_CERT` |
 | Export traces | `OTEL_EXPORTER_OTLP_ENDPOINT` |
 
 ## Application
@@ -23,6 +24,11 @@
 | `APP_BASE_PATH` | current directory | Directory that holds `resources/views` and `public`. Leave unset for a release binary; Charter unpacks its UI when those directories are missing. Set it in the process environment, not only in `.env`. |
 | `SERVER_HOST` | `127.0.0.1` | Bind address |
 | `SERVER_PORT` | `8000` | Bind port |
+| `SERVER_TLS_CERT` | unset | PEM file path or PEM text for the TLS certificate. When set, that port speaks HTTPS only |
+| `SERVER_TLS_KEY` | unset | PEM file path or PEM text for the TLS key. When unset, Charter reads the key from the cert file |
+| `SERVER_TLS_CLIENT_CA` | unset | PEM file path or PEM text for the client CA. When set, clients must present a certificate signed by that CA |
+
+Leave the TLS variables unset for plain HTTP. Do that when a reverse proxy or load balancer terminates TLS. See [TLS](/docs/tls).
 
 ## Database
 
@@ -90,6 +96,7 @@ The full template is `.env.example` in the Charter repository.
 
 ## Next steps
 
+- [TLS](/docs/tls)
 - [Assistant](/docs/assistant)
 - [SSO](/docs/sso)
 - [Adding users](/docs/invitations)

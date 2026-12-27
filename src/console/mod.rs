@@ -11,6 +11,7 @@ mod permissions;
 mod picker;
 mod resources;
 mod roles;
+mod serve;
 mod tokens;
 mod users;
 mod webhooks;
