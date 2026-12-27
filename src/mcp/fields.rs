@@ -381,8 +381,8 @@ impl Charter {
 }
 
 enum FieldPlan {
-    Create(FieldInput),
-    Reuse(Field),
+    Create(Box<FieldInput>),
+    Reuse(Box<Field>),
 }
 
 /// A field checked and ready to attach, in an order where generated fields follow their source.
@@ -444,8 +444,8 @@ pub(crate) async fn prepare_fields(
 pub(crate) async fn attach_prepared(resource: &Resource, prepared: Vec<PreparedField>) -> laravel::Result<()> {
     for item in prepared {
         let field = match item.plan {
-            FieldPlan::Create(input) => fields::create(input).await?,
-            FieldPlan::Reuse(field) => field,
+            FieldPlan::Create(input) => fields::create(*input).await?,
+            FieldPlan::Reuse(field) => *field,
         };
 
         fields::attach(&field, resource, item.binding).await?;
@@ -489,7 +489,7 @@ async fn prepare_one(
             return Ok(FieldCheck::Problems(problems));
         }
 
-        FieldPlan::Reuse(existing)
+        FieldPlan::Reuse(Box::new(existing))
     } else {
         let input = match fields::validate(field.definition.into_input()?, &[resource_name]).await {
             Ok(input) => input,
@@ -500,7 +500,7 @@ async fn prepare_one(
             return Ok(FieldCheck::Problems(vec![error.to_string()]));
         }
 
-        FieldPlan::Create(input)
+        FieldPlan::Create(Box::new(input))
     };
 
     Ok(FieldCheck::Ready(Box::new(PreparedField { plan, binding, name })))
