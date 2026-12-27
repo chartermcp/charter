@@ -2,7 +2,6 @@ use laravel::auth::Auth;
 use laravel::hash::Password;
 use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
-use laravel::rate_limit::{self, Limit};
 use laravel::validation::ValidRequest;
 
 use crate::http::handlers::auth::home;
@@ -54,21 +53,9 @@ pub async fn store(auth: Auth<User>, login: ValidRequest<Login>) -> laravel::Res
         return Err(laravel::Error::msg("password authentication is disabled"));
     }
 
-    let limit = Limit::per_minute(5);
-    let key = format!("login:{}|{}", login.email.to_lowercase(), login.request().ip_network());
-
-    rate_limit::check(&key, limit).await??;
-
-    if let Err(error) = auth
-        .attempt(&login.email, &login.password)
+    auth.attempt(&login.email, &login.password)
         .remember(login.remember)
-        .await
-    {
-        rate_limit::hit(&key, limit).await?;
-        return Err(error);
-    }
-
-    rate_limit::clear(&key).await?;
+        .await?;
 
     let charter = auth_gates::charter();
     if !charter.disable_console
