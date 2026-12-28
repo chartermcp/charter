@@ -1,4 +1,4 @@
-Create a managed Postgres database, then add a web service from `ghcr.io/chartermcp/charter:1.0.0-beta.1`. Set the HTTP port to `8000`.
+Create a managed Postgres database, then add a web service from `ghcr.io/chartermcp/charter:1.0.0-rc.1`. Set the HTTP port to `8000`.
 
 ## Environment
 

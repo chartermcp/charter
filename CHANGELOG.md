@@ -8,6 +8,18 @@ Before 1.0.0 there is no compatibility promise between releases.
 
 ## [Unreleased]
 
+## [1.0.0-rc.1] - 2026-12-28
+
+First public release candidate. The config format, the REST and MCP surfaces, and the CLI may still change before 1.0.0.
+
+### Removed
+
+- Removed the Intel Mac release binary. Releases, the install script, and the Homebrew cask ship macOS on Apple silicon.
+
+### Fixed
+
+- Fixed the Homebrew publish job so `gh` can download the release archives without a checkout.
+
 ## [1.0.0-beta.7] - 2026-12-27
 
 First public beta of this rewrite. The config format, the REST and MCP surfaces, and the CLI may still change before 1.0.0.
@@ -31,7 +43,7 @@ First public beta of this rewrite. The config format, the REST and MCP surfaces,
 - Added `charter mcp:stdio` for local registry tools, and `charter mcp:instructions` to print the commands that register that server with common MCP clients.
 - Added `charter license:status`. It prints the host class, cached license result, and last check time.
 - Added Markdown twins of the `/docs` pages. `CHARTER_DISABLE_DOCS=true` hides runtime `/docs`.
-- Added a Release workflow. Publishing a GitHub Release, including from the GitHub UI, builds Linux and Apple silicon macOS binaries, publishes `ghcr.io/chartermcp/charter`, attaches the tarballs and `SHA256SUMS` to that release, and updates the Homebrew cask. Drafts do not start the workflow. Release artifacts are attested and `SHA256SUMS` is signed.
+- Added a Release workflow. Publishing a GitHub Release, including from the GitHub UI, builds Linux and macOS binaries, publishes `ghcr.io/chartermcp/charter`, attaches the tarballs and `SHA256SUMS` to that release, and updates the Homebrew cask. Drafts do not start the workflow. Release artifacts are attested and `SHA256SUMS` is signed.
 
 ### Changed
 
@@ -65,7 +77,6 @@ First public beta of this rewrite. The config format, the REST and MCP surfaces,
 - Removed `charter license set`, `charter license refresh`, and `CHARTER_LICENSE_KEY`.
 - Removed binding `uniqueWith`.
 - Removed the `/healthz` check. Health is `GET /up`.
-- Removed the Intel Mac release binary. Releases, the install script, and the Homebrew cask ship macOS on Apple silicon.
 
 ### Fixed
 

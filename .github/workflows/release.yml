@@ -1,10 +1,10 @@
 # GitHub Release workflow for Charter.
 #
-# Publishing a `vX.Y.Z` release in the GitHub UI (including alpha/beta) starts:
+# Publishing a `vX.Y.Z` release in the GitHub UI (including alpha/beta/rc) starts:
 #   1. static Linux musl and Apple silicon macOS binaries, with the HTML UI packed in
 #   2. tarballs, SHA256SUMS, and a cosign bundle attached to that release
 #   3. a multi-arch image on GHCR assembled from those Linux binaries
-#   4. the Homebrew cask on chartermcp/homebrew-charter for stable, alpha, and beta
+#   4. the Homebrew cask on chartermcp/homebrew-charter for stable, alpha, beta, and rc
 #
 # Create the release in the GitHub UI and click Publish release. Drafts do not
 # create the tag or start this workflow. Immutable releases must stay off:
@@ -32,7 +32,7 @@ on:
     workflow_dispatch:
         inputs:
             tag:
-                description: Release tag to publish, for example v1.0.0-beta.7
+                description: Release tag to publish, for example v1.0.0-rc.1
                 required: true
                 type: string
 
@@ -118,14 +118,13 @@ jobs:
 
                   if [ "$RELEASE_PRERELEASE" != "$prerelease" ]; then
                       echo "GitHub Release prerelease=$RELEASE_PRERELEASE, but $TAG requires prerelease=$prerelease."
-                      echo "Mark alpha and beta releases as pre-releases in the GitHub UI."
+                      echo "Mark alpha, beta, and rc releases as pre-releases in the GitHub UI."
                       exit 1
                   fi
 
-                  # Alpha and beta builds are public. An rc is a rehearsal and
-                  # must not become what Homebrew resolves to.
+                  # Alpha, beta, and rc builds are public and update Homebrew.
                   case "$version" in
-                      *-alpha.* | *-beta.*) promote=true ;;
+                      *-alpha.* | *-beta.* | *-rc.*) promote=true ;;
                       *-*) promote=false ;;
                       *) promote=true ;;
                   esac

@@ -25,7 +25,7 @@ services:
       - postgres_data:/var/lib/postgresql/data
 
   charter:
-    image: ghcr.io/chartermcp/charter:1.0.0-beta.1
+    image: ghcr.io/chartermcp/charter:1.0.0-rc.1
     depends_on:
       - postgres
     ports:
@@ -63,7 +63,7 @@ To terminate TLS in the container, mount the PEM files and set `SERVER_TLS_CERT`
 
 ```yaml
   charter:
-    image: ghcr.io/chartermcp/charter:1.0.0-beta.1
+    image: ghcr.io/chartermcp/charter:1.0.0-rc.1
     ports:
       - "8443:8443"
     volumes:

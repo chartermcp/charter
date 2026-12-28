@@ -16,7 +16,7 @@ brew install --cask chartermcp/charter/charter
 Container:
 
 ```sh
-docker pull ghcr.io/chartermcp/charter:1.0.0-beta.1
+docker pull ghcr.io/chartermcp/charter:1.0.0-rc.1
 ```
 
 ## Platforms
@@ -38,7 +38,7 @@ charter --version
 For the container image:
 
 ```sh
-docker run --rm ghcr.io/chartermcp/charter:1.0.0-beta.1 --version
+docker run --rm ghcr.io/chartermcp/charter:1.0.0-rc.1 --version
 ```
 
 ## Upgrade
@@ -58,11 +58,11 @@ brew upgrade --cask charter
 Container:
 
 ```sh
-docker pull ghcr.io/chartermcp/charter:1.0.0-beta.1
+docker pull ghcr.io/chartermcp/charter:1.0.0-rc.1
 ```
 
 > [!WARNING]
-> 1.0.0-beta.1 is a public beta. The config format, the REST and MCP surfaces, and the CLI may still change before 1.0.0.
+> 1.0.0-rc.1 is a public release candidate. The config format, the REST and MCP surfaces, and the CLI may still change before 1.0.0.
 
 ## Next steps
 
