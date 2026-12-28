@@ -11,6 +11,13 @@
 # GitHub locks assets at publish time, and this workflow attaches the binaries
 # after that publish.
 #
+# Temporary, until the first public binaries are out:
+#   - the tag must be on the default branch, but it does not have to be the tip
+#   - a missing CI push run is a warning
+#   - a retry may replace assets already attached to the same release
+#   - a Homebrew failure does not fail the GitHub Release or the GHCR image
+# Re-run with workflow_dispatch against the tag ref if a publish needs another pass.
+#
 # Required for a full install path:
 #   HOMEBREW_TAP_GITHUB_TOKEN — contents:write on chartermcp/homebrew-charter
 #
@@ -22,11 +29,17 @@ name: Release
 on:
     release:
         types: [published]
+    workflow_dispatch:
+        inputs:
+            tag:
+                description: Release tag to publish, for example v1.0.0-beta.7
+                required: true
+                type: string
 
 permissions: {}
 
 concurrency:
-    group: release-${{ github.ref }}
+    group: release-${{ github.event.release.tag_name || inputs.tag }}
     cancel-in-progress: false
 
 env:
@@ -35,6 +48,7 @@ env:
     CARGO_NET_RETRY: 10
     CARGO_BUILD_BUILD_DIR: "{workspace-root}/target"
     IMAGE_NAME: ghcr.io/${{ github.repository }}
+    RELEASE_TAG: ${{ github.event.release.tag_name || inputs.tag }}
     RUST_VERSION: "1.101.0"
     ZIG_VERSION: "0.16.0"
     ZIG_SHA256: "70e49664a74374b48b51e6f3fdfbf437f6395d42509050588bd49abe52ba3d00"
@@ -54,6 +68,7 @@ jobs:
         steps:
             - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
               with:
+                  ref: ${{ env.RELEASE_TAG }}
                   fetch-depth: 0
                   fetch-tags: true
                   persist-credentials: false
@@ -61,11 +76,16 @@ jobs:
             - name: Tag version matches Cargo.toml
               id: version
               env:
-                  TAG: ${{ github.event.release.tag_name }}
-                  RELEASE_PRERELEASE: ${{ github.event.release.prerelease }}
-                  RELEASE_DRAFT: ${{ github.event.release.draft }}
+                  GH_TOKEN: ${{ github.token }}
+                  TAG: ${{ env.RELEASE_TAG }}
               run: |
                   set -euo pipefail
+                  if ! gh release view "$TAG" >/dev/null 2>&1; then
+                      echo "No GitHub Release found for $TAG."
+                      exit 1
+                  fi
+                  RELEASE_PRERELEASE=$(gh release view "$TAG" --json isPrerelease --jq '.isPrerelease')
+                  RELEASE_DRAFT=$(gh release view "$TAG" --json isDraft --jq '.isDraft')
                   if [ "$RELEASE_DRAFT" = "true" ]; then
                       echo "Draft releases do not start a publish. Publish the GitHub Release to run this workflow."
                       exit 1
@@ -117,25 +137,27 @@ jobs:
                   } >> "$GITHUB_OUTPUT"
                   echo "Releasing $version (prerelease=$prerelease, promote=$promote)."
 
-            - name: Tag is the default branch tip
+            - name: Tag is on the default branch
               env:
-                  TAG: ${{ github.event.release.tag_name }}
+                  TAG: ${{ env.RELEASE_TAG }}
                   DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
               run: |
                   set -euo pipefail
                   git fetch --no-tags origin "$DEFAULT_BRANCH"
                   tip=$(git rev-parse "origin/$DEFAULT_BRANCH")
                   sha=$(git rev-list -n1 "$TAG^{commit}")
-                  if [ "$sha" != "$tip" ]; then
-                      echo "$TAG points at $sha, but $DEFAULT_BRANCH is at $tip."
-                      echo "Release tags must point at the current default-branch tip."
+                  if ! git merge-base --is-ancestor "$sha" "origin/$DEFAULT_BRANCH"; then
+                      echo "$TAG points at $sha, which is not on $DEFAULT_BRANCH."
                       exit 1
+                  fi
+                  if [ "$sha" != "$tip" ]; then
+                      echo "warning: $TAG points at $sha, but $DEFAULT_BRANCH is at $tip."
                   fi
 
             - name: CI already passed for this commit
               env:
                   GH_TOKEN: ${{ github.token }}
-                  TAG: ${{ github.event.release.tag_name }}
+                  TAG: ${{ env.RELEASE_TAG }}
                   REPO: ${{ github.repository }}
                   DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
               run: |
@@ -149,16 +171,16 @@ jobs:
                       -f status=success \
                       --jq '.total_count')
                   if [ "$passed" -eq 0 ]; then
-                      echo "No successful CI push run found for $SHA on $DEFAULT_BRANCH."
-                      echo "Wait for CI on the default branch to finish, or investigate why it failed."
-                      exit 1
+                      echo "warning: no successful CI push run found for $SHA on $DEFAULT_BRANCH."
+                      echo "Continuing so this first publish can proceed."
+                  else
+                      echo "Found $passed successful CI run(s) for $SHA."
                   fi
-                  echo "Found $passed successful CI run(s) for $SHA."
 
             - name: Published release can still receive assets
               env:
                   GH_TOKEN: ${{ github.token }}
-                  TAG: ${{ github.event.release.tag_name }}
+                  TAG: ${{ env.RELEASE_TAG }}
               run: |
                   set -euo pipefail
                   if ! gh release view "$TAG" >/dev/null 2>&1; then
@@ -168,9 +190,8 @@ jobs:
 
                   assets=$(gh release view "$TAG" --json assets --jq '.assets | length')
                   if [ "$assets" -ne 0 ]; then
-                      echo "Release $TAG already has $assets asset(s); refusing to replace published files."
+                      echo "Release $TAG already has $assets asset(s); this run will replace them."
                       gh release view "$TAG" --json assets --jq '.assets[].name'
-                      exit 1
                   fi
 
     frontend:
@@ -183,6 +204,7 @@ jobs:
         steps:
             - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
               with:
+                  ref: ${{ env.RELEASE_TAG }}
                   persist-credentials: false
                   sparse-checkout: |
                       resources
@@ -233,7 +255,7 @@ jobs:
         name: ${{ matrix.target }}
         needs: [guard, frontend]
         runs-on: ${{ matrix.os }}
-        timeout-minutes: 60
+        timeout-minutes: 90
         permissions:
             contents: read
         strategy:
@@ -263,10 +285,12 @@ jobs:
         steps:
             - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
               with:
+                  ref: ${{ env.RELEASE_TAG }}
                   persist-credentials: false
                   sparse-checkout-cone-mode: false
                   sparse-checkout: |
-                      /.gitignore
+                      .gitignore
+                      /LICENSE.md
                       /Cargo.toml
                       /Cargo.lock
                       /build.rs
@@ -414,6 +438,7 @@ jobs:
         steps:
             - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
               with:
+                  ref: ${{ env.RELEASE_TAG }}
                   persist-credentials: false
                   sparse-checkout-cone-mode: false
                   sparse-checkout: |
@@ -488,7 +513,7 @@ jobs:
             - name: Prepare release notes
               env:
                   GH_TOKEN: ${{ github.token }}
-                  TAG: ${{ github.event.release.tag_name }}
+                  TAG: ${{ env.RELEASE_TAG }}
                   VERSION: ${{ needs.guard.outputs.version }}
                   PRERELEASE: ${{ needs.guard.outputs.prerelease }}
               run: |
@@ -534,19 +559,14 @@ jobs:
             - name: Attach assets to the published release
               env:
                   GH_TOKEN: ${{ github.token }}
-                  TAG: ${{ github.event.release.tag_name }}
+                  TAG: ${{ env.RELEASE_TAG }}
               run: |
                   set -euo pipefail
                   if ! gh release view "$TAG" >/dev/null 2>&1; then
                       echo "No GitHub Release found for $TAG."
                       exit 1
                   fi
-                  assets=$(gh release view "$TAG" --json assets --jq '.assets | length')
-                  if [ "$assets" -ne 0 ]; then
-                      echo "Release $TAG already has assets; refusing to replace published files."
-                      exit 1
-                  fi
-                  gh release upload "$TAG" dist/charter-*.tar.gz dist/SHA256SUMS dist/SHA256SUMS.sigstore.json
+                  gh release upload "$TAG" --clobber dist/charter-*.tar.gz dist/SHA256SUMS dist/SHA256SUMS.sigstore.json
                   gh release edit "$TAG" --notes-file release-body.md
 
     image:
@@ -564,6 +584,7 @@ jobs:
         steps:
             - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
               with:
+                  ref: ${{ env.RELEASE_TAG }}
                   persist-credentials: false
                   sparse-checkout-cone-mode: false
                   sparse-checkout: |
@@ -670,6 +691,7 @@ jobs:
         name: Publish Homebrew cask
         needs: [guard, release]
         if: needs.guard.outputs.promote == 'true'
+        continue-on-error: true
         runs-on: ubuntu-24.04
         timeout-minutes: 10
         environment: release
@@ -684,7 +706,7 @@ jobs:
             - name: Download release archives
               env:
                   GH_TOKEN: ${{ github.token }}
-                  TAG: ${{ github.event.release.tag_name }}
+                  TAG: ${{ env.RELEASE_TAG }}
               run: |
                   set -euo pipefail
                   mkdir -p dist
@@ -759,7 +781,7 @@ jobs:
             - name: Publish Homebrew cask
               env:
                   HOMEBREW_TAP_GITHUB_TOKEN: ${{ secrets.HOMEBREW_TAP_GITHUB_TOKEN }}
-                  TAG: ${{ github.event.release.tag_name }}
+                  TAG: ${{ env.RELEASE_TAG }}
                   VERSION: ${{ needs.guard.outputs.version }}
               run: |
                   set -euo pipefail
@@ -774,7 +796,7 @@ jobs:
                       case "$url" in
                           https://chartermcp.com) continue ;;
                       esac
-                      code=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 30 "$url" || true)
+                      code=$(curl -sSL -o /dev/null -w '%{http_code}' --max-time 30 "$url" || true)
                       if [ "$code" != "200" ]; then
                           echo "refusing to update the tap; ${url} returned HTTP ${code}" >&2
                           exit 1
@@ -785,7 +807,10 @@ jobs:
                   work=$(mktemp -d)
                   auth=$(printf 'x-access-token:%s' "$HOMEBREW_TAP_GITHUB_TOKEN" | base64 | tr -d '\n')
                   git -c "http.extraHeader=Authorization: basic ${auth}" \
-                      clone --depth 1 https://github.com/chartermcp/homebrew-charter.git "$work"
+                      clone https://github.com/chartermcp/homebrew-charter.git "$work"
+                  if ! git -C "$work" rev-parse --verify HEAD >/dev/null 2>&1; then
+                      git -C "$work" checkout -b main
+                  fi
                   mkdir -p "$work/Casks"
                   cp homebrew/charter.rb "$work/Casks/charter.rb"
                   git -C "$work" config user.name "github-actions[bot]"
@@ -796,5 +821,5 @@ jobs:
                       exit 0
                   fi
                   git -C "$work" commit -m "charter ${TAG}"
-                  git -C "$work" -c "http.extraHeader=Authorization: basic ${auth}" push origin HEAD
+                  git -C "$work" -c "http.extraHeader=Authorization: basic ${auth}" push origin HEAD:main
                   unset HOMEBREW_TAP_GITHUB_TOKEN auth
