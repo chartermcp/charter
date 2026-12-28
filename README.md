@@ -23,7 +23,7 @@ Charter covers the work most APIs share:
 
 ## Install
 
-Install a static binary on Linux or macOS, or pull the container image. Building Charter from this repository needs Rust.
+Install a static binary on Linux or Apple silicon Mac, or pull the container image. Building Charter from this repository needs Rust.
 
 Install script:
 
@@ -123,7 +123,7 @@ That script builds assets, compiles `charter`, then runs the browser suite. Filt
 
 CI runs on pull requests and on pushes to `main` and `develop`. The Rust job runs `cargo test`, which includes `tests/e2e`. A separate console e2e job installs Chromium and runs `npm run test:e2e:console` against Postgres.
 
-To cut a release, open GitHub Releases and publish a `vX.Y.Z` release whose tag matches `Cargo.toml`. Publishing starts the Release workflow. It builds Linux musl and macOS binaries, publishes `ghcr.io/chartermcp/charter`, attaches the tarballs and `SHA256SUMS` to that release, and updates the Homebrew cask. Saving a draft does not start the workflow. Mark alpha and beta releases as pre-releases.
+To cut a release, open GitHub Releases and publish a `vX.Y.Z` release whose tag matches `Cargo.toml`. Publishing starts the Release workflow. It builds Linux musl and Apple silicon macOS binaries, publishes `ghcr.io/chartermcp/charter`, attaches the tarballs and `SHA256SUMS` to that release, and updates the Homebrew cask. Saving a draft does not start the workflow. Mark alpha and beta releases as pre-releases.
 
 ## License
 

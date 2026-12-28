@@ -22,10 +22,10 @@ docker pull ghcr.io/chartermcp/charter:1.0.0-beta.1
 ## Platforms
 
 - Linux x86_64 and aarch64, statically linked against musl
-- macOS Apple silicon and Intel
+- macOS on Apple silicon
 
 > [!INFO]
-> There is no Windows build yet.
+> There is no Intel Mac build, and no Windows build yet.
 
 ## Verify
 

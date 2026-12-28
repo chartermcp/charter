@@ -2,7 +2,7 @@ Charter is a single binary or container image. Almost everything it needs lives 
 
 ## Server checklist
 
-- A supported Charter build for Linux or macOS, or the published container image
+- A supported Charter build for Linux or Apple silicon Mac, or the published container image
 - PostgreSQL 13 or newer. Compose examples use Postgres 17
 - A network path from Charter to Postgres on the host and port in `DATABASE_URL`
 - Enough file descriptors and memory for HTTP workers and the connection pool

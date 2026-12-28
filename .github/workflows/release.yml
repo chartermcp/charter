@@ -1,7 +1,7 @@
 # GitHub Release workflow for Charter.
 #
 # Publishing a `vX.Y.Z` release in the GitHub UI (including alpha/beta) starts:
-#   1. static Linux musl and macOS binaries, with the HTML UI packed in
+#   1. static Linux musl and Apple silicon macOS binaries, with the HTML UI packed in
 #   2. tarballs, SHA256SUMS, and a cosign bundle attached to that release
 #   3. a multi-arch image on GHCR assembled from those Linux binaries
 #   4. the Homebrew cask on chartermcp/homebrew-charter for stable, alpha, and beta
@@ -277,11 +277,6 @@ jobs:
                       os: macos-15
                       zigbuild: false
                       docker_arch: ""
-                    - id: darwin-amd64
-                      target: x86_64-apple-darwin
-                      os: macos-15
-                      zigbuild: false
-                      docker_arch: ""
         steps:
             - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
               with:
@@ -487,8 +482,8 @@ jobs:
                       fi
                       found=$((found + 1))
                   done
-                  if [ "$found" -ne 4 ]; then
-                      echo "expected 4 prebuilt binaries, found $found" >&2
+                  if [ "$found" -ne 3 ]; then
+                      echo "expected 3 prebuilt binaries, found $found" >&2
                       find incoming -print >&2
                       exit 1
                   fi
@@ -699,13 +694,14 @@ jobs:
             contents: read
         steps:
             # The cask is rendered from the published GitHub Release assets.
-            # No application source is required.
+            # This job does not check out the repo, so gh needs GH_REPO.
 
             # Re-download the published tarballs so the cask checksums match
             # the GitHub Release assets exactly.
             - name: Download release archives
               env:
                   GH_TOKEN: ${{ github.token }}
+                  GH_REPO: ${{ github.repository }}
                   TAG: ${{ env.RELEASE_TAG }}
               run: |
                   set -euo pipefail
@@ -732,15 +728,11 @@ jobs:
                     version "${VERSION}"
 
                     on_macos do
+                      depends_on arch: :arm64
                       on_arm do
                         sha256 "$(sha aarch64-apple-darwin)"
                         url "${base}/charter-#{version}-aarch64-apple-darwin.tar.gz"
                         rename "charter-#{version}-aarch64-apple-darwin/charter", "charter"
-                      end
-                      on_intel do
-                        sha256 "$(sha x86_64-apple-darwin)"
-                        url "${base}/charter-#{version}-x86_64-apple-darwin.tar.gz"
-                        rename "charter-#{version}-x86_64-apple-darwin/charter", "charter"
                       end
                     end
                     on_linux do
