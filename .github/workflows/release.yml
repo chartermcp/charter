@@ -266,6 +266,7 @@ jobs:
                   persist-credentials: false
                   sparse-checkout-cone-mode: false
                   sparse-checkout: |
+                      /.gitignore
                       /Cargo.toml
                       /Cargo.lock
                       /build.rs
