@@ -8,54 +8,46 @@ Before 1.0.0 there is no compatibility promise between releases.
 
 ## [Unreleased]
 
-### Fixed
+## [1.0.0-beta.7] - 2026-12-27
 
-- Updates and deletes now apply the caller's read filters as well as the write filters. A row that `GET` hides is 404 on `PATCH`, `PUT`, and `DELETE` too.
-- Permission `nin` filters now match missing and null values, the same way a client `nin` query does.
-- Writes reject relation ids that do not belong to a live related record.
-- Generated create examples respect `min_value` together with `multiple_of`, and they use unique email and SKU samples that the seeded showcase does not already hold. Markdown create docs mark a field required only when runtime requires it.
-- Show docs list `fields`, `reveal`, and `reveal_sensitive`. Read-only resources omit unused OpenAPI write schemas. `OPTIONS` on a read-only collection advertises only `GET` and `HEAD`.
-- `/api` writes accept `application/json` only. Unknown Markdown docs URLs 404 as Markdown. Public `/docs` responses share the cookieless CORS policy of `/llms.txt`.
-- `/console/resources` lists every resource. Relation pickers search the full related set, and they label customers by `full_name`.
-- Seeded ledger objects name the field, resource, or record they describe.
-- Permission row filters that use `gt`, `gte`, `lt`, or `lte` with a number now compare by value. They used to compare as text, so "`views` at most 5000" let through 12000 and hid 900. Records with a missing or non-numeric value don't match. Existing rules need no edits, but some people may see different records after upgrading.
-- Permission row filters that use `eq`, `neq`, `in`, or `nin` now treat 5 and 5.0 as the same number. A "not equal to 5" rule used to let 5.0 through, and an "equals 5" rule hid it.
-- Relation dropdowns and record counts on the console's resource and record pages now follow the signed-in user's read permission. They leave out records that a row filter hides, and dropdown labels use only fields the user can read. Without read access to the related resource, the dropdown is empty.
-- Fixed a bug where saving a record overwrote fields the role can write but not read. The console form cleared them or reset them to defaults, and so did `PUT /v1/{resource}/{id}` when the request left them out. The form now sends only the fields you change, and `PUT` keeps omitted fields the caller cannot read. A required field the role cannot read no longer blocks the save.
-- Fixed a bug where editing a `datetime` field in the console shifted it by the browser's UTC offset. The form now shows and saves these fields in UTC.
-- `timestamp` fields in the console now have a number input. The date picker showed them as empty and could not save them.
-- HTML routes such as `/docs`, `/login`, and `/console` render when the `charter` binary starts outside a source tree. Views and built frontend assets are packed into the binary and unpacked when the current directory has no `resources/views`.
+First public beta of this rewrite. The config format, the REST and MCP surfaces, and the CLI may still change before 1.0.0.
 
 ### Added
 
-- Added TLS and mTLS on `charter serve`. Set `--tls-cert` / `SERVER_TLS_CERT` and `--tls-key` / `SERVER_TLS_KEY`. Use a PEM file path or PEM text. If you omit the key, Charter reads it from the cert file. The port then speaks HTTPS only. Set `--tls-client-ca` / `SERVER_TLS_CLIENT_CA` to require a client certificate signed by that CA. Leave TLS unset for plain HTTP, including behind a reverse proxy or load balancer. Health is still `GET /up`.
-- Added outbound webhooks for system events. The CLI and the console can manage endpoints, deliveries, pings, and retries. MCP can list them. Charter signs with `CHARTER_WEBHOOK_SECRET` unless a webhook sets `secretEnv`. Header values are environment variable names, and export writes those names only. On boot, Charter warns when a referenced environment variable is missing. Subscriptions come from the event catalog. `charter new` fills a blank `CHARTER_WEBHOOK_SECRET`.
-- Added generated `/llms.txt` and `/llms-full.txt`, plus Markdown twins of the `/docs` pages. The index is built from the live registry. `CHARTER_LLMS_TITLE` and `CHARTER_LLMS_SUMMARY` replace the generated heading and summary. `CHARTER_LLMS_PATH` and `CHARTER_LLMS_FULL_PATH` serve operator files instead. `CHARTER_DISABLE_LLMS=true` hides those routes.
-- Generated `/llms.txt`, `/llms-full.txt`, Markdown docs twins, and OpenAPI documents are cached for `CHARTER_DOCS_CACHE_TTL` seconds (default 30). Set it to `0` to render those responses on every request. Resource, field, permission, and role edits drop the cache immediately.
-- Added `sensitive = true` on field definitions. Stored values are encrypted with `APP_KEY` inside the existing `data` JSON, and `APP_PREVIOUS_KEYS` can still decrypt them. Default REST, MCP, console, and Assistant reads return `"••••••••"` when a value is stored, or `null` when it is empty. Reveal requires field read permission, an explicit request (`?reveal=true`, `?reveal_sensitive=true`, `X-Reveal-Secrets: true`, MCP `reveal: true`, or console `?reveal=true`), and `CHARTER_REVEAL_SECRETS=true`. When that variable is false or unset, reveal is ignored. Assistant never reveals. Unique, searchable, sortable, client filters and sort, and permission filters and checks are refused on sensitive fields; `is_null` and `is_not_null` still work. Relation fields cannot be sensitive, and `generatedFrom` cannot involve them. Writing `"••••••••"` is refused. A `PATCH` that omits the field leaves the ciphertext unchanged. The ledger redacts sensitive fields.
-- Added a tag-triggered Release workflow. It publishes Linux and macOS binaries, the GHCR image, GitHub Release assets, and the Homebrew cask. Release artifacts are attested and `SHA256SUMS` is signed. Shipped binaries pack the runtime views and public assets, and leave out GitHub-only brand art, sourcemaps, and Vite's hot file.
-- Added Assistant, a chat at `/console/assistant` that answers questions about your resources and records. It runs on the Laravel AI SDK. Its tools are read-only and follow the signed-in user's permissions. Saved conversations keep each run's reasoning, tool calls, and results. You can stop a run and continue the conversation later.
+- Added the operator console at `/console`. It is for users with `CHARTER_ADMIN_ROLE`. Other signed-in users go to `/account`. `CHARTER_DISABLE_CONSOLE=true` hides the console.
+- Added Assistant, a read-only chat at `/console/assistant` that answers questions about resources and records. Its tools follow the signed-in user's permissions. Saved conversations keep each run's reasoning, tool calls, and results. You can stop a run and continue later.
 - Added provider keys for Assistant. Anyone with console access can save personal keys and manage the system keys everyone shares. `CHARTER_AI_KEY_OVERRIDE=true` ignores saved keys and uses the ones in the environment. `CHARTER_AI_DISABLED_PROVIDERS` lists providers to leave out. Ollama is offered once you set `OLLAMA_URL`, `OLLAMA_API_KEY`, or `AI_PROVIDER=ollama`, or save an Ollama key.
 - Added a switch in Assistant's settings that turns it off for everyone. `CHARTER_DISABLE_AI=true` does the same from the environment.
 - Added `charter assistant`, the same chat in the terminal. It uses system keys or keys from the environment, and reads the records that the `CHARTER_ADMIN_ROLE` role can read. Its conversations are separate from the console's. Ctrl-C stops a run, and `/steps` shows what the last run did. It still works when `CHARTER_DISABLE_CONSOLE=true`.
-- Added `charter new`. It asks before it writes `compose.yaml`, runs `git init`, copies `.env.example` to `.env`, and starts Postgres. Pass a path to prepare another directory.
-- Added `charter mcp:stdio` for local registry tools, and `charter mcp:instructions` to print the commands that register that server with common MCP clients.
-- Added built-in `auth_users` as a relation target for signed-up accounts. The name is reserved, so it cannot be created as a resource. Config export keeps relations that point at `auth_users`.
-- Added `refTable` on permission `in` / `nin` filters so a role can match membership in a related table (`claimField` scopes the related rows).
-- Added `_or` groups inside one permission's `filters`.
-- Added Microsoft sign-in, alongside Google and GitHub, when `CHARTER_AUTH_MODE=sso`.
+- Added Try it on `/docs`. Log in from the docs to store a token for those requests. Relation fields use a picker, including `GET /v1/auth_users` for signed-up accounts.
+- Added `sensitive = true` on field definitions. Stored values are encrypted with `APP_KEY` inside the existing `data` JSON, and `APP_PREVIOUS_KEYS` can still decrypt them. Default REST, MCP, console, and Assistant reads return `"••••••••"` when a value is stored, or `null` when it is empty. Reveal requires field read permission, an explicit request (`?reveal=true`, `?reveal_sensitive=true`, `X-Reveal-Secrets: true`, MCP `reveal: true`, or console `?reveal=true`), and `CHARTER_REVEAL_SECRETS=true`. When that variable is false or unset, reveal is ignored. Assistant never reveals. Unique, searchable, sortable, client filters and sort, and permission filters and checks are refused on sensitive fields. `is_null` and `is_not_null` still work. Relation fields cannot be sensitive, and `generatedFrom` cannot involve them. Writing `"••••••••"` is refused. A `PATCH` that omits the field leaves the ciphertext unchanged. The ledger redacts sensitive fields.
 - Added `/login`, `/register`, and `/account`. A signed-in user can change name and email, change password, and create or revoke their own access tokens.
+- Added Microsoft sign-in, alongside Google and GitHub, when `CHARTER_AUTH_MODE=sso`.
+- Added built-in `auth_users` as a relation target for signed-up accounts. The name is reserved, so it cannot be created as a resource. Config export keeps relations that point at `auth_users`.
+- Added `refTable` on permission `in` / `nin` filters so a role can match membership in a related table. `claimField` scopes the related rows.
+- Added `_or` groups inside one permission's `filters`.
+- Added `charter new`. It asks before it writes `compose.yaml`, runs `git init`, copies `.env.example` to `.env`, and starts Postgres. Pass a path to prepare another directory.
+- Added `charter key:generate`. It writes `APP_KEY` into `.env`. `--show` prints a key without changing the file. `--force` replaces an existing key.
+- Added `charter mcp:stdio` for local registry tools, and `charter mcp:instructions` to print the commands that register that server with common MCP clients.
 - Added `charter license:status`. It prints the host class, cached license result, and last check time.
+- Added Markdown twins of the `/docs` pages. `CHARTER_DISABLE_DOCS=true` hides runtime `/docs`.
+- Added a Release workflow. Publishing a GitHub Release, including from the GitHub UI, builds Linux and macOS binaries, publishes `ghcr.io/chartermcp/charter`, attaches the tarballs and `SHA256SUMS` to that release, and updates the Homebrew cask. Drafts do not start the workflow. Release artifacts are attested and `SHA256SUMS` is signed.
 
 ### Changed
 
 - Charter is now a Laravel for Rust application. Management commands use names such as `resources:list`, `fields:create`, `config:import`, `config:export`, `tokens:create`, and `ledger:list`. `charter` with no command, and `charter serve`, listen on `127.0.0.1:8000`. Health is `GET /up`. Pending migrations run on boot unless `CHARTER_AUTO_MIGRATE=false`.
-- HTTP MCP is `/mcp` and requires `Authorization: Bearer <token>`. Holders of `CHARTER_ADMIN_ROLE` (default `admin`) get the registry tools. Other tokens get record tools for the resources their roles can use. stdio offers registry tools only.
+- HTTP MCP is `/mcp` and requires `Authorization: Bearer <token>`. Holders of `CHARTER_ADMIN_ROLE` (default `admin`) get the registry tools. Other tokens get record tools for the resources their roles can use. `charter mcp:stdio` offers registry tools only.
 - API auth uses access tokens. Issue one with `charter tokens:create`, `POST /api/auth/token`, or, after a web login, `POST /api/auth/token/session`. Revoke with `charter tokens:revoke` or `DELETE /api/auth/token`. Tokens expire after `CHARTER_TOKEN_TTL` seconds (default 30 days).
 - Sign-up is off by default. Set `CHARTER_ALLOW_SIGNUP=true` to allow `POST /api/users` and `/register`. `CHARTER_DEFAULT_ROLE` names the role given to new users. A signed-in caller can `GET` or `PATCH /api/user` and, in password mode, `PUT /api/user/password`.
 - `CHARTER_AUTH_MODE` is `password` (default) or `sso`. In `sso` mode, password login and `POST /api/auth/token` are hidden.
-- The console at `/console` is for users with `CHARTER_ADMIN_ROLE`. Other signed-in users go to `/account`. `CHARTER_DISABLE_CONSOLE=true` hides the console. The console opens without a license key.
+- `/v1` writes now require `Content-Type: application/vnd.api+json`.
+- `/api` writes now accept `application/json` only.
+- `GET /v1` now lists the enabled resources the caller can read.
 - License uses `CHARTER_LICENSE`, an opaque token. `charter new` fills a blank value. Private hosts skip the remote check. On a public host Charter asks `CHARTER_LICENSE_VERIFY_URL` (default `https://chartermcp.com/api/licenses/verify`) whether the token is valid for that host. An unlicensed public host still serves REST, MCP, docs, and the console. Operators see a log warning and a console banner.
+- `charter serve` can terminate TLS. Set `--tls-cert` / `SERVER_TLS_CERT` and `--tls-key` / `SERVER_TLS_KEY`. Use a PEM file path or PEM text. If you omit the key, Charter reads it from the cert file. The port then speaks HTTPS only. Set `--tls-client-ca` / `SERVER_TLS_CLIENT_CA` to require a client certificate signed by that CA. Leave TLS unset for plain HTTP, including behind a reverse proxy or load balancer.
+- Webhooks now subscribe to system events from the catalog, including `record.*`. The CLI and the console can manage endpoints, deliveries, pings, and retries. MCP can list them. Charter signs with `CHARTER_WEBHOOK_SECRET` unless a webhook sets `secretEnv`. Header values are environment variable names, and export writes those names only. On boot, Charter warns when a referenced environment variable is missing. `charter new` fills a blank `CHARTER_WEBHOOK_SECRET`.
+- `/llms.txt` and `/llms-full.txt` are generated from the live registry. `CHARTER_LLMS_TITLE` and `CHARTER_LLMS_SUMMARY` replace the generated heading and summary. `CHARTER_LLMS_PATH` and `CHARTER_LLMS_FULL_PATH` serve operator files instead. `CHARTER_DISABLE_LLMS=true` hides those routes.
+- `/llms.txt`, `/llms-full.txt`, Markdown docs twins, and OpenAPI documents are cached for `CHARTER_DOCS_CACHE_TTL` seconds (default 30). Set it to `0` to render those responses on every request. Resource, field, permission, and role edits drop the cache immediately.
 - `charter config:import` still previews unless `--apply` is passed. `--prune` also needs `--yes`. After a prune that deletes resources, restart `charter serve` so routes match.
 - `?include=` is refused with "`include` is not supported yet".
 - Permission actions are `create`, `read`, `update`, and `delete`.
@@ -66,21 +58,35 @@ Before 1.0.0 there is no compatibility promise between releases.
 
 - Removed hashed API keys (`crt_…`) and the `api-keys` commands. Callers send an access token.
 - Removed Resource MCP at `/v1/mcp` and `charter mcp api`. Record tools live on `/mcp`.
-- Removed webhooks, CSV and Excel import, organizations, invitations, and org SSO.
-- Removed Server-Sent Events on `/v1`, and `/llms.txt` / `/llms-full.txt`.
+- Removed CSV and Excel import, organizations, invitations, and org SSO.
+- Removed Server-Sent Events on `/v1`.
 - Removed `charter setup`, `charter dev`, `charter upgrade`, and `charter work`.
 - Removed `CHARTER_SETUP_TOKEN` and `/setup`.
 - Removed `charter license set`, `charter license refresh`, and `CHARTER_LICENSE_KEY`.
 - Removed binding `uniqueWith`.
-- Removed the TLS listener and the `/healthz` check.
+- Removed the `/healthz` check. Health is `GET /up`.
 
 ### Fixed
 
-- `fields=` accepts `id`, `created_at`, and `updated_at`. Records always include those system columns, even when a role's read fields omit them.
+- Fixed a bug where updates and deletes ignored the caller's read filters. A row that `GET` hides is 404 on `PATCH`, `PUT`, and `DELETE` too.
+- Fixed a bug where permission `nin` filters skipped missing and null values. They now match those values, the same way a client `nin` query does.
+- Fixed a bug where writes accepted relation ids that do not belong to a live related record.
+- Fixed a bug where permission row filters that use `gt`, `gte`, `lt`, or `lte` compared numbers as text. "`views` at most 5000" let through 12000 and hid 900. Records with a missing or non-numeric value don't match. Existing rules need no edits, but some people may see different records after upgrading.
+- Fixed a bug where permission row filters that use `eq`, `neq`, `in`, or `nin` treated 5 and 5.0 as different numbers. A "not equal to 5" rule used to let 5.0 through, and an "equals 5" rule hid it.
+- Fixed a bug where saving a record overwrote fields the role can write but not read. The console form cleared them or reset them to defaults, and so did `PUT /v1/{resource}/{id}` when the request left them out. The form now sends only the fields you change, and `PUT` keeps omitted fields the caller cannot read. A required field the role cannot read no longer blocks the save.
+- Fixed a bug where relation dropdowns and record counts on the console's resource and record pages ignored the signed-in user's read permission. They now leave out records that a row filter hides, and dropdown labels use only fields the user can read. Without read access to the related resource, the dropdown is empty.
+- Fixed a bug where editing a `datetime` field in the console shifted it by the browser's UTC offset. The form now shows and saves these fields in UTC.
+- Fixed a bug where `timestamp` fields in the console used a date picker. The picker showed them as empty and could not save them. Those fields now have a number input.
+- Fixed a bug where `fields=` rejected `id`, `created_at`, and `updated_at`. Records always include those system columns, even when a role's read fields omit them.
+- Fixed a bug where HTML routes such as `/docs`, `/login`, and `/console` failed when the `charter` binary started outside a source tree. Views and built frontend assets are packed into the binary and unpacked when the current directory has no `resources/views`.
+- Fixed generated create examples so they respect `min_value` together with `multiple_of`, and so they use unique email and SKU samples. Markdown create docs mark a field required only when runtime requires it.
+- Show docs now list `fields`, `reveal`, and `reveal_sensitive`. Read-only resources omit unused OpenAPI write schemas. `OPTIONS` on a read-only collection advertises only `GET` and `HEAD`.
+- Unknown Markdown docs URLs now 404 as Markdown. Public `/docs` responses share the cookieless CORS policy of `/llms.txt`.
+- `/console/resources` now lists every resource. Relation pickers search the full related set, and they label customers by `full_name`.
 
 ### Security
 
-- Sign-up, login, and token issue are limited to 10 requests per minute.
+- Sign-up, login, and token issue are limited to 10 requests per minute. A throttled `/api` or `/v1` call returns a JSON:API `429` with code `too_many_requests`.
 
 ## [1.0.0-alpha.6] - 2026-12-01
 

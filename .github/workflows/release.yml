@@ -1,10 +1,15 @@
-# Tag-triggered release for Charter.
+# GitHub Release workflow for Charter.
 #
-# Pushing `vX.Y.Z` (including alpha/beta) publishes:
+# Publishing a `vX.Y.Z` release in the GitHub UI (including alpha/beta) starts:
 #   1. static Linux musl and macOS binaries, with the HTML UI packed in
-#   2. a GitHub Release with tarballs, SHA256SUMS, and a cosign bundle
+#   2. tarballs, SHA256SUMS, and a cosign bundle attached to that release
 #   3. a multi-arch image on GHCR assembled from those Linux binaries
 #   4. the Homebrew cask on chartermcp/homebrew-charter for stable, alpha, and beta
+#
+# Create the release in the GitHub UI and click Publish release. Drafts do not
+# create the tag or start this workflow. Immutable releases must stay off:
+# GitHub locks assets at publish time, and this workflow attaches the binaries
+# after that publish.
 #
 # Required for a full install path:
 #   HOMEBREW_TAP_GITHUB_TOKEN — contents:write on chartermcp/homebrew-charter
@@ -15,8 +20,8 @@
 name: Release
 
 on:
-    push:
-        tags: ["v*.*.*"]
+    release:
+        types: [published]
 
 permissions: {}
 
@@ -50,14 +55,22 @@ jobs:
             - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
               with:
                   fetch-depth: 0
+                  fetch-tags: true
                   persist-credentials: false
 
             - name: Tag version matches Cargo.toml
               id: version
               env:
-                  TAG: ${{ github.ref_name }}
+                  TAG: ${{ github.event.release.tag_name }}
+                  RELEASE_PRERELEASE: ${{ github.event.release.prerelease }}
+                  RELEASE_DRAFT: ${{ github.event.release.draft }}
               run: |
                   set -euo pipefail
+                  if [ "$RELEASE_DRAFT" = "true" ]; then
+                      echo "Draft releases do not start a publish. Publish the GitHub Release to run this workflow."
+                      exit 1
+                  fi
+
                   case "$TAG" in
                       v[0-9]*) ;;
                       *)
@@ -83,6 +96,12 @@ jobs:
                       *) prerelease=false ;;
                   esac
 
+                  if [ "$RELEASE_PRERELEASE" != "$prerelease" ]; then
+                      echo "GitHub Release prerelease=$RELEASE_PRERELEASE, but $TAG requires prerelease=$prerelease."
+                      echo "Mark alpha and beta releases as pre-releases in the GitHub UI."
+                      exit 1
+                  fi
+
                   # Alpha and beta builds are public. An rc is a rehearsal and
                   # must not become what Homebrew resolves to.
                   case "$version" in
@@ -100,7 +119,7 @@ jobs:
 
             - name: Tag is the default branch tip
               env:
-                  TAG: ${{ github.ref_name }}
+                  TAG: ${{ github.event.release.tag_name }}
                   DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
               run: |
                   set -euo pipefail
@@ -116,7 +135,7 @@ jobs:
             - name: CI already passed for this commit
               env:
                   GH_TOKEN: ${{ github.token }}
-                  TAG: ${{ github.ref_name }}
+                  TAG: ${{ github.event.release.tag_name }}
                   REPO: ${{ github.repository }}
                   DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
               run: |
@@ -135,6 +154,24 @@ jobs:
                       exit 1
                   fi
                   echo "Found $passed successful CI run(s) for $SHA."
+
+            - name: Published release can still receive assets
+              env:
+                  GH_TOKEN: ${{ github.token }}
+                  TAG: ${{ github.event.release.tag_name }}
+              run: |
+                  set -euo pipefail
+                  if ! gh release view "$TAG" >/dev/null 2>&1; then
+                      echo "No GitHub Release found for $TAG."
+                      exit 1
+                  fi
+
+                  assets=$(gh release view "$TAG" --json assets --jq '.assets | length')
+                  if [ "$assets" -ne 0 ]; then
+                      echo "Release $TAG already has $assets asset(s); refusing to replace published files."
+                      gh release view "$TAG" --json assets --jq '.assets[].name'
+                      exit 1
+                  fi
 
     frontend:
         name: Frontend
@@ -363,7 +400,7 @@ jobs:
                   retention-days: 7
 
     release:
-        name: Publish GitHub Release
+        name: Attach release assets
         needs: [guard, binaries]
         runs-on: ubuntu-24.04
         timeout-minutes: 20
@@ -447,18 +484,25 @@ jobs:
                   set -euo pipefail
                   cosign sign-blob --yes --bundle dist/SHA256SUMS.sigstore.json dist/SHA256SUMS
 
-            - name: Extract release notes
+            - name: Prepare release notes
               env:
+                  GH_TOKEN: ${{ github.token }}
+                  TAG: ${{ github.event.release.tag_name }}
                   VERSION: ${{ needs.guard.outputs.version }}
                   PRERELEASE: ${{ needs.guard.outputs.prerelease }}
               run: |
                   set -euo pipefail
+                  gh release view "$TAG" --json body --jq '.body // ""' > existing-notes.md
                   awk -v v="$VERSION" '
                       index($0, "## [" v "]") == 1 { found = 1; next }
                       found && /^## \[/ { exit }
                       found { print }
-                  ' CHANGELOG.md > release-notes.md
-                  if ! grep -q '[^[:space:]]' release-notes.md; then
+                  ' CHANGELOG.md > changelog-notes.md
+                  if grep -q '[^[:space:]]' existing-notes.md; then
+                      cat existing-notes.md > release-notes.md
+                  elif grep -q '[^[:space:]]' changelog-notes.md; then
+                      cat changelog-notes.md > release-notes.md
+                  else
                       echo "CHANGELOG.md has no '## [$VERSION]' section; using the tag name."
                       printf 'Charter %s\n' "$VERSION" > release-notes.md
                   fi
@@ -486,23 +530,23 @@ jobs:
                       cat release-notes.md
                   } > release-body.md
 
-            - name: Publish GitHub Release
+            - name: Attach assets to the published release
               env:
                   GH_TOKEN: ${{ github.token }}
-                  TAG: ${{ github.ref_name }}
-                  PRERELEASE: ${{ needs.guard.outputs.prerelease }}
+                  TAG: ${{ github.event.release.tag_name }}
               run: |
                   set -euo pipefail
-                  if gh release view "$TAG" >/dev/null 2>&1; then
-                      echo "Release $TAG already exists; refusing to replace published assets."
+                  if ! gh release view "$TAG" >/dev/null 2>&1; then
+                      echo "No GitHub Release found for $TAG."
                       exit 1
                   fi
-                  args=(--title "$TAG" --notes-file release-body.md --verify-tag)
-                  if [ "$PRERELEASE" = "true" ]; then
-                      args+=(--prerelease)
+                  assets=$(gh release view "$TAG" --json assets --jq '.assets | length')
+                  if [ "$assets" -ne 0 ]; then
+                      echo "Release $TAG already has assets; refusing to replace published files."
+                      exit 1
                   fi
-                  gh release create "$TAG" "${args[@]}"
                   gh release upload "$TAG" dist/charter-*.tar.gz dist/SHA256SUMS dist/SHA256SUMS.sigstore.json
+                  gh release edit "$TAG" --notes-file release-body.md
 
     image:
         name: Publish image to GHCR
@@ -639,7 +683,7 @@ jobs:
             - name: Download release archives
               env:
                   GH_TOKEN: ${{ github.token }}
-                  TAG: ${{ github.ref_name }}
+                  TAG: ${{ github.event.release.tag_name }}
               run: |
                   set -euo pipefail
                   mkdir -p dist
@@ -714,7 +758,7 @@ jobs:
             - name: Publish Homebrew cask
               env:
                   HOMEBREW_TAP_GITHUB_TOKEN: ${{ secrets.HOMEBREW_TAP_GITHUB_TOKEN }}
-                  TAG: ${{ github.ref_name }}
+                  TAG: ${{ github.event.release.tag_name }}
                   VERSION: ${{ needs.guard.outputs.version }}
               run: |
                   set -euo pipefail
