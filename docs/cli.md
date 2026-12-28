@@ -33,16 +33,31 @@ Management commands need a reachable Postgres at `DATABASE_URL`. Pending migrati
 | `CHARTER_WEBHOOK_SECRET` | unset | HMAC secret for outbound webhooks. `charter new` fills a blank value |
 | `SERVER_HOST` | `127.0.0.1` | Bind address for `serve` |
 | `SERVER_PORT` | `8000` | Bind port for `serve` |
+| `SERVER_TLS_CERT` | unset | PEM file path or PEM text for the TLS certificate |
+| `SERVER_TLS_KEY` | unset | PEM file path or PEM text for the TLS key. When unset, Charter reads the key from the cert file |
+| `SERVER_TLS_CLIENT_CA` | unset | PEM file path or PEM text for the client CA. When set, clients must present a certificate signed by that CA |
 
 The rest of the runtime settings are on [Environment variables](/docs/environment-variables).
 
 ## Serve
 
-`charter` with no command is the same as `charter serve`. Both listen on `127.0.0.1:8000` unless `SERVER_HOST`, `SERVER_PORT`, `--host`, or `--port` say otherwise.
+`charter` with no command is the same as `charter serve`. Both listen on plain HTTP at `127.0.0.1:8000` unless `SERVER_HOST`, `SERVER_PORT`, `--host`, or `--port` say otherwise.
 
 ```sh
 charter serve --host 0.0.0.0 --port 8000
 ```
+
+Pass `--tls-cert` to turn on TLS. Pass `--tls-key` for the private key, and `--tls-client-ca` to require a client certificate. The same settings are `SERVER_TLS_CERT`, `SERVER_TLS_KEY`, and `SERVER_TLS_CLIENT_CA`.
+
+Each value is a PEM file path or PEM text. If you omit the key, Charter reads it from the cert file. The port then speaks HTTPS only. When a client CA is set, clients must present a certificate signed by that CA.
+
+```sh
+charter serve --host 0.0.0.0 --port 8443 \
+  --tls-cert /etc/charter/tls/cert.pem \
+  --tls-key /etc/charter/tls/key.pem
+```
+
+Leave TLS unset for plain HTTP. Do that when a reverse proxy or load balancer terminates TLS. See [TLS](/docs/tls).
 
 Health is `GET /up`. Production deploys use `charter serve`. The release binary unpacks the HTML UI when the current directory has no `resources/views`, so `/docs`, `/login`, and `/console` work from any working directory. See [Deploy with Docker](/docs/docker).
 
@@ -270,6 +285,7 @@ The human and JSON shapes are on [Errors](/docs/errors).
 
 ## Next steps
 
+- [TLS](/docs/tls)
 - [Assistant](/docs/assistant)
 - [Adding users](/docs/invitations)
 - [MCP](/docs/mcp)

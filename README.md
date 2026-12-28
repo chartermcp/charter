@@ -66,6 +66,8 @@ charter
 Server running at `http://127.0.0.1:8000`. Press Ctrl+C to stop.
 ```
 
+For HTTPS, set `--tls-cert` or `SERVER_TLS_CERT` on `charter serve`. Leave those unset for plain HTTP, including behind a reverse proxy. See [TLS](https://chartermcp.com/docs/tls).
+
 REST is at `/v1`, OpenAPI at `/openapi.json`, docs at `/docs`, MCP at `/mcp`, and the agent index at `/llms.txt`. Markdown copies of the docs pages use a `.md` suffix. `/llms-full.txt` is the complete Markdown guide.
 
 The release binary includes the HTML UI, so `/docs`, `/login`, and `/console` work when you start the process outside this repository. Set `APP_BASE_PATH` when those files should load from a custom directory.

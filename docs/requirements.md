@@ -55,9 +55,14 @@ Production needs `APP_KEY`. Generate one with `charter key:generate`. A public h
 
 Health is `GET /up`.
 
+## TLS
+
+Terminate TLS on a reverse proxy, a load balancer, or on `charter serve` with `SERVER_TLS_CERT`. When Charter terminates TLS, that port speaks HTTPS only. Health is still `GET /up`. Charter does not request Let's Encrypt certificates. Mount a certificate issued elsewhere. See [TLS](/docs/tls).
+
 ## Next steps
 
 - [Install](/docs/install)
 - [Quickstart](/docs/quickstart)
+- [TLS](/docs/tls)
 - [Deploy with Docker](/docs/docker)
 - [Install on Ubuntu](/docs/install-on-ubuntu)
