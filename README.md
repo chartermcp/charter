@@ -121,7 +121,7 @@ npm run test:e2e:console
 
 That script builds assets, compiles `charter`, then runs the browser suite. Filter with `npx playwright test --config tests/e2e/console/playwright.config.ts -g 'guest'`.
 
-CI runs on pull requests and on pushes to `main` and `develop`. The Rust job runs `cargo test`, which includes `tests/e2e`. A separate console e2e job installs Chromium and runs `npm run test:e2e:console` against Postgres.
+CI runs on pull requests and on pushes to `main` and `develop`. The Rust checks job runs `cargo test`, which includes `tests/e2e`. A separate Console e2e tests job installs Chromium and runs `npm run test:e2e:console` against Postgres.
 
 To cut a release, open GitHub Releases and publish a `vX.Y.Z` release whose tag matches `Cargo.toml`. Publishing starts the Release workflow. It builds Linux musl and Apple silicon macOS binaries, publishes `ghcr.io/chartermcp/charter`, attaches the tarballs and `SHA256SUMS` to that release, and updates the Homebrew cask. Saving a draft does not start the workflow. Mark alpha, beta, and rc releases as pre-releases.
 
