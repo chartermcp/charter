@@ -61,9 +61,6 @@ Container:
 docker pull ghcr.io/chartermcp/charter:1.0.0-rc.1
 ```
 
-> [!WARNING]
-> 1.0.0-rc.1 is a public release candidate. The config format, the REST and MCP surfaces, and the CLI may still change before 1.0.0.
-
 ## Next steps
 
 - [Requirements](/docs/requirements)
