@@ -12,6 +12,10 @@ Before 1.0.0 there is no compatibility promise between releases.
 
 - The published container image now carries GHCR labels for the source repository, description, and license. Multi-arch indexes include the same metadata so the package page can show it.
 
+### Fixed
+
+- `charter --version` prints the Charter version on a fresh install, without connecting to Postgres.
+
 ## [1.0.0-rc.1] - 2026-12-28
 
 First public release candidate. The config format, the REST and MCP surfaces, and the CLI may still change before 1.0.0.
