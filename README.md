@@ -121,9 +121,13 @@ npm run test:e2e:console
 
 That script builds assets, compiles `charter`, then runs the browser suite. Filter with `npx playwright test --config tests/e2e/console/playwright.config.ts -g 'guest'`.
 
-CI runs on CircleCI for pull requests and branch pushes. The Rust checks job runs `cargo test`, which includes `tests/e2e`. A separate Console e2e tests job installs Chromium and runs `npm run test:e2e:console` against Postgres. The GitHub Actions workflows are kept in `.github/workflows/` and disabled.
+CI runs on CircleCI for pull requests and branch pushes. The Rust checks job runs `cargo test`, which includes `tests/e2e`. A separate Console e2e tests job installs Chromium and runs `npm run test:e2e:console` against Postgres. The GitHub Actions CI workflow stays disabled.
 
-To cut a release, open GitHub Releases and publish a `vX.Y.Z` release whose tag matches `Cargo.toml`. The CircleCI release pipeline starts from that `v*` tag. It builds Linux musl and Apple silicon macOS binaries, publishes `ghcr.io/chartermcp/charter`, attaches the tarballs and `SHA256SUMS` to that release, and updates the Homebrew cask. Mark alpha, beta, and rc releases as pre-releases.
+To cut a release, bump `Cargo.toml` and `CHANGELOG.md`, then open GitHub Releases and publish a `vX.Y.Z` release whose tag matches `Cargo.toml`. Mark alpha, beta, and rc releases as pre-releases. Publishing the release starts the GitHub Actions Release workflow, which triggers CircleCI. CircleCI builds Linux musl and Apple silicon macOS binaries, waits for approval, attaches the tarballs, `SHA256SUMS`, and the cosign bundle to that release, publishes `ghcr.io/chartermcp/charter`, and updates the Homebrew cask. Approve the hold in CircleCI, then confirm the GitHub Release assets, the GHCR image, and the Homebrew cask.
+
+Retry a publish with workflow dispatch on the Release workflow and the same tag. Leave immutable releases off. GitHub locks assets at publish time, and CircleCI attaches the binaries after that publish. The tagged commit needs a successful CircleCI `ci` workflow on the default branch.
+
+The GitHub Release workflow needs `CCI_TOKEN`. If the CircleCI project slug is not `gh/chartermcp/charter`, set the `CIRCLECI_PROJECT_SLUG` repository variable. CircleCI release jobs need `GITHUB_TOKEN`, `HOMEBREW_TAP_GITHUB_TOKEN`, and `CIRCLE_TOKEN`.
 
 ## License
 

@@ -8,6 +8,10 @@ Before 1.0.0 there is no compatibility promise between releases.
 
 ## [Unreleased]
 
+### Changed
+
+- CI runs on CircleCI. Publishing a GitHub Release starts the CircleCI release pipeline. That pipeline builds the Linux and Apple silicon binaries, attaches them to the release, publishes `ghcr.io/chartermcp/charter`, and updates the Homebrew cask.
+
 ## [1.0.0-rc.1] - 2026-12-28
 
 First public release candidate. The config format, the REST and MCP surfaces, and the CLI may still change before 1.0.0.

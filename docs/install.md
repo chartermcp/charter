@@ -19,6 +19,14 @@ Container:
 docker pull ghcr.io/chartermcp/charter:1.0.0-rc.1
 ```
 
+## Pin a version
+
+The install script uses the latest GitHub Release, including a prerelease. Pin a version with `CHARTER_VERSION`:
+
+```sh
+CHARTER_VERSION=1.0.0-rc.1 curl -fsSL https://chartermcp.com/install.sh | sh
+```
+
 ## Platforms
 
 - Linux x86_64 and aarch64, statically linked against musl
@@ -40,6 +48,17 @@ For the container image:
 ```sh
 docker run --rm ghcr.io/chartermcp/charter:1.0.0-rc.1 --version
 ```
+
+Each GitHub Release includes the tarballs, `SHA256SUMS`, and `SHA256SUMS.sigstore.json`. After you download those files:
+
+```sh
+sha256sum --check --ignore-missing SHA256SUMS
+cosign verify-blob SHA256SUMS --bundle SHA256SUMS.sigstore.json \
+  --certificate-identity-regexp '^https://circleci.com/api/v2/projects/.*/pipeline-definitions/' \
+  --certificate-oidc-issuer-regexp '^https://oidc.circleci.com/org/'
+```
+
+On macOS, use `shasum -a 256 --check --ignore-missing SHA256SUMS`. The release notes repeat the cosign command with that project's CircleCI identity.
 
 ## Upgrade
 

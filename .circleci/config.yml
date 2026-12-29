@@ -1,10 +1,12 @@
-# CircleCI jobs converted from .github/workflows/ci.yml and release.yml.
-# GitHub Actions workflows are kept and disabled.
+# CircleCI CI and release jobs.
+# GitHub Actions CI stays disabled. The Release workflow only triggers this pipeline.
 #
 # Release jobs need:
-#   GITHUB_TOKEN — contents:write, packages:write, and read access to Actions
+#   GITHUB_TOKEN — contents:write and packages:write
 #   HOMEBREW_TAP_GITHUB_TOKEN — contents:write on chartermcp/homebrew-charter
-# Manual retry: trigger a pipeline with parameter release_tag=v1.0.0-rc.1
+#   CIRCLE_TOKEN — CircleCI API token that can read this project's pipelines
+# The GitHub Release workflow starts this pipeline with release_tag=vX.Y.Z.
+# Config is read from the default branch; jobs check out that tag.
 
 version: 2.1
 
@@ -104,7 +106,7 @@ commands:
                     set -euo pipefail
                     tag="${RELEASE_TAG:-${CIRCLE_TAG:-}}"
                     if [ -z "$tag" ]; then
-                        echo "No release tag. Push a v* tag or set pipeline parameter release_tag." >&2
+                        echo "No release tag. Set pipeline parameter release_tag." >&2
                         exit 1
                     fi
                     git fetch --force --tags origin
@@ -143,6 +145,20 @@ commands:
                     echo "export PRERELEASE=$(cat /tmp/ws/prerelease)" >> "$BASH_ENV"
                     echo "export PROMOTE=$(cat /tmp/ws/promote)" >> "$BASH_ENV"
                     echo "export RELEASE_TAG=$(cat /tmp/ws/tag)" >> "$BASH_ENV"
+
+    install_cosign:
+        steps:
+            - run:
+                name: Install cosign
+                command: |
+                    set -euo pipefail
+                    version="3.0.3"
+                    sha256="052363a0e23e2e7ed53641351b8b420918e7e08f9c1d8a42a3dd3877a78a2e10"
+                    curl -fsSL -o /tmp/cosign "https://github.com/sigstore/cosign/releases/download/v${version}/cosign-linux-amd64"
+                    echo "${sha256}  /tmp/cosign" | sha256sum --check
+                    chmod +x /tmp/cosign
+                    echo 'export PATH="/tmp:$PATH"' >> "$BASH_ENV"
+                    /tmp/cosign version
 
 executors:
     linux:
@@ -345,19 +361,97 @@ jobs:
                     REPO="$GITHUB_REPOSITORY"
                     DEFAULT_BRANCH=$(gh api "repos/$REPO" --jq '.default_branch')
                     SHA=$(git rev-list -n1 "$TAG^{commit}")
-                    echo "Checking CI for $SHA on $DEFAULT_BRANCH."
-                    passed=$(gh api --method GET "repos/$REPO/actions/workflows/ci.yml/runs" \
-                        -f head_sha="$SHA" \
-                        -f branch="$DEFAULT_BRANCH" \
-                        -f event=push \
-                        -f status=success \
-                        --jq '.total_count')
-                    if [ "$passed" -eq 0 ]; then
-                        echo "warning: no successful CI push run found for $SHA on $DEFAULT_BRANCH."
-                        echo "Continuing so this first publish can proceed."
-                    else
-                        echo "Found $passed successful CI run(s) for $SHA."
-                    fi
+                    export DEFAULT_BRANCH SHA
+                    echo "Checking CircleCI CI for $SHA on $DEFAULT_BRANCH."
+                    python3 - <<'PY'
+                    import json
+                    import os
+                    import urllib.error
+                    import urllib.parse
+                    import urllib.request
+
+                    token = os.environ.get("CIRCLE_TOKEN", "")
+                    if not token:
+                        raise SystemExit("CIRCLE_TOKEN is required to confirm CircleCI CI passed for this commit.")
+
+                    sha = os.environ["SHA"]
+                    branch = os.environ["DEFAULT_BRANCH"]
+                    slugs = []
+                    username = os.environ.get("CIRCLE_PROJECT_USERNAME", "")
+                    reponame = os.environ.get("CIRCLE_PROJECT_REPONAME", "")
+                    if username and reponame:
+                        slugs.append(f"gh/{username}/{reponame}")
+                        slugs.append(f"github/{username}/{reponame}")
+                    org_id = os.environ.get("CIRCLE_ORGANIZATION_ID", "")
+                    project_id = os.environ.get("CIRCLE_PROJECT_ID", "")
+                    if org_id and project_id:
+                        slugs.append(f"circleci/{org_id}/{project_id}")
+
+                    def get(url):
+                        request = urllib.request.Request(
+                            url,
+                            headers={"Circle-Token": token, "Accept": "application/json"},
+                        )
+                        with urllib.request.urlopen(request) as response:
+                            return json.load(response)
+
+                    def pipelines_for(slug):
+                        items = []
+                        page = ""
+                        encoded = urllib.parse.quote(slug, safe="")
+                        while True:
+                            query = {"branch": branch}
+                            if page:
+                                query["page-token"] = page
+                            payload = get(
+                                "https://circleci.com/api/v2/project/"
+                                + encoded
+                                + "/pipeline?"
+                                + urllib.parse.urlencode(query)
+                            )
+                            items.extend(payload.get("items") or [])
+                            page = payload.get("next_page_token") or ""
+                            if not page or len(items) >= 300:
+                                return items
+
+                    last_error = None
+                    matched = []
+                    used_slug = None
+                    for slug in slugs:
+                        try:
+                            matched = [
+                                item
+                                for item in pipelines_for(slug)
+                                if (item.get("vcs") or {}).get("revision") == sha
+                            ]
+                            used_slug = slug
+                            break
+                        except urllib.error.HTTPError as error:
+                            last_error = error
+                            if error.code != 404:
+                                raise
+
+                    if used_slug is None:
+                        raise SystemExit(f"Could not list CircleCI pipelines: {last_error}")
+
+                    print(f"Found {len(matched)} CircleCI pipeline(s) for {sha} on {branch} via {used_slug}.")
+                    passed = 0
+                    for pipeline in matched:
+                        workflows = get(
+                            f"https://circleci.com/api/v2/pipeline/{pipeline['id']}/workflow"
+                        ).get("items") or []
+                        for workflow in workflows:
+                            print(
+                                f"pipeline {pipeline.get('number')} workflow {workflow.get('name')} "
+                                f"status={workflow.get('status')}"
+                            )
+                            if workflow.get("name") == "ci" and workflow.get("status") == "success":
+                                passed += 1
+
+                    if passed == 0:
+                        raise SystemExit(f"No successful CircleCI ci workflow found for {sha} on {branch}.")
+                    print(f"Found {passed} successful CircleCI ci workflow(s) for {sha}.")
+                    PY
             - run:
                 name: Published release can still receive assets
                 command: |
@@ -719,22 +813,15 @@ jobs:
                     fi
                     (cd dist && sha256sum charter-*.tar.gz > SHA256SUMS)
                     cat dist/SHA256SUMS
-            - run:
-                name: Install cosign
-                command: |
-                    set -euo pipefail
-                    curl -fsSL -o /tmp/cosign https://github.com/sigstore/cosign/releases/download/v3.0.3/cosign-linux-amd64
-                    chmod +x /tmp/cosign
-                    echo 'export PATH="/tmp:$PATH"' >> "$BASH_ENV"
-                    /tmp/cosign version
+            - install_cosign
             - run:
                 name: Sign SHA256SUMS
                 command: |
                     set -euo pipefail
                     export SIGSTORE_ID_TOKEN
-                    SIGSTORE_ID_TOKEN=$(circleci run oidc get --claims '{"aud": "sigstore"}' --root-issuer)
+                    SIGSTORE_ID_TOKEN=$(circleci run oidc get --claims '{"aud": "sigstore"}')
                     cosign sign-blob dist/SHA256SUMS \
-                        --oidc-issuer "https://oidc.circleci.com" \
+                        --oidc-issuer "https://oidc.circleci.com/org/${CIRCLE_ORGANIZATION_ID}" \
                         --yes \
                         --bundle dist/SHA256SUMS.sigstore.json \
                         --use-signing-config=false
@@ -774,7 +861,7 @@ jobs:
                         echo '```sh'
                         echo "cosign verify-blob SHA256SUMS --bundle SHA256SUMS.sigstore.json \\"
                         echo "  --certificate-identity-regexp '^https://circleci.com/api/v2/projects/${CIRCLE_PROJECT_ID}/pipeline-definitions/' \\"
-                        echo "  --certificate-oidc-issuer https://oidc.circleci.com"
+                        echo "  --certificate-oidc-issuer https://oidc.circleci.com/org/${CIRCLE_ORGANIZATION_ID}"
                         echo "sha256sum --check --ignore-missing SHA256SUMS"
                         echo '```'
                         echo
@@ -878,13 +965,7 @@ jobs:
                     Path("/tmp/ws/image-digest").write_text(digest)
                     print(digest)
                     PY
-            - run:
-                name: Install cosign
-                command: |
-                    set -euo pipefail
-                    curl -fsSL -o /tmp/cosign https://github.com/sigstore/cosign/releases/download/v3.0.3/cosign-linux-amd64
-                    chmod +x /tmp/cosign
-                    echo 'export PATH="/tmp:$PATH"' >> "$BASH_ENV"
+            - install_cosign
             - run:
                 name: Sign the image
                 command: |
@@ -1025,7 +1106,9 @@ jobs:
 workflows:
     ci:
         when:
-            equal: ["", << pipeline.git.tag >>]
+            and:
+                - equal: ["", << pipeline.git.tag >>]
+                - equal: ["", << pipeline.parameters.release_tag >>]
         jobs:
             - rust
             - msrv
@@ -1034,13 +1117,9 @@ workflows:
 
     release:
         when:
-            or:
-                - matches:
-                    pattern: "^v[0-9].*"
-                    value: << pipeline.git.tag >>
-                - matches:
-                    pattern: "^v[0-9].*"
-                    value: << pipeline.parameters.release_tag >>
+            matches:
+                pattern: "^v[0-9].*"
+                value: << pipeline.parameters.release_tag >>
         jobs:
             - guard
             - release_frontend:
