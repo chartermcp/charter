@@ -1,5 +1,9 @@
 FROM gcr.io/distroless/static-debian12:nonroot@sha256:afa5c872c891853ca7fcf1f12c3edb23f7eeef36189728842dd51042ff57f7ab
 
+LABEL org.opencontainers.image.source=https://github.com/chartermcp/charter
+LABEL org.opencontainers.image.description="The API runtime built for MCP"
+LABEL org.opencontainers.image.licenses=LicenseRef-Charter
+
 # Set by buildx per platform ("amd64" / "arm64"), which is why the staged
 # binaries are named by Docker arch rather than by Rust target triple.
 ARG TARGETARCH
