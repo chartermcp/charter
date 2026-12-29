@@ -14,7 +14,7 @@ Charter covers the work most APIs share:
 - [Roles and permissions](https://chartermcp.com/docs/roles-and-permissions) that limit fields and rows on every request.
 - A [config file](https://chartermcp.com/docs/config-file) you can preview, apply, and export.
 - Generated [OpenAPI](https://chartermcp.com/docs/openapi) and live API docs at `/docs`.
-- An [operator console](https://chartermcp.com/docs) for resources, records, users, tokens, webhooks, and the audit ledger.
+- An operator console for resources, records, users, tokens, webhooks, and the audit ledger.
 - [Outbound webhooks](https://chartermcp.com/docs/webhooks) that POST signed JSON when a system event matches.
 - [Assistant](https://chartermcp.com/docs/assistant), a read-only chat over the records the signed-in user can see.
 - Access tokens, password login, and optional [Google, GitHub, and Microsoft sign-in](https://chartermcp.com/docs/sso).
@@ -82,12 +82,7 @@ charter config:import --path ./charter.toml --apply
 
 ## Documentation
 
-Product docs live in [docs/](docs/) and are published at [chartermcp.com/docs](https://chartermcp.com/docs). If you are new to Charter, start with the [installation guide](https://chartermcp.com/docs/install) and the [quickstart](https://chartermcp.com/docs/quickstart). Docs for an API you define are served by the running process at `/docs`.
-
-- [docs/](docs/): product documentation for chartermcp.com/docs
-- [docs/mcp.md](docs/mcp.md): stdio and HTTP MCP
-- [docs/errors.md](docs/errors.md): REST, CLI, and MCP error codes
-- [.env.example](.env.example): environment variables, including `CHARTER_DISABLE_LLMS` and the `CHARTER_LLMS_*` overrides
+Product docs live in [docs/](docs/) and are published at [chartermcp.com/docs](https://chartermcp.com/docs). Start with [Install](https://chartermcp.com/docs/install) and the [Quickstart](https://chartermcp.com/docs/quickstart). Runtime settings are on [Environment variables](https://chartermcp.com/docs/environment-variables). Docs for an API you define are served by the running process at `/docs`.
 
 ## Contributing
 
