@@ -49,7 +49,7 @@ The install script checks the download against `SHA256SUMS` for that release. Co
 charter --version
 ```
 
-Run the install script again to upgrade a binary install. Homebrew uses `brew upgrade --cask charter`. Pull the container image again to upgrade that. Platforms, checksums, and version pins are on the [install page](https://chartermcp.com/docs/install).
+Run the install script again to upgrade a binary install. Homebrew uses `brew upgrade --cask charter`. Pull the container image again to upgrade a container install. Platforms, checksums, and version pins are on the [install page](https://chartermcp.com/docs/install).
 
 ## Run
 
