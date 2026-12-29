@@ -1,4 +1,4 @@
-# Disabled: releases run on CircleCI when a vX.Y.Z tag is pushed.
+# Disabled: releases run on CircleCI when a vX.Y.Z GitHub Release is published.
 # This workflow is kept so GitHub does not run a leftover Release job.
 name: Release
 

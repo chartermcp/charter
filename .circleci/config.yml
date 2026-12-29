@@ -1,13 +1,15 @@
 # CircleCI CI and release jobs. GitHub Actions stays disabled.
 #
 # CI runs on pull requests and pushes to develop.
-# A vX.Y.Z tag push starts the release workflow. Jobs check out that tag.
+# Publishing a vX.Y.Z GitHub Release starts the release workflow through a
+# custom webhook. A vX.Y.Z tag push also starts it. Jobs check out that tag.
 # Retry a release from CircleCI with pipeline parameter release_tag=vX.Y.Z
 # on develop so config comes from the default branch.
 #
 # CircleCI project trigger: "PR opened or pushed to, default branch and tag pushes".
 # "All pushes" builds branch and tag pushes. It does not build a pull request
-# until that branch is pushed.
+# until that branch is pushed. GitHub App does not deliver release events, so
+# Project Setup also needs a custom webhook trigger on develop.
 #
 # Release jobs need:
 #   GITHUB_TOKEN — contents:write and packages:write
@@ -108,11 +110,77 @@ commands:
             - checkout
             - run:
                 name: Check out the release tag
+                environment:
+                    RELEASE_TAG: "<< pipeline.parameters.release_tag >>"
+                    PIPELINE_EVENT_NAME: "<< pipeline.event.name >>"
+                    WEBHOOK_BODY: |
+                        << pipeline.trigger_parameters.webhook.body >>
                 command: |
                     set -euo pipefail
-                    tag="${RELEASE_TAG:-${CIRCLE_TAG:-}}"
-                    if [ -z "$tag" ]; then
-                        echo "No release tag. Push a vX.Y.Z tag or set pipeline parameter release_tag." >&2
+                    tag=""
+                    status=0
+                    set +e
+                    tag=$(python3 - <<'PY'
+                    import json
+                    import os
+                    import sys
+
+                    tag = (os.environ.get("RELEASE_TAG") or "").strip() or (os.environ.get("CIRCLE_TAG") or "").strip()
+                    if tag:
+                        print(tag)
+                        raise SystemExit(0)
+
+                    event = (os.environ.get("PIPELINE_EVENT_NAME") or "").strip()
+                    if event != "custom_webhook":
+                        print(
+                            "No release tag. Publish a GitHub Release, push a vX.Y.Z tag, or set pipeline parameter release_tag.",
+                            file=sys.stderr,
+                        )
+                        raise SystemExit(1)
+
+                    body = (os.environ.get("WEBHOOK_BODY") or "").strip()
+                    if not body or body == "{}":
+                        print("Skipping custom webhook with an empty payload.", file=sys.stderr)
+                        raise SystemExit(2)
+
+                    try:
+                        payload = json.loads(body)
+                    except json.JSONDecodeError as error:
+                        print(f"Custom webhook payload is not JSON: {error}", file=sys.stderr)
+                        raise SystemExit(1)
+
+                    if not isinstance(payload, dict):
+                        print("Custom webhook payload is not a JSON object.", file=sys.stderr)
+                        raise SystemExit(1)
+
+                    if "zen" in payload and "release" not in payload:
+                        print("Skipping GitHub ping.", file=sys.stderr)
+                        raise SystemExit(2)
+
+                    action = payload.get("action")
+                    release = payload.get("release") if isinstance(payload.get("release"), dict) else {}
+                    if action != "published" or release.get("draft") is True:
+                        print(
+                            f"Skipping GitHub release action {action!r} (draft={release.get('draft')!r}).",
+                            file=sys.stderr,
+                        )
+                        raise SystemExit(2)
+
+                    tag = str(release.get("tag_name") or "").strip()
+                    if not tag:
+                        print("Published GitHub Release is missing tag_name.", file=sys.stderr)
+                        raise SystemExit(1)
+
+                    print(tag)
+                    PY
+                    )
+                    status=$?
+                    set -e
+                    if [ "$status" -eq 2 ]; then
+                        circleci-agent step halt
+                        exit 0
+                    fi
+                    if [ "$status" -ne 0 ] || [ -z "$tag" ]; then
                         exit 1
                     fi
                     git fetch --force --tags origin
@@ -1113,7 +1181,7 @@ workflows:
     ci:
         # GitHub App leaves pipeline.git.tag unset on branch checkouts, so
         # comparing it to "" skips every workflow. A real branch name means CI.
-        when: pipeline.git.branch != "" and not (pipeline.parameters.release_tag matches /^v[0-9].*/)
+        when: pipeline.git.branch != "" and pipeline.event.name != "custom_webhook" and not (pipeline.parameters.release_tag matches /^v[0-9].*/)
         jobs:
             - rust
             - msrv
@@ -1121,10 +1189,10 @@ workflows:
             - console_e2e
 
     release:
-        when: (pipeline.git.tag != "" and pipeline.git.tag matches /^v[0-9].*/) or (pipeline.parameters.release_tag matches /^v[0-9].*/)
+        when: (pipeline.git.tag != "" and pipeline.git.tag matches /^v[0-9].*/) or (pipeline.parameters.release_tag matches /^v[0-9].*/) or pipeline.event.name == "custom_webhook"
         jobs:
             - guard:
-                filters: &release-filters (pipeline.git.tag != "" and pipeline.git.tag matches /^v[0-9].*/) or (pipeline.parameters.release_tag matches /^v[0-9].*/)
+                filters: &release-filters (pipeline.git.tag != "" and pipeline.git.tag matches /^v[0-9].*/) or (pipeline.parameters.release_tag matches /^v[0-9].*/) or pipeline.event.name == "custom_webhook"
             - release_frontend:
                 requires:
                     - guard
