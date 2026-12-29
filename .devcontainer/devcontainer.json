@@ -1,0 +1,27 @@
+{
+    "name": "Charter",
+    "dockerComposeFile": "docker-compose.yml",
+    "service": "app",
+    "workspaceFolder": "/workspaces/${localWorkspaceFolderBasename}",
+    "shutdownAction": "stopCompose",
+    "forwardPorts": [8000, 5173, 5432],
+    "portsAttributes": {
+        "8000": { "label": "Charter" },
+        "5173": { "label": "Vite" },
+        "5432": { "label": "Postgres" }
+    },
+    "postCreateCommand": "bash .devcontainer/post-create.sh",
+    "customizations": {
+        "vscode": {
+            "extensions": [
+                "rust-lang.rust-analyzer",
+                "tamasfe.even-better-toml",
+                "bradlc.vscode-tailwindcss"
+            ],
+            "settings": {
+                "rust-analyzer.check.command": "clippy"
+            }
+        }
+    },
+    "remoteUser": "vscode"
+}

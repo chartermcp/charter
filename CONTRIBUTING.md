@@ -12,6 +12,8 @@ Frontend changes also need Node.js 24. Other versions accepted by the `engines` 
 
 Copy `.env.example` to `.env` when you run the app locally. `charter new` can write Compose Postgres and start it.
 
+The repo also has a Dev Container in `.devcontainer/`. Reopen the folder in the container to get Rust, Node.js 24, and Postgres 17. The create script copies `.env.example` when `.env` is missing, then runs `npm ci` and `cargo fetch`. Charter is on port 8000. Vite is on port 5173.
+
 ## Checks
 
 Run the same commands CI runs for the files you changed.

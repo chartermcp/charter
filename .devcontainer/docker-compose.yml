@@ -1,0 +1,37 @@
+services:
+    app:
+        build:
+            context: .
+            dockerfile: Dockerfile
+        volumes:
+            - ../..:/workspaces:cached
+        command: sleep infinity
+        network_mode: service:db
+        cap_add:
+            - SYS_PTRACE
+        security_opt:
+            - seccomp:unconfined
+        environment:
+            DATABASE_URL: postgres://pguser:pgpassword@localhost:5432/pgdb
+            SERVER_HOST: 0.0.0.0
+        depends_on:
+            db:
+                condition: service_healthy
+
+    db:
+        image: postgres:17-alpine
+        restart: unless-stopped
+        volumes:
+            - postgres-data:/var/lib/postgresql/data
+        environment:
+            POSTGRES_USER: pguser
+            POSTGRES_PASSWORD: pgpassword
+            POSTGRES_DB: pgdb
+        healthcheck:
+            test: ["CMD-SHELL", "pg_isready -U pguser -d pgdb"]
+            interval: 5s
+            timeout: 5s
+            retries: 10
+
+volumes:
+    postgres-data:
