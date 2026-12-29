@@ -3,8 +3,11 @@
 # CI runs on pull requests and pushes to develop.
 # Publishing a vX.Y.Z GitHub Release starts the release workflow through a
 # custom webhook. A vX.Y.Z tag push also starts it. Jobs check out that tag.
-# Retry a release from CircleCI with pipeline parameter release_tag=vX.Y.Z
-# on develop so config comes from the default branch.
+# Retry a published release by starting a new pipeline on develop with
+# release_tag=vX.Y.Z, or by redelivering the GitHub published webhook.
+# Those runs check out develop first, then the helper checks out the tag.
+# If the checked-out commit has no helper, checkout_release builds it from
+# the default branch so an older tag can still be rebuilt.
 #
 # CircleCI project trigger: "PR opened or pushed to, default branch and tag pushes".
 # "All pushes" builds branch and tag pushes. It does not build a pull request
@@ -108,72 +111,49 @@ commands:
     checkout_release:
         steps:
             - checkout
+            - install_rust:
+                toolchain: "1.101.0"
+            - restore_cargo_cache
+            - run:
+                name: Build release checkout helper
+                command: |
+                    set -euo pipefail
+                    . "$HOME/.cargo/env"
+                    helper_src="."
+                    if [ ! -f tools/release-checkout/Cargo.toml ]; then
+                        default_branch=$(git ls-remote --symref origin HEAD | awk '/^ref:/ { sub("refs/heads/", "", $2); print $2; exit }')
+                        if [ -z "$default_branch" ]; then
+                            echo "tools/release-checkout is missing and the default branch could not be resolved." >&2
+                            echo "Retry this release from CircleCI on the default branch with release_tag set." >&2
+                            exit 1
+                        fi
+                        echo "tools/release-checkout is missing from this commit; building the helper from $default_branch."
+                        git fetch origin "$default_branch"
+                        helper_src=$(mktemp -d)
+                        rmdir "$helper_src"
+                        git worktree add --detach "$helper_src" "origin/$default_branch"
+                        if [ ! -f "$helper_src/tools/release-checkout/Cargo.toml" ]; then
+                            echo "$default_branch does not contain tools/release-checkout." >&2
+                            exit 1
+                        fi
+                    fi
+                    cargo build --locked --manifest-path "$helper_src/tools/release-checkout/Cargo.toml" --target-dir "$helper_src/target"
+                    helper_bin="$helper_src/target/debug/release-checkout"
+                    test -x "$helper_bin"
+                    printf '%s\n' "$helper_bin" > /tmp/release-checkout-bin
             - run:
                 name: Check out the release tag
                 environment:
                     RELEASE_TAG: "<< pipeline.parameters.release_tag >>"
                     PIPELINE_EVENT_NAME: "<< pipeline.event.name >>"
-                    WEBHOOK_BODY: |
-                        << pipeline.trigger_parameters.webhook.body >>
                 command: |
                     set -euo pipefail
+                    . "$HOME/.cargo/env"
+                    helper=$(cat /tmp/release-checkout-bin)
                     tag=""
                     status=0
                     set +e
-                    tag=$(python3 - <<'PY'
-                    import json
-                    import os
-                    import sys
-
-                    tag = (os.environ.get("RELEASE_TAG") or "").strip() or (os.environ.get("CIRCLE_TAG") or "").strip()
-                    if tag:
-                        print(tag)
-                        raise SystemExit(0)
-
-                    event = (os.environ.get("PIPELINE_EVENT_NAME") or "").strip()
-                    if event != "custom_webhook":
-                        print(
-                            "No release tag. Publish a GitHub Release, push a vX.Y.Z tag, or set pipeline parameter release_tag.",
-                            file=sys.stderr,
-                        )
-                        raise SystemExit(1)
-
-                    body = (os.environ.get("WEBHOOK_BODY") or "").strip()
-                    if not body or body == "{}":
-                        print("Skipping custom webhook with an empty payload.", file=sys.stderr)
-                        raise SystemExit(2)
-
-                    try:
-                        payload = json.loads(body)
-                    except json.JSONDecodeError as error:
-                        print(f"Custom webhook payload is not JSON: {error}", file=sys.stderr)
-                        raise SystemExit(1)
-
-                    if not isinstance(payload, dict):
-                        print("Custom webhook payload is not a JSON object.", file=sys.stderr)
-                        raise SystemExit(1)
-
-                    if "zen" in payload and "release" not in payload:
-                        print("Skipping GitHub ping.", file=sys.stderr)
-                        raise SystemExit(2)
-
-                    action = payload.get("action")
-                    release = payload.get("release") if isinstance(payload.get("release"), dict) else {}
-                    if action != "published" or release.get("draft") is True:
-                        print(
-                            f"Skipping GitHub release action {action!r} (draft={release.get('draft')!r}).",
-                            file=sys.stderr,
-                        )
-                        raise SystemExit(2)
-
-                    tag = str(release.get("tag_name") or "").strip()
-                    if not tag:
-                        print("Published GitHub Release is missing tag_name.", file=sys.stderr)
-                        raise SystemExit(1)
-
-                    print(tag)
-                    PY
-                    )
+                    tag=$("$helper")
                     status=$?
                     set -e
                     if [ "$status" -eq 2 ]; then
@@ -260,17 +240,17 @@ jobs:
                 toolchain: "1.101.0"
                 components: "rustfmt clippy"
             - start_postgres
-            - run: cargo fmt --check
+            - run: cargo fmt --all --check
             - restore_cargo_cache
             - run:
                 name: Lint
                 environment:
                     CARGO_BUILD_WARNINGS: deny
-                command: cargo clippy --all-targets
+                command: cargo clippy --workspace --all-targets
             - run:
                 name: Test
                 no_output_timeout: 30m
-                command: cargo test
+                command: cargo test --workspace
             - save_cargo_cache
 
     msrv:
@@ -287,7 +267,7 @@ jobs:
             - run:
                 name: Check MSRV
                 no_output_timeout: 30m
-                command: cargo +1.99 check --all-targets --locked
+                command: cargo +1.99 check --workspace --all-targets --locked
             - save_cargo_cache
 
     frontend:

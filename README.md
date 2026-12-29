@@ -125,7 +125,7 @@ CI runs on CircleCI for pull requests and pushes to `develop`. The Rust checks j
 
 To cut a release, bump `Cargo.toml` and `CHANGELOG.md`, then publish a `vX.Y.Z` GitHub Release whose tag matches `Cargo.toml`. Mark alpha, beta, and rc releases as pre-releases. Publishing the release starts the CircleCI release workflow. CircleCI builds Linux musl and Apple silicon macOS binaries, then waits for approval on `hold_release`. After you approve, it attaches the tarballs, `SHA256SUMS`, and the cosign bundle to the release, publishes `ghcr.io/chartermcp/charter`, and updates the Homebrew cask. Confirm the GitHub Release assets, the GHCR image, and the Homebrew cask when the pipeline finishes.
 
-Keep immutable releases off. GitHub locks assets at publish time, and CircleCI attaches the binaries after publish. The tagged commit needs a successful CircleCI `ci` workflow on `develop`. If a publish fails, start a CircleCI pipeline on `develop` with `release_tag` set to that tag, or redeliver the GitHub webhook.
+Keep immutable releases off. GitHub locks assets at publish time, and CircleCI attaches the binaries after publish. The tagged commit needs a successful CircleCI `ci` workflow on `develop`. If a publish fails, start a new CircleCI pipeline on `develop` with `release_tag` set to that tag, for example `v1.0.0-rc.1`. You can also redeliver the GitHub `release` webhook for the published event. Those runs check out `develop`, then the helper checks out the existing tag, so `v1.0.0-rc.1` can still be rebuilt. A retry replaces assets already on the release. Approve `hold_release` again after the rebuild.
 
 CircleCI release jobs need `GITHUB_TOKEN`, `HOMEBREW_TAP_GITHUB_TOKEN`, and `CIRCLE_TOKEN`.
 

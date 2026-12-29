@@ -10,7 +10,7 @@ Before 1.0.0 there is no compatibility promise between releases.
 
 ### Changed
 
-- Publishing a `vX.Y.Z` GitHub Release starts the CircleCI release workflow through a custom webhook. Tag pushes and the `release_tag` pipeline parameter still start that workflow for retries.
+- Publishing a `vX.Y.Z` GitHub Release starts the CircleCI release workflow through a custom webhook. Tag pushes and the `release_tag` pipeline parameter still start that workflow. A failed publish can be retried by starting a new pipeline on `develop` with `release_tag` set to the existing tag, or by redelivering the published GitHub webhook.
 
 ## [1.0.0-rc.1] - 2026-12-28
 
