@@ -54,11 +54,11 @@ Each GitHub Release includes the tarballs, `SHA256SUMS`, and `SHA256SUMS.sigstor
 ```sh
 sha256sum --check --ignore-missing SHA256SUMS
 cosign verify-blob SHA256SUMS --bundle SHA256SUMS.sigstore.json \
-  --certificate-identity-regexp '^https://circleci.com/api/v2/projects/.*/pipeline-definitions/' \
-  --certificate-oidc-issuer-regexp '^https://oidc.circleci.com/org/'
+  --certificate-identity-regexp '^https://github.com/chartermcp/charter/\.github/workflows/release\.yml@' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
 
-On macOS, use `shasum -a 256 --check --ignore-missing SHA256SUMS`. The release notes repeat the cosign command with that project's CircleCI identity.
+On macOS, use `shasum -a 256 --check --ignore-missing SHA256SUMS`. The release notes repeat the cosign command with the GitHub Actions identity.
 
 ## Upgrade
 

@@ -91,45 +91,7 @@ Product docs live in [docs/](docs/) and are published at [chartermcp.com/docs](h
 
 ## Contributing
 
-Building and testing this repository needs Rust 1.99 or newer. A release binary runs without Rust. The server is a [Laravel for Rust](https://laravel.com/rust) application. Framework docs are at [laravel.com/rust/docs](https://laravel.com/rust/docs).
-
-Rust changes need Postgres at `DATABASE_URL`:
-
-```sh
-cargo fmt --check
-cargo clippy --all-targets -- -D warnings
-cargo test
-```
-
-Frontend changes also need Node.js 24. Other versions accepted by the `engines` field in `package.json` work too:
-
-```sh
-npm ci
-npm run types:check
-npm run check
-npm run build
-```
-
-End-to-end tests live in `tests/e2e` and also need Postgres. They run as part of `cargo test`. Filter them with `cargo test --test e2e`. Each test creates its own database, so the `DATABASE_URL` user must be allowed to `CREATE DATABASE`.
-
-Console browser tests live in `tests/e2e/console` and use Playwright. They need Postgres, a built frontend, and Chromium:
-
-```sh
-npx playwright install chromium
-npm run test:e2e:console
-```
-
-That script builds assets, compiles `charter`, then runs the browser suite. Filter with `npx playwright test --config tests/e2e/console/playwright.config.ts -g 'guest'`.
-
-CI runs on CircleCI for pull requests and pushes to `develop`. The Rust checks job runs `cargo test`, which includes `tests/e2e`. A separate Console e2e tests job installs Chromium and runs `npm run test:e2e:console` against Postgres. GitHub Actions CI and Release stay disabled. Set the CircleCI project trigger to "PR opened or pushed to, default branch and tag pushes".
-
-To cut a release, bump `Cargo.toml` and `CHANGELOG.md`, then publish a `vX.Y.Z` GitHub Release whose tag matches `Cargo.toml`. Mark alpha, beta, and rc releases as pre-releases. Publishing the release starts the CircleCI release workflow. CircleCI builds Linux musl and Apple silicon macOS binaries, then waits for approval on `hold_release`. After you approve, it attaches the tarballs, `SHA256SUMS`, and the cosign bundle to the release, publishes `ghcr.io/chartermcp/charter`, and updates the Homebrew cask. Confirm the GitHub Release assets, the GHCR image, and the Homebrew cask when the pipeline finishes.
-
-Keep immutable releases off. GitHub locks assets at publish time, and CircleCI attaches the binaries after publish. The tagged commit needs a successful CircleCI `ci` workflow on `develop`. If a publish fails, start a new CircleCI pipeline on `develop` with `release_tag` set to that tag, for example `v1.0.0-rc.1`. You can also redeliver the GitHub `release` webhook for the published event. Those runs check out `develop`, then the helper checks out the existing tag, so `v1.0.0-rc.1` can still be rebuilt. A retry replaces assets already on the release. Approve `hold_release` again after the rebuild.
-
-CircleCI release jobs need `GITHUB_TOKEN`, `HOMEBREW_TAP_GITHUB_TOKEN`, and `CIRCLE_TOKEN`.
-
-GitHub App already sends pushes and pull requests to CircleCI. Release events need a custom webhook. Add that trigger after this config is on `develop`. In CircleCI Project Settings, open Project Setup and click Custom webhook + on `build-and-test`. Set the event name to `github-release-published`, the event source to `github`, and the branch to `develop`. After Save, copy the webhook URL CircleCI shows, including `?secret=`. On GitHub, add a repository webhook with that URL as the Payload URL, content type `application/json`, and Releases as the only event. Leave the existing All pushes trigger in place for CI.
+See [CONTRIBUTING.md](CONTRIBUTING.md). CI and the release process are in [RELEASE.md](RELEASE.md).
 
 ## License
 

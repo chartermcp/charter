@@ -1,9 +1,9 @@
-# Disabled: CI now runs on CircleCI. This workflow is kept for reference.
-# Re-enable it in GitHub Actions before a manual run.
 name: CI
 
 on:
-    workflow_dispatch:
+    push:
+        branches: [develop]
+    pull_request:
 
 permissions:
     contents: read
