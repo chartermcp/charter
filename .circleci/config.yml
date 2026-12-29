@@ -6,6 +6,8 @@
 # on develop so config comes from the default branch.
 #
 # CircleCI project trigger: "PR opened or pushed to, default branch and tag pushes".
+# "All pushes" builds branch and tag pushes. It does not build a pull request
+# until that branch is pushed.
 #
 # Release jobs need:
 #   GITHUB_TOKEN — contents:write and packages:write
@@ -271,7 +273,7 @@ jobs:
     guard:
         executor: linux
         environment:
-            RELEASE_TAG: << pipeline.parameters.release_tag >>
+            RELEASE_TAG: "<< pipeline.parameters.release_tag >>"
             CARGO_TERM_COLOR: always
         steps:
             - checkout_release
@@ -1109,40 +1111,20 @@ jobs:
 
 workflows:
     ci:
-        when:
-            and:
-                - equal: ["", << pipeline.git.tag >>]
-                - equal: ["", << pipeline.parameters.release_tag >>]
+        # GitHub App leaves pipeline.git.tag unset on branch checkouts, so
+        # comparing it to "" skips every workflow. A real branch name means CI.
+        when: pipeline.git.branch != "" and not (pipeline.parameters.release_tag matches /^v[0-9].*/)
         jobs:
-            - rust:
-                filters:
-                    tags:
-                        ignore: /.*/
-            - msrv:
-                filters:
-                    tags:
-                        ignore: /.*/
-            - frontend:
-                filters:
-                    tags:
-                        ignore: /.*/
-            - console_e2e:
-                filters:
-                    tags:
-                        ignore: /.*/
+            - rust
+            - msrv
+            - frontend
+            - console_e2e
 
     release:
-        when:
-            or:
-                - matches:
-                    pattern: "^v[0-9].*"
-                    value: << pipeline.git.tag >>
-                - matches:
-                    pattern: "^v[0-9].*"
-                    value: << pipeline.parameters.release_tag >>
+        when: (pipeline.git.tag != "" and pipeline.git.tag matches /^v[0-9].*/) or (pipeline.parameters.release_tag matches /^v[0-9].*/)
         jobs:
             - guard:
-                filters: &release-filters pipeline.git.branch or (pipeline.git.tag matches /^v[0-9].*/)
+                filters: &release-filters (pipeline.git.tag != "" and pipeline.git.tag matches /^v[0-9].*/) or (pipeline.parameters.release_tag matches /^v[0-9].*/)
             - release_frontend:
                 requires:
                     - guard
