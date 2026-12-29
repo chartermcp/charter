@@ -8,6 +8,10 @@ Before 1.0.0 there is no compatibility promise between releases.
 
 ## [Unreleased]
 
+### Added
+
+- `charter version` prints the Charter version and looks up GitHub Releases for a newer build. If the lookup fails, the command still prints the local version.
+
 ### Changed
 
 - The published container image now carries GHCR labels for the source repository, description, and license. Multi-arch indexes include the same metadata so the package page can show it.

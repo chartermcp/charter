@@ -14,6 +14,7 @@ mod roles;
 mod serve;
 mod tokens;
 mod users;
+mod version;
 mod webhooks;
 
 use laravel::console::Console;

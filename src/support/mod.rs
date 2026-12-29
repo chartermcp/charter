@@ -8,6 +8,7 @@ pub mod ledger;
 pub mod license;
 pub mod names;
 pub mod registry;
+pub(crate) mod releases;
 pub mod sensitive;
 pub mod tokens;
 pub mod webhooks;

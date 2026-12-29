@@ -12,4 +12,5 @@ mod roles;
 mod schema;
 mod tokens;
 mod users;
+mod version;
 mod webhooks;
