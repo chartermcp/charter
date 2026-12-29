@@ -13,11 +13,7 @@
     "postCreateCommand": "bash .devcontainer/post-create.sh",
     "customizations": {
         "vscode": {
-            "extensions": [
-                "rust-lang.rust-analyzer",
-                "tamasfe.even-better-toml",
-                "bradlc.vscode-tailwindcss"
-            ],
+            "extensions": ["rust-lang.rust-analyzer", "tamasfe.even-better-toml", "bradlc.vscode-tailwindcss"],
             "settings": {
                 "rust-analyzer.check.command": "clippy"
             }
