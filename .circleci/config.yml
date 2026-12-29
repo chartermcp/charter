@@ -1,12 +1,16 @@
-# CircleCI CI and release jobs.
-# GitHub Actions CI stays disabled. The Release workflow only triggers this pipeline.
+# CircleCI CI and release jobs. GitHub Actions stays disabled.
+#
+# CI runs on pull requests and pushes to develop.
+# A vX.Y.Z tag push starts the release workflow. Jobs check out that tag.
+# Retry a release from CircleCI with pipeline parameter release_tag=vX.Y.Z
+# on develop so config comes from the default branch.
+#
+# CircleCI project trigger: "PR opened or pushed to, default branch and tag pushes".
 #
 # Release jobs need:
 #   GITHUB_TOKEN — contents:write and packages:write
 #   HOMEBREW_TAP_GITHUB_TOKEN — contents:write on chartermcp/homebrew-charter
 #   CIRCLE_TOKEN — CircleCI API token that can read this project's pipelines
-# The GitHub Release workflow starts this pipeline with release_tag=vX.Y.Z.
-# Config is read from the default branch; jobs check out that tag.
 
 version: 2.1
 
@@ -106,7 +110,7 @@ commands:
                     set -euo pipefail
                     tag="${RELEASE_TAG:-${CIRCLE_TAG:-}}"
                     if [ -z "$tag" ]; then
-                        echo "No release tag. Set pipeline parameter release_tag." >&2
+                        echo "No release tag. Push a vX.Y.Z tag or set pipeline parameter release_tag." >&2
                         exit 1
                     fi
                     git fetch --force --tags origin
@@ -1110,45 +1114,70 @@ workflows:
                 - equal: ["", << pipeline.git.tag >>]
                 - equal: ["", << pipeline.parameters.release_tag >>]
         jobs:
-            - rust
-            - msrv
-            - frontend
-            - console_e2e
+            - rust:
+                filters:
+                    tags:
+                        ignore: /.*/
+            - msrv:
+                filters:
+                    tags:
+                        ignore: /.*/
+            - frontend:
+                filters:
+                    tags:
+                        ignore: /.*/
+            - console_e2e:
+                filters:
+                    tags:
+                        ignore: /.*/
 
     release:
         when:
-            matches:
-                pattern: "^v[0-9].*"
-                value: << pipeline.parameters.release_tag >>
+            or:
+                - matches:
+                    pattern: "^v[0-9].*"
+                    value: << pipeline.git.tag >>
+                - matches:
+                    pattern: "^v[0-9].*"
+                    value: << pipeline.parameters.release_tag >>
         jobs:
-            - guard
+            - guard:
+                filters: &release-filters pipeline.git.branch or (pipeline.git.tag matches /^v[0-9].*/)
             - release_frontend:
                 requires:
                     - guard
+                filters: *release-filters
             - binaries_linux_amd64:
                 requires:
                     - guard
                     - release_frontend
+                filters: *release-filters
             - binaries_linux_arm64:
                 requires:
                     - guard
                     - release_frontend
+                filters: *release-filters
             - binaries_darwin_arm64:
                 requires:
                     - guard
                     - release_frontend
+                filters: *release-filters
             - hold_release:
                 type: approval
                 requires:
                     - binaries_linux_amd64
                     - binaries_linux_arm64
                     - binaries_darwin_arm64
+                filters: *release-filters
             - attach_release:
                 requires:
                     - hold_release
+                filters: *release-filters
             - publish_image:
                 requires:
                     - attach_release
+                filters: *release-filters
             - homebrew:
                 requires:
                     - attach_release
+                filters: *release-filters

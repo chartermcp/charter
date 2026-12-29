@@ -10,7 +10,7 @@ Before 1.0.0 there is no compatibility promise between releases.
 
 ### Changed
 
-- CI runs on CircleCI. Publishing a GitHub Release starts the CircleCI release pipeline. That pipeline builds the Linux and Apple silicon binaries, attaches them to the release, publishes `ghcr.io/chartermcp/charter`, and updates the Homebrew cask.
+- CI runs on CircleCI for pull requests and pushes to `develop`. Pushing a `vX.Y.Z` tag starts the CircleCI release pipeline. That pipeline builds the Linux and Apple silicon binaries, attaches them to the GitHub Release, publishes `ghcr.io/chartermcp/charter`, and updates the Homebrew cask.
 
 ## [1.0.0-rc.1] - 2026-12-28
 

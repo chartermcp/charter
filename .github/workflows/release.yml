@@ -1,90 +1,15 @@
-# Starts the CircleCI release pipeline when a GitHub Release is published.
-#
-# Publishing a `vX.Y.Z` release in the GitHub UI (including alpha/beta/rc) starts
-# CircleCI. CircleCI builds the binaries, attaches them to that release, publishes
-# the GHCR image, and updates the Homebrew cask.
-#
-# Create the release in the GitHub UI and click Publish release. Drafts do not
-# start this workflow. Immutable releases must stay off: GitHub locks assets at
-# publish time, and CircleCI attaches the binaries after that publish.
-#
-# Re-run with workflow_dispatch and the tag if a publish needs another pass.
-# Pipeline config is read from the default branch so a retry can publish a tag
-# that predates this workflow.
-#
-# Required:
-#   CCI_TOKEN — CircleCI personal API token that can trigger this project
-# Optional:
-#   CIRCLECI_PROJECT_SLUG — defaults to gh/chartermcp/charter. GitHub App
-#   projects use circleci/<org-id>/<project-id>.
-#
-# Enable this workflow in GitHub Actions. Leave the CI workflow disabled.
-
+# Disabled: releases run on CircleCI when a vX.Y.Z tag is pushed.
+# This workflow is kept so GitHub does not run a leftover Release job.
 name: Release
 
 on:
-    release:
-        types: [published]
     workflow_dispatch:
-        inputs:
-            tag:
-                description: Release tag to publish, for example v1.0.0-rc.1
-                required: true
-                type: string
 
 permissions: {}
 
-concurrency:
-    group: release-${{ github.event.release.tag_name || inputs.tag }}
-    cancel-in-progress: false
-
 jobs:
-    trigger:
-        name: Trigger CircleCI
+    disabled:
+        if: false
         runs-on: ubuntu-24.04
-        timeout-minutes: 10
         steps:
-            - name: Trigger CircleCI release pipeline
-              env:
-                  CCI_TOKEN: ${{ secrets.CCI_TOKEN }}
-                  TAG: ${{ github.event.release.tag_name || inputs.tag }}
-                  PROJECT_SLUG: ${{ vars.CIRCLECI_PROJECT_SLUG }}
-                  DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
-              run: |
-                  set -euo pipefail
-                  if [ -z "${CCI_TOKEN:-}" ]; then
-                      echo "CCI_TOKEN is required to trigger the CircleCI release pipeline." >&2
-                      exit 1
-                  fi
-                  case "$TAG" in
-                      v[0-9]*) ;;
-                      *)
-                          echo "Tag $TAG is missing the v prefix. Release tags are vX.Y.Z." >&2
-                          exit 1
-                          ;;
-                  esac
-
-                  slug="${PROJECT_SLUG:-gh/${GITHUB_REPOSITORY}}"
-                  export SLUG="$slug"
-                  encoded=$(python3 -c 'import os, urllib.parse; print(urllib.parse.quote(os.environ["SLUG"], safe=""))')
-                  body=$(python3 -c 'import json, os; print(json.dumps({
-                      "config": {"branch": os.environ["DEFAULT_BRANCH"]},
-                      "checkout": {"tag": os.environ["TAG"]},
-                      "parameters": {"release_tag": os.environ["TAG"]},
-                  }))')
-
-                  echo "Triggering CircleCI project $slug for $TAG with config from $DEFAULT_BRANCH."
-                  response=$(mktemp)
-                  status=$(curl -sS -o "$response" -w '%{http_code}' \
-                      -X POST "https://circleci.com/api/v2/project/${encoded}/pipeline/run" \
-                      -H "Circle-Token: ${CCI_TOKEN}" \
-                      -H "Content-Type: application/json" \
-                      -H "Accept: application/json" \
-                      -d "$body")
-                  cat "$response"
-                  echo
-                  if [ "$status" != "201" ]; then
-                      echo "CircleCI returned HTTP $status for project slug $slug." >&2
-                      echo "Set the CIRCLECI_PROJECT_SLUG repository variable if this project uses a GitHub App slug." >&2
-                      exit 1
-                  fi
+            - run: echo "Releases run on CircleCI."
