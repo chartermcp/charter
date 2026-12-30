@@ -7,7 +7,7 @@
 ## Install the binary
 
 ```sh
-curl -fsSL https://chartermcp.com/install.sh | sh
+curl -fsSL https://chartermcp.com/install | sh
 charter --version
 ```
 
