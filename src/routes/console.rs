@@ -76,6 +76,7 @@ pub fn routes(route: &mut Router) {
 
             // Assistant
             route.get("/console/assistant", assistant::index);
+            route.get("/console/assistant/metrics", assistant::metrics::index);
             route.post("/console/assistant/messages", assistant::messages::store);
             route.delete(
                 "/console/assistant/conversations/{id}",

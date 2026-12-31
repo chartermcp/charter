@@ -3,6 +3,7 @@
 pub mod conversations;
 pub mod keys;
 pub mod messages;
+pub mod metrics;
 pub mod settings;
 pub mod stopped_runs;
 pub mod system_keys;

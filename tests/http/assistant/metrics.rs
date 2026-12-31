@@ -8,10 +8,10 @@ use laravel::db;
 use laravel::str::Uuid;
 use laravel::stream::StreamExt;
 use laravel::testing::prelude::*;
-use laravel::time::Timestamp;
+use laravel::time::{Timestamp, ToSpan};
 use serde_json::Value;
 
-use super::{admin, key};
+use super::{admin, app_with, key};
 
 async fn ask(app: &Application, user: &User, body: Value) -> (String, Uuid) {
     let response = app.post("/console/assistant/messages").acting_as(user).json(body).await;
@@ -391,6 +391,257 @@ async fn a_summary_combines_and_breaks_down_every_run(_app: Application) -> lara
     .await?;
     assert_eq!(claude.metrics.totals.runs, 1);
     assert!(claude.metrics.tools.is_empty());
+
+    assert_eq!(
+        runs(Filters {
+            terminal_only: true,
+            ..Filters::default()
+        })
+        .await?,
+        1
+    );
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_windowed_summary_fills_empty_days_and_lists_conversations(_app: Application) -> laravel::Result<()> {
+    let ada = laravel::str::uuid7();
+    AssistantRun::factory()
+        .state(move |run, _| {
+            run.conversation_id(Some("listed".to_string()))
+                .user_id(Some(ada))
+                .created_at(at("2026-12-01T10:00:00Z"))
+        })
+        .create()
+        .await?;
+    let orphan = AssistantRun::factory()
+        .state(|run, _| {
+            run.conversation_id(None::<String>)
+                .created_at(at("2026-12-03T10:00:00Z"))
+        })
+        .create()
+        .await?;
+
+    let filters = Filters {
+        since: Some(at("2026-12-01T00:00:00Z")),
+        until: Some(at("2026-12-03T23:59:59Z")),
+        ..Filters::default()
+    };
+    let summary = assistant_metrics::summary(&filters).await?;
+    assert_eq!(
+        summary.days.iter().map(|usage| usage.day.as_str()).collect::<Vec<_>>(),
+        ["2026-12-01", "2026-12-02", "2026-12-03"]
+    );
+    assert_eq!(summary.days[1].totals.runs, 0);
+
+    let (rows, total) = assistant_metrics::conversations(&filters).await?;
+    assert_eq!(total, 2);
+    assert_eq!(rows[0].id, orphan.id.to_string());
+    assert_eq!(rows[1].id, "listed");
+
+    let found = assistant_metrics::for_conversation(&orphan.id.to_string())
+        .await?
+        .expect("a run without a conversation is its own conversation");
+    assert_eq!(found.metrics.totals.runs, 1);
+
+    let options = assistant_metrics::filter_options(&filters).await?;
+    assert_eq!(options.providers, ["openai"]);
+    assert!(options.has_terminal);
+    assert_eq!(options.user_ids, [ada]);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn guests_and_members_cannot_open_assistant_metrics(app: Application) -> laravel::Result<()> {
+    let member = User::factory().create().await?;
+
+    app.get("/console/assistant/metrics").await.assert_redirect();
+    app.get("/console/assistant/metrics")
+        .acting_as(&member)
+        .await
+        .assert_status(403);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn admins_see_the_default_seven_day_metrics_page(app: Application) -> laravel::Result<()> {
+    let user = admin().await?;
+    AssistantRun::factory()
+        .state(move |run, _| run.user_id(Some(user.id)))
+        .create()
+        .await?;
+
+    app.get("/console/assistant/metrics")
+        .acting_as(&user)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .component("console/assistant/Metrics")
+        .equals("window", "7d")
+        .equals("filters.provider", "")
+        .equals("filters.model", "")
+        .equals("filters.user", "")
+        .equals("summary.totals.runs", 1)
+        .equals("conversationTotal", 1)
+        .equals("todayRuns", 1)
+        .equals("chatUrl", "/console/assistant")
+        .equals("metricsUrl", "/console/assistant/metrics")
+        .has_count("summary.days", 7)
+        .has("people")
+        .has("conversations")
+        .equals("selectedConversation", serde_json::Value::Null)
+        .equals("assistantEnabled", true);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn metrics_filters_change_the_totals(app: Application) -> laravel::Result<()> {
+    let ada = admin().await?;
+    let grace = admin().await?;
+    AssistantRun::factory()
+        .state(move |run, _| {
+            run.user_id(Some(ada.id))
+                .provider("openai")
+                .model(Some("gpt-test".to_string()))
+        })
+        .create()
+        .await?;
+    AssistantRun::factory()
+        .state(move |run, _| {
+            run.user_id(Some(grace.id))
+                .provider("anthropic")
+                .model(Some("claude-test".to_string()))
+        })
+        .create()
+        .await?;
+    AssistantRun::factory()
+        .state(|run, _| run.user_id(None::<Uuid>).provider("openai"))
+        .create()
+        .await?;
+    AssistantRun::factory()
+        .state(move |run, _| {
+            run.user_id(Some(ada.id))
+                .created_at(laravel::now().minus(10.days()).timestamp())
+        })
+        .create()
+        .await?;
+
+    async fn totals(app: &Application, user: &User, query: &str) -> laravel::Result<i64> {
+        Ok(app
+            .get(format!("/console/assistant/metrics{query}"))
+            .acting_as(user)
+            .await
+            .assert_ok()
+            .assert_inertia()
+            .page()
+            .props["summary"]["totals"]["runs"]
+            .as_i64()
+            .unwrap_or_default())
+    }
+
+    assert_eq!(totals(&app, &ada, "").await?, 3);
+    assert_eq!(totals(&app, &ada, "?window=30d").await?, 4);
+    assert_eq!(totals(&app, &ada, "?provider=anthropic").await?, 1);
+    assert_eq!(totals(&app, &ada, "?model=claude-test").await?, 1);
+    assert_eq!(totals(&app, &ada, &format!("?user={}", ada.id)).await?, 1);
+    assert_eq!(totals(&app, &ada, "?user=terminal").await?, 1);
+
+    let terminal = app
+        .get("/console/assistant/metrics?user=terminal")
+        .acting_as(&ada)
+        .await
+        .assert_inertia();
+    assert_eq!(terminal.page().props["filters"]["user"], json!("terminal"));
+    assert_eq!(terminal.page().props["people"][0]["name"], json!("Terminal"));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn the_conversation_drawer_outlives_a_deleted_chat(app: Application) -> laravel::Result<()> {
+    let user = admin().await?;
+    let _fake = AssistantAgent::fake()
+        .script([Reply::call("list_resources", json!({})), Reply::text("Hidden answer")])
+        .reply("Other");
+
+    let (conversation, _) = ask(&app, &user, json!({ "message": "Hidden question" })).await;
+    ask(&app, &user, json!({ "message": "Elsewhere" })).await;
+
+    app.delete(format!("/console/assistant/conversations/{conversation}"))
+        .acting_as(&user)
+        .await
+        .assert_redirect_to("/console/assistant");
+
+    let page = app
+        .get(format!("/console/assistant/metrics?conversation={conversation}"))
+        .acting_as(&user)
+        .await
+        .assert_ok()
+        .assert_inertia();
+    let props = &page.page().props;
+    assert_eq!(props["selectedConversation"]["id"], json!(conversation));
+    assert_eq!(props["selectedConversation"]["userName"], json!(user.name));
+    assert_eq!(props["selectedConversation"]["totals"]["runs"], json!(1));
+    assert_eq!(props["selectedConversation"]["runs"][0]["status"], json!("completed"));
+    assert_eq!(
+        props["selectedConversation"]["toolMix"][0]["tool"],
+        json!("list_resources")
+    );
+    assert!(props["selectedConversation"].get("title").is_none());
+    assert!(props["selectedConversation"]["runs"][0].get("prompt").is_none());
+
+    let encoded = serde_json::to_string(props)?;
+    for secret in ["Hidden question", "Hidden answer", "list_resources\":{"] {
+        assert!(!encoded.contains(secret), "{secret} leaked into metrics props");
+    }
+
+    app.get("/console/assistant/metrics?conversation=missing")
+        .acting_as(&user)
+        .await
+        .assert_status(404);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn metrics_stay_readable_when_assistant_is_off(app: Application) -> laravel::Result<()> {
+    let user = admin().await?;
+    AssistantRun::factory().create().await?;
+    app::models::AiSetting::set_enabled(false).await?;
+
+    app.get("/console/assistant/metrics")
+        .acting_as(&user)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .component("console/assistant/Metrics")
+        .equals("assistantEnabled", false)
+        .equals("summary.totals.runs", 1);
+
+    Ok(())
+}
+
+fn disabled_app() -> Application {
+    app_with(&[("CHARTER_DISABLE_AI", "true")])
+}
+
+#[laravel::test(app = disabled_app)]
+async fn metrics_stay_readable_when_assistant_is_disabled_by_env(app: Application) -> laravel::Result<()> {
+    let user = admin().await?;
+    AssistantRun::factory().create().await?;
+
+    app.get("/console/assistant/metrics")
+        .acting_as(&user)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .component("console/assistant/Metrics")
+        .equals("assistantEnabled", false)
+        .equals("summary.totals.runs", 1);
 
     Ok(())
 }

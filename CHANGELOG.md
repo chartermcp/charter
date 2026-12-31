@@ -12,6 +12,7 @@ Before 1.0.0 there is no compatibility promise between releases.
 
 - `charter version` prints the Charter version and checks GitHub Releases for a newer one. If that check fails, the command still prints the local version.
 - Added usage metrics for every Assistant run in the console and the terminal. Each run records its provider, model, outcome, model and tool calls, tokens, text lengths, and timing. Charter stores these metrics in the database and exports them on `assistant.run` and `assistant.tool` spans. The metrics leave out prompts, answers, and tool data.
+- The console has an Assistant metrics page at `/console/assistant/metrics`. It shows run counts, outcomes, tokens, and timings for console and terminal questions, including conversations that were deleted. The metrics still leave out prompts, answers, and tool data.
 - `charter serve` starts a queue worker for webhook deliveries unless `QUEUE_CONNECTION` is `sync` or `discard`. The worker restarts if it exits. Serve stops it when the server shuts down.
 - Serve and the scheduler prune finished webhook deliveries, expired or revoked tokens, and failed jobs older than `CHARTER_PRUNE_AFTER_DAYS` (default 30). Set the variable to `0` to keep them.
 - The console tokens page paginates results and adds search plus Active, Revoked, and All tabs.

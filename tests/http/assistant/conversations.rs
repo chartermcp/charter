@@ -123,6 +123,11 @@ async fn only_operators_reach_the_assistant_routes(app: Application) -> laravel:
 
     app.get("/console/assistant").await.assert_redirect();
     app.get("/console/assistant").acting_as(&user).await.assert_status(403);
+    app.get("/console/assistant/metrics").await.assert_redirect();
+    app.get("/console/assistant/metrics")
+        .acting_as(&user)
+        .await
+        .assert_status(403);
 
     for path in [
         "messages",

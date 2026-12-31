@@ -2,7 +2,7 @@ Assistant is a read-only chat. It answers questions about resources, fields, and
 
 ## Console
 
-Open `/console/assistant`. Settings are at `/console/assistant/settings`. Both routes need a signed-in user with `CHARTER_ADMIN_ROLE` (default `admin`). Other signed-in users go to `/account`.
+Open `/console/assistant`. Settings are at `/console/assistant/settings`. Metrics are at `/console/assistant/metrics`. These routes need a signed-in user with `CHARTER_ADMIN_ROLE` (default `admin`). Other signed-in users go to `/account`.
 
 `CHARTER_DISABLE_CONSOLE=true` hides the console. `charter assistant` keeps working in that case.
 
@@ -117,6 +117,8 @@ Open a saved conversation and the picker shows the key or provider from the last
 ## Telemetry
 
 Charter records metrics for every question you ask in the console or in `charter assistant`. It stores them in the `_assistant_runs` and `_assistant_tool_calls` tables and keeps them after you delete the conversation.
+
+Open `/console/assistant/metrics` to review those totals. The page covers console and terminal runs, including conversations that were deleted.
 
 Metrics hold IDs, counts, timings, and fixed categories. Charter leaves out prompts, answers, conversation titles, tool arguments and results, error text, and key names.
 

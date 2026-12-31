@@ -3,6 +3,7 @@ use laravel::model::create;
 
 use crate::models::{Role, User};
 
+mod assistant_metrics;
 mod bindings;
 mod fields;
 mod ledger;
@@ -14,6 +15,7 @@ mod samples;
 mod tokens;
 mod users;
 
+pub use assistant_metrics::assistant_metrics;
 pub use fields::fields;
 pub use ledger::ledger;
 pub use permissions::permissions;
@@ -41,6 +43,7 @@ pub async fn database() -> laravel::Result<()> {
     records().await?;
     tokens().await?;
     ledger().await?;
+    assistant_metrics().await?;
 
     let role = Role::find_live_by_name("user")
         .await?
