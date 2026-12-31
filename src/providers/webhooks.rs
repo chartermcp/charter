@@ -14,6 +14,11 @@ impl ServiceProvider for WebhookServiceProvider {
     }
 
     async fn boot(&self, _app: &Container) -> laravel::Result<()> {
+        // `version` has to stay quiet when Postgres is down...
+        if super::is_invoked_as(&["version"]) {
+            return Ok(());
+        }
+
         crate::support::webhooks::warm_enabled().await;
         crate::support::webhooks::warn_missing_env_on_boot().await;
         crate::support::webhooks::start_serve_worker();

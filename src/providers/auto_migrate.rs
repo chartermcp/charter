@@ -59,13 +59,7 @@ fn skips_auto_migrate() -> bool {
 }
 
 fn skips_auto_migrate_for(args: impl IntoIterator<Item = impl AsRef<std::ffi::OsStr>>) -> bool {
-    args.into_iter()
-        .skip(1)
-        .find(|arg| !arg.as_ref().to_string_lossy().starts_with('-'))
-        .is_some_and(|arg| {
-            let command = arg.as_ref();
-            command == "new" || command == "version"
-        })
+    super::is_invoked_as_for(args, &["new", "version"])
 }
 
 async fn run(app: &Container) -> laravel::Result<()> {

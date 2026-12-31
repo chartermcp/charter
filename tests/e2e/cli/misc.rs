@@ -94,3 +94,32 @@ fn version_command_prints_the_charter_version_without_postgres() {
     assert!(!stdout.contains("db.connect_failed"), "stdout:\n{stdout}");
     assert!(!stderr.contains("db.connect_failed"), "stderr:\n{stderr}");
 }
+
+#[test]
+fn version_command_prints_no_logs_when_postgres_is_unreachable() {
+    // Arrange
+    let workdir = TempDir::new().expect("temp workdir");
+    let version = env!("CARGO_PKG_VERSION");
+
+    // Act
+    let output = Command::new(env!("CARGO_BIN_EXE_charter"))
+        .current_dir(workdir.path())
+        .args(["version", "--json"])
+        .env_clear()
+        .env("DATABASE_URL", "postgres://charter@127.0.0.1:1/charter")
+        .env("HTTPS_PROXY", "http://127.0.0.1:1")
+        .output()
+        .expect("spawn charter");
+
+    // Assert
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        output.status.success(),
+        "charter version exited {:?}: stdout:\n{stdout}\nstderr:\n{stderr}",
+        output.status.code()
+    );
+    let body: serde_json::Value = serde_json::from_slice(&output.stdout).expect("version JSON");
+    assert_eq!(body["version"], version);
+    assert!(stderr.is_empty(), "stderr:\n{stderr}");
+}
