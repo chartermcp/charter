@@ -8,6 +8,10 @@ Before 1.0.0 there is no compatibility promise between releases.
 
 ## [Unreleased]
 
+### Added
+
+- Added usage metrics for every Assistant run in the console and the terminal. Each run records its provider, model, outcome, model and tool calls, tokens, text lengths, and timing. Charter stores these metrics in the database and exports them on `assistant.run` and `assistant.tool` spans. They leave out prompts, answers, and tool data.
+
 ### Changed
 
 - The published container image now carries GHCR labels for the source repository, description, and license. Multi-arch indexes include the same metadata so the package page can show it.

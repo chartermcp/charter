@@ -1,5 +1,6 @@
 mod conversations;
 mod keys;
+mod metrics;
 mod provider;
 mod resolution;
 mod stopped_runs;

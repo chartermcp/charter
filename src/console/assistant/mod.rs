@@ -11,6 +11,7 @@ use laravel::str::Uuid;
 
 use self::run::{Interrupt, Outcome};
 use crate::ai::conversations::{self, ConversationDetail, RememberedSelection};
+use crate::ai::metrics::Recorder;
 use crate::ai::providers::{self, Credential, Selection};
 use crate::ai::trail::{RunStatus, Speaker, Step};
 use crate::ai::{AssistantAgent, Identity};
@@ -85,7 +86,7 @@ async fn chat(console: &mut Console, conversation: Option<String>, json: bool) -
             command if command.starts_with('/') => {
                 console.warn("Unknown command. Type /help to see them all.");
             }
-            question => session.ask(console, question).await?,
+            question => Box::pin(session.ask(console, question)).await?,
         }
     }
 }
@@ -247,34 +248,51 @@ impl Session {
         let run_id = laravel::str::uuid7();
         let meta = resolved.run_metadata(run_id);
 
-        let stream = AssistantAgent::new(&self.identity, resolved.target())
+        let pending = AssistantAgent::new(&self.identity, resolved.target())
             .await?
             .for_user(&self.identity)
             .conversation(self.conversation_id.clone())
             .meta(meta)
-            .prompt(question)
-            .stream();
+            .prompt(question);
+        let (recorder, stream) = Recorder::start(
+            run_id,
+            &self.identity,
+            self.conversation_id.as_deref(),
+            &resolved.provider,
+            question,
+            pending,
+        )
+        .await;
 
-        let finished = run::follow(console, stream, &resolved.provider, &mut self.interrupt).await?;
+        let finished = run::follow(console, stream, &resolved.provider, &recorder, &mut self.interrupt).await?;
         self.steps = finished.steps;
 
         let stopped = matches!(finished.outcome, Outcome::Stopped);
 
+        match &finished.outcome {
+            Outcome::Answered { conversation_id, .. } => self.conversation_id.clone_from(conversation_id),
+            // An unfinished run never reports the conversation it created, so look it up to keep
+            // follow-ups in the same one.
+            Outcome::Stopped | Outcome::Failed if self.conversation_id.is_none() => {
+                self.conversation_id = conversations::created_by_run(&self.identity, run_id).await?;
+            }
+            Outcome::Stopped | Outcome::Failed => {}
+        }
+
+        if let Some(id) = &self.conversation_id {
+            recorder.in_conversation(id);
+        }
+        recorder.finish().await;
+
         match finished.outcome {
-            Outcome::Answered { text, conversation_id } => {
-                self.conversation_id = conversation_id;
+            Outcome::Answered { text, .. } => {
                 if text.trim().is_empty() {
                     console.warn("Assistant stopped without an answer. Ask again, or narrow the question.");
                 } else {
                     render::answer(console, &text);
                 }
             }
-            // An unfinished run never reports the conversation it created, so look it up to keep
-            // follow-ups in the same one.
             Outcome::Stopped | Outcome::Failed => {
-                if self.conversation_id.is_none() {
-                    self.conversation_id = conversations::created_by_run(&self.identity, run_id).await?;
-                }
                 if stopped && let Some(id) = &self.conversation_id {
                     conversations::stop_run(&self.identity, id, run_id).await?;
                 }

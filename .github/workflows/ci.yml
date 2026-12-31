@@ -13,28 +13,13 @@ concurrency:
     cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-    rust:
-        name: Rust checks
+    lint:
+        name: Rust lint
         runs-on: ubuntu-latest
-        services:
-            postgres:
-                image: postgres:18-alpine
-                env:
-                    POSTGRES_PASSWORD: password
-                    POSTGRES_DB: laravel
-                ports:
-                    - 5432:5432
-                options: >-
-                    --health-cmd "pg_isready -U postgres"
-                    --health-interval 5s
-                    --health-timeout 5s
-                    --health-retries 10
         env:
             CARGO_TERM_COLOR: always
             CARGO_INCREMENTAL: 0
-            # Override .cargo/config.toml's shared local build-dir for rust-cache...
             CARGO_BUILD_BUILD_DIR: '{workspace-root}/target'
-            DATABASE_URL: postgres://postgres:password@127.0.0.1:5432/laravel
         steps:
             - uses: actions/checkout@v7
 
@@ -54,10 +39,82 @@ jobs:
                   CARGO_BUILD_WARNINGS: deny
               run: cargo clippy --all-targets
 
-            # Includes the black-box suite at tests/e2e (`cargo test --test e2e`).
+    rust:
+        name: Rust checks
+        runs-on: ubuntu-latest
+        services: &postgres
+            postgres:
+                image: postgres:18-alpine
+                env:
+                    POSTGRES_PASSWORD: password
+                    POSTGRES_DB: laravel
+                ports:
+                    - 5432:5432
+                options: >-
+                    --health-cmd "pg_isready -U postgres"
+                    --health-interval 5s
+                    --health-timeout 5s
+                    --health-retries 10
+        env: &rust-test-env
+            CARGO_TERM_COLOR: always
+            CARGO_INCREMENTAL: 0
+            # Override .cargo/config.toml's shared local build-dir for rust-cache...
+            CARGO_BUILD_BUILD_DIR: '{workspace-root}/target'
+            DATABASE_URL: postgres://postgres:password@127.0.0.1:5432/laravel
+        steps:
+            - uses: actions/checkout@v7
+
+            - uses: dtolnay/rust-toolchain@1.101.0
+
+            - uses: Swatinem/rust-cache@v2
+              with:
+                  shared-key: rust
+                  cache-on-failure: true
+
+            # Everything `cargo test` runs except tests/e2e, which has its own job.
+            - name: Test
+              shell: bash
+              run: |
+                  metadata=$(cargo metadata --no-deps --format-version 1)
+                  selection=$(jq -r '
+                      .packages[].targets[]
+                      | select(.test)
+                      | .kind[0] as $kind
+                      | if $kind == "test" and .name == "e2e" then empty
+                        elif $kind | IN("lib", "rlib", "dylib", "cdylib", "staticlib", "proc-macro") then "--lib"
+                        elif $kind | IN("bin", "test", "example", "bench") then "--\($kind)=\(.name)"
+                        else error("unhandled target kind: \($kind)")
+                        end
+                  ' <<<"$metadata")
+                  if [ -z "$selection" ]; then
+                      echo "cargo metadata listed no test targets" >&2
+                      exit 1
+                  fi
+                  mapfile -t targets <<<"$selection"
+                  cargo test "${targets[@]}"
+
+            - name: Doctests
+              run: cargo test --doc
+
+    rust-e2e:
+        name: Rust e2e tests
+        runs-on: ubuntu-latest
+        services: *postgres
+        env: *rust-test-env
+        steps:
+            - uses: actions/checkout@v7
+
+            - uses: dtolnay/rust-toolchain@1.101.0
+
+            # Reuses the cache saved by the rust job.
+            - uses: Swatinem/rust-cache@v2
+              with:
+                  shared-key: rust
+                  save-if: false
+
             # Each e2e test creates its own database; the postgres service user can CREATE DATABASE.
             - name: Test
-              run: cargo test
+              run: cargo test --test e2e
 
     msrv:
         name: MSRV compile

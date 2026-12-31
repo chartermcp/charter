@@ -2,8 +2,11 @@
 
 use laravel::ai::{InsufficientCredits, Overloaded, ProviderError, RateLimited};
 use laravel::http::client;
+use laravel::prelude::Enum;
+use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, Enum)]
+#[serde(rename_all = "snake_case")]
 pub enum FailureKind {
     RejectedKey,
     NoCredit,
@@ -15,6 +18,18 @@ pub enum FailureKind {
 }
 
 impl FailureKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::RejectedKey => "rejected_key",
+            Self::NoCredit => "no_credit",
+            Self::RateLimited => "rate_limited",
+            Self::Overloaded => "overloaded",
+            Self::TimedOut => "timed_out",
+            Self::Unreachable => "unreachable",
+            Self::Other => "other",
+        }
+    }
+
     pub fn message(self) -> &'static str {
         match self {
             Self::RejectedKey => "The provider rejected this key.",
