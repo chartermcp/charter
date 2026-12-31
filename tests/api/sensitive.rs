@@ -3,7 +3,7 @@ use app::actions::fields::{self, Binding, FieldInput};
 use app::jobs::ProcessResource;
 use app::models::{Field, LedgerEntry, Resource, Role, User};
 use app::support::api::authorized::{Caller, Grant};
-use app::support::authz::{Action, Claims};
+use app::support::authz::Action;
 use app::support::registry::Registry;
 use app::support::sensitive::MASK;
 use app::support::tokens;
@@ -87,7 +87,7 @@ async fn vault_with(app: &Application, api_key_sensitive: bool) -> laravel::Resu
 
     let user = User::factory().create().await?;
     user.assign_role(&role).await?;
-    let token = tokens::issue(&user, "test", 3600).await?.token;
+    let token = tokens::issue(&user, "test", Some(3600)).await?.token;
 
     Ok(Vault { resource, token })
 }
@@ -257,7 +257,7 @@ async fn reveal_still_requires_field_read_permission(app: Application) -> larave
         .await?;
     let user = User::factory().create().await?;
     user.assign_role(&role).await?;
-    let token = tokens::issue(&user, "limited", 3600).await?.token;
+    let token = tokens::issue(&user, "limited", Some(3600)).await?.token;
 
     let response = app.get(format!("/v1/vaults/{id}?reveal=true")).token(&token).await;
     response.assert_ok();
@@ -686,27 +686,105 @@ async fn grant_list_without_reveal_stays_masked(app: Application) -> laravel::Re
     let snapshot = laravel::resolve::<Registry>().await?.snapshot().await?;
     let resource = snapshot.resource("vaults").expect("vaults");
     let user = User::query().first_or_fail().await?;
-    let mut role_ids = user
-        .live_roles()
-        .await?
-        .into_iter()
-        .map(|role| role.id)
-        .collect::<Vec<_>>();
-    role_ids.sort_unstable();
-    let grant = Grant::check(
-        resource,
-        Action::Read,
-        Caller {
-            role_ids,
-            claims: Claims {
-                id: Some(user.id.to_string()),
-            },
-        },
-        false,
-    )
-    .expect("grant");
+    let grant = Grant::check(resource, Action::Read, Caller::for_user(&user).await?, false).expect("grant");
     let access = grant.list(None).expect("list");
     assert!(!access.reveal);
+
+    Ok(())
+}
+
+async fn set_sensitive(name: &str, sensitive: bool) -> laravel::Result<Field> {
+    let field = Field::find_live_by_name_or_fail(name).await?;
+    fields::update(
+        field.id,
+        FieldInput {
+            name: field.name,
+            content_type: field.content_type,
+            sensitive,
+            ..FieldInput::default()
+        },
+    )
+    .await
+}
+
+async fn seed_vaults(count: i32) -> laravel::Result<()> {
+    db::query!(
+        "INSERT INTO vaults (id, data, created_at, updated_at, deleted_at) \
+         SELECT ('00000000-0000-0000-0000-' || lpad(n::text, 12, '0'))::uuid, \
+         jsonb_build_object('title', 'row ' || n, 'api_key', 'key ' || n), now(), now(), \
+         CASE WHEN n % 2 = 0 THEN now() END \
+         FROM generate_series(1, {count}::int) AS n"
+    )
+    .statement()
+    .await?;
+
+    Ok(())
+}
+
+async fn count_vaults_with_plaintext() -> laravel::Result<i64> {
+    let row = db::query!("SELECT count(*) AS total FROM vaults WHERE data->>'api_key' LIKE 'key %'")
+        .select_one()
+        .await?
+        .expect("count row");
+    row.try_get("total")
+}
+
+#[laravel::test]
+async fn flipping_sensitive_rewrites_every_batch_including_deleted_rows(app: Application) -> laravel::Result<()> {
+    vault(&app).await?;
+    seed_vaults(1_200).await?;
+    db::query!(
+        "INSERT INTO vaults (id, data) VALUES \
+         ('10000000-0000-0000-0000-000000000000', jsonb_build_object('title', 'empty', 'api_key', NULL)), \
+         ('20000000-0000-0000-0000-000000000000', jsonb_build_object('title', 'missing'))"
+    )
+    .statement()
+    .await?;
+
+    set_sensitive("api_key", true).await?;
+    assert_eq!(count_vaults_with_plaintext().await?, 0);
+    assert_eq!(
+        stored_data("00000000-0000-0000-0000-000000001200").await?["title"],
+        "row 1200"
+    );
+
+    set_sensitive("api_key", false).await?;
+    assert_eq!(count_vaults_with_plaintext().await?, 1_200);
+    assert_eq!(
+        stored_data("00000000-0000-0000-0000-000000001200").await?,
+        json!({ "title": "row 1200", "api_key": "key 1200" })
+    );
+    assert_eq!(
+        stored_data("10000000-0000-0000-0000-000000000000").await?,
+        json!({ "title": "empty", "api_key": null })
+    );
+    assert_eq!(
+        stored_data("20000000-0000-0000-0000-000000000000").await?,
+        json!({ "title": "missing" })
+    );
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_failed_rewrite_rolls_back_the_flag_and_earlier_batches(app: Application) -> laravel::Result<()> {
+    vault(&app).await?;
+    seed_vaults(600).await?;
+    set_sensitive("api_key", true).await?;
+    db::query!(
+        "INSERT INTO vaults (id, data) \
+         VALUES ('ffffffff-ffff-ffff-ffff-ffffffffffff', jsonb_build_object('api_key', 'not ciphertext'))"
+    )
+    .statement()
+    .await?;
+
+    let error = set_sensitive("api_key", false)
+        .await
+        .expect_err("an undecryptable value must fail the rewrite");
+
+    assert!(error.to_string().contains("cannot decrypt"), "{error}");
+    assert!(Field::find_live_by_name_or_fail("api_key").await?.sensitive);
+    assert_eq!(count_vaults_with_plaintext().await?, 0);
 
     Ok(())
 }

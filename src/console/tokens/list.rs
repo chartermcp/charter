@@ -19,18 +19,12 @@ pub async fn list_tokens(#[arg(long)] json: bool, console: &mut Console) -> lara
 
         for token in tokens {
             let user = User::query().filter(User::id.eq(token.user_id)).first().await?;
-            let status = match (&token.revoked_at, token.is_live()) {
-                (Some(_), _) => "revoked",
-                (None, true) => "active",
-                (None, false) => "expired",
-            };
-
             rows.push([
                 token.id.to_string(),
                 token.name.clone(),
                 user.map_or_else(|| token.user_id.to_string(), |user| user.email),
                 token.expires_at.to_string(),
-                status.to_string(),
+                token.status().as_str().to_string(),
             ]);
         }
 

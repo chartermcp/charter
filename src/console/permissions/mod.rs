@@ -6,7 +6,7 @@ use laravel::console::{Choice, Console, command};
 use laravel::str::Uuid;
 
 use crate::console::{resources, roles};
-use crate::models::{Field, Permission, Resource, Role};
+use crate::models::{Permission, Resource, Role};
 use crate::support::authz::{self, Action};
 
 use crate::actions::permissions::{parse_fields_csv, parse_optional_json_array};
@@ -100,13 +100,7 @@ async fn pick_action(console: &mut Console, current: Option<Action>) -> laravel:
 ///
 /// An empty selection means none. `all` grants every field on the resource, including ones added later.
 async fn ask_fields(console: &mut Console, resource: &Resource, current: &[String]) -> laravel::Result<Vec<String>> {
-    let fields = resource
-        .fields()
-        .query()
-        .filter(Field::deleted_at.is_null())
-        .order_by(Field::name)
-        .get()
-        .await?;
+    let fields = resource.bound_fields().await?;
 
     if fields.is_empty() {
         console.info("No fields found on this resource.");
@@ -147,7 +141,7 @@ async fn pick_permission_id(console: &mut Console, prompt: &str) -> laravel::Res
 }
 
 async fn search_permissions(query: String) -> laravel::Result<Vec<Choice<Uuid>>> {
-    let mut permissions = Permission::query();
+    let mut permissions = Permission::query().filter(Permission::live());
 
     if !query.is_empty() {
         let (role_ids, resource_ids) = tokio::try_join!(

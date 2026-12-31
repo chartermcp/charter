@@ -7,7 +7,7 @@ Charter is a single binary or container image. Almost everything it needs lives 
 - A network path from Charter to Postgres on the host and port in `DATABASE_URL`
 - Enough file descriptors and memory for HTTP workers and the connection pool
 
-Charter does not need Redis, a separate queue broker, or a language runtime such as Node or PHP. Background jobs use tables in the same Postgres database. The release binary includes the HTML UI, so `/docs`, `/login`, and `/console` do not need a source checkout or a `WorkingDirectory` that contains `resources/views`.
+Charter does not need Redis, a separate queue broker, or a language runtime such as Node or PHP. Background jobs use tables in the same Postgres database. When `CACHE_STORE` is unset, token lookups use that database too. `charter serve` starts a queue worker unless `QUEUE_CONNECTION` is `sync` or `discard`. The release binary includes the HTML UI, so `/docs`, `/login`, and `/console` do not need a source checkout or a `WorkingDirectory` that contains `resources/views`.
 
 ## Database connection
 

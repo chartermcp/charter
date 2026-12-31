@@ -69,10 +69,6 @@ pub fn page(resource: &ResourceDef, rows: &[Row], query: &ListQuery, reveal: boo
     }))
 }
 
-pub fn collection(resource: &ResourceDef, rows: &[Row], query: &ListQuery, reveal: bool) -> laravel::Result<Response> {
-    Ok(respond(StatusCode::OK, &page(resource, rows, query, reveal)?))
-}
-
 /// The `/v1` collection root: enabled resources the caller may read.
 pub fn index(resources: &[&ResourceDef]) -> Response {
     let data = resources
@@ -104,10 +100,10 @@ pub fn found(resource: &ResourceDef, row: Option<&Row>, reveal: bool) -> laravel
 }
 
 /// A single record, or `404` when no row matched the id and the caller's row filters.
-pub fn record(resource: &ResourceDef, row: Option<&Row>, reveal: bool) -> laravel::Result<Response> {
-    match found(resource, row, reveal)? {
-        Some(document) => Ok(respond(StatusCode::OK, &document)),
-        None => Ok(not_found(resource)),
+pub fn record(resource: &ResourceDef, found: Option<Value>) -> Response {
+    match found {
+        Some(document) => respond(StatusCode::OK, &document),
+        None => not_found(resource),
     }
 }
 
@@ -136,16 +132,10 @@ pub fn saved_record(
 
 /// The saved record of an insert or update, `404` when the target was not visible, or `409` when
 /// a unique field already holds the value.
-pub fn saved(
-    resource: &ResourceDef,
-    attributes: &Map<String, Value>,
-    row: Option<&Row>,
-    status: StatusCode,
-    reveal: bool,
-) -> laravel::Result<Response> {
-    let document = match saved_record(resource, attributes, row, reveal)? {
+pub fn saved(resource: &ResourceDef, saved: Result<Value, ApiError>, status: StatusCode) -> Response {
+    let document = match saved {
         Ok(document) => document,
-        Err(error) => return Ok(error.into_response()),
+        Err(error) => return error.into_response(),
     };
     let mut response = respond(status, &document);
 
@@ -154,7 +144,7 @@ pub fn saved(
         response = response.with_header("location", format!("/v1/{}/{id}", resource.name));
     }
 
-    Ok(response)
+    response
 }
 
 pub fn not_found(resource: &ResourceDef) -> Response {

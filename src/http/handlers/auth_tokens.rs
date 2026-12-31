@@ -4,12 +4,11 @@ use laravel::hash;
 use laravel::prelude::*;
 use serde_json::json;
 
-use crate::config::charter::Charter;
 use crate::models::{User, normalize_email};
 use crate::support::api::{ApiError, ApiErrors};
 use crate::support::auth_gates;
 use crate::support::ledger::{self, Source};
-use crate::support::tokens;
+use crate::support::tokens::{self, Principal};
 
 #[laravel::input]
 #[validate(anyone)]
@@ -75,13 +74,7 @@ pub async fn store(request: Request) -> laravel::Result<Response> {
 
 /// Revoke the token this request authenticated with.
 pub async fn destroy(request: Request) -> laravel::Result<Response> {
-    let Some(raw) = request.bearer_token() else {
-        return Ok(ApiError::unauthenticated("send the token as `Authorization: Bearer <token>`").into_response());
-    };
-
-    let Some(principal) = tokens::authenticate(raw).await? else {
-        return Ok(ApiError::unauthenticated("token is invalid, expired or revoked").into_response());
-    };
+    let principal = Principal::of(&request)?;
 
     ledger::source(Source::Api);
     tokens::revoke(principal.token_id).await?;
@@ -90,8 +83,7 @@ pub async fn destroy(request: Request) -> laravel::Result<Response> {
 }
 
 async fn token_response(user: &User, name: &str) -> laravel::Result<Response> {
-    let ttl = laravel::config().section::<Charter>().token_ttl;
-    let issued = match tokens::issue(user, name, ttl).await {
+    let issued = match tokens::issue(user, name, None).await {
         Ok(issued) => issued,
         Err(error) => return Ok(ApiError::bad_request(error.to_string()).into_response()),
     };

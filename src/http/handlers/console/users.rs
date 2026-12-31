@@ -1,4 +1,3 @@
-use std::collections::HashMap;
 use std::str::FromStr;
 
 use laravel::inertia::{self, Page, props};
@@ -8,6 +7,7 @@ use laravel::validation::invalid;
 use serde::Serialize;
 
 use crate::actions::{roles, users};
+use crate::http::handlers::auth::form_error;
 use crate::models::{AccessToken, Role, User};
 use crate::support::{auth_gates, tokens};
 
@@ -90,30 +90,20 @@ impl FromStr for BulkAction {
 }
 
 pub async fn index() -> laravel::Result<Page> {
-    let now = laravel::now().timestamp();
-    let (all_users, all_roles, live_tokens) = tokio::try_join!(
-        User::query().order_by(User::name).get(),
-        Role::all_live(),
-        AccessToken::query()
-            .filter(AccessToken::revoked_at.is_null() & AccessToken::expires_at.gt(now))
+    let (all_users, all_roles) = tokio::try_join!(
+        User::query()
+            .with(User::eager_live_roles())
+            .with_count_where(User::access_tokens, AccessToken::active())
+            .order_by(User::name)
             .get(),
+        Role::all_live(),
     )?;
-
-    let mut token_counts: HashMap<Uuid, u64> = HashMap::new();
-    for token in live_tokens {
-        *token_counts.entry(token.user_id).or_default() += 1;
-    }
 
     let mut rows = Vec::with_capacity(all_users.len());
     for user in all_users {
-        let user_roles = user
-            .live_roles()
-            .await?
-            .into_iter()
-            .map(|role| role.name)
-            .collect::<Vec<_>>();
+        let user_roles = user.roles.iter().map(|role| role.name.clone()).collect::<Vec<_>>();
         let email_verified = user.email_verified_at.is_some();
-        let active_tokens = token_counts.get(&user.id).copied().unwrap_or(0);
+        let active_tokens = user.access_tokens.count();
         let status = if email_verified { "active" } else { "invited" };
 
         rows.push(UserRow {
@@ -153,10 +143,9 @@ pub async fn store(Valid(input): Valid<StoreUserInput>) -> laravel::Result<Redir
         selected_roles.push(Role::find_live_or_fail(role_id).await?);
     }
 
-    let created = match users::create(&input.name, &input.email, &input.password, &selected_roles).await {
-        Ok(user) => user,
-        Err(error) => invalid!(email => error.to_string()),
-    };
+    let created = users::create(&input.name, &input.email, &input.password, &selected_roles)
+        .await
+        .map_err(form_error)?;
 
     inertia::flash("toast", format!("Created user `{}`.", created.email))?;
 
@@ -164,12 +153,9 @@ pub async fn store(Valid(input): Valid<StoreUserInput>) -> laravel::Result<Redir
 }
 
 pub async fn update(Params(id): Params<Uuid>, Valid(input): Valid<UpdateUserInput>) -> laravel::Result<Redirect> {
-    let password = input
-        .password
-        .map(|value| value.trim().to_string())
-        .filter(|value| !value.is_empty());
+    let password = input.password.filter(|value| !value.is_empty());
 
-    let updated = match users::update(
+    let updated = users::update(
         id,
         users::UserChanges {
             name: Some(input.name),
@@ -179,10 +165,7 @@ pub async fn update(Params(id): Params<Uuid>, Valid(input): Valid<UpdateUserInpu
         },
     )
     .await
-    {
-        Ok(user) => user,
-        Err(error) => invalid!(email => error.to_string()),
-    };
+    .map_err(form_error)?;
 
     inertia::flash("toast", format!("Updated user `{}`.", updated.email))?;
 
@@ -233,12 +216,12 @@ pub async fn bulk(Valid(input): Valid<BulkUsersInput>) -> laravel::Result<Redire
         BulkAction::RevokeTokens => {
             let mut revoked_count = 0_usize;
             for user_id in input.user_ids {
-                let user_tokens = AccessToken::query()
-                    .filter(AccessToken::user_id.eq(user_id) & AccessToken::revoked_at.is_null())
-                    .get()
+                let token_ids = AccessToken::query()
+                    .filter(AccessToken::user_id.eq(user_id) & AccessToken::active())
+                    .pluck(AccessToken::id)
                     .await?;
-                for token in user_tokens {
-                    tokens::revoke(token.id).await?;
+                for id in token_ids {
+                    tokens::revoke(id).await?;
                     revoked_count += 1;
                 }
             }

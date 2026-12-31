@@ -155,11 +155,9 @@ impl ConfigFile {
 
     /// Snapshot of the live registry. Resources, fields and permissions are sorted so exports diff cleanly.
     pub async fn from_database() -> laravel::Result<Self> {
-        let mut fields = Field::all_live().await?;
-        fields.sort_by(|a, b| a.name.cmp(&b.name));
+        let fields = Field::all_live().await?;
 
-        let mut resources = Resource::all_live().await?;
-        resources.sort_by(|a, b| a.name.cmp(&b.name));
+        let resources = Resource::all_live().await?;
 
         let mut config = Self {
             fields: fields
@@ -180,11 +178,7 @@ impl ConfigFile {
         for resource in &resources {
             let mut bindings = Vec::new();
 
-            for bound in resource.fields().joined().get().await? {
-                if bound.deleted_at.is_some() {
-                    continue;
-                }
-
+            for bound in resource.bound_fields().await? {
                 bindings.push(BindingEntry {
                     field: bound.name.clone(),
                     required: bound.join.required,
@@ -198,10 +192,6 @@ impl ConfigFile {
                     position: bound.join.position,
                 });
             }
-
-            bindings.sort_by(|a, b| {
-                (a.position.is_none(), a.position, &a.field).cmp(&(b.position.is_none(), b.position, &b.field))
-            });
 
             config.resources.push(ResourceEntry {
                 name: resource.name.clone(),
@@ -246,8 +236,7 @@ impl ConfigFile {
             (&a.resource_name, &a.role, a.action.as_str()).cmp(&(&b.resource_name, &b.role, b.action.as_str()))
         });
 
-        let mut webhooks = Webhook::all_live().await?;
-        webhooks.sort_by(|a, b| a.name.cmp(&b.name));
+        let webhooks = Webhook::all_live().await?;
         config.webhooks = webhooks
             .into_iter()
             .map(|webhook| WebhookEntry {

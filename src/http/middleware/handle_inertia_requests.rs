@@ -67,15 +67,20 @@ impl inertia::Middleware for HandleInertiaRequests {
             email: user.email.clone(),
         });
 
-        let console = if request.path().starts_with("/console")
-            && let Some(user) = user.as_ref()
-            && user.has_role(&charter.admin_role).await?
-        {
-            let host = request.host();
-            Some(load_console_props(&charter, &host).await?)
-        } else {
-            None
-        };
+        let console_user = user.filter(|_| request.path().starts_with("/console"));
+        let host = request.host();
+        let console = inertia::lazy(async move || -> laravel::Result<Option<SharedConsole>> {
+            let Some(user) = console_user else {
+                return Ok(None);
+            };
+            let charter = auth_gates::charter();
+            let roles = user.live_roles_once().await?;
+            if !roles.iter().any(|role| role.name == charter.admin_role) {
+                return Ok(None);
+            }
+
+            load_console_props(&charter, &host).await.map(Some)
+        });
 
         Ok(props! {
             name => laravel::config().app.name.clone(),
@@ -101,17 +106,12 @@ impl inertia::Middleware for HandleInertiaRequests {
 }
 
 async fn load_console_props(charter: &crate::config::charter::Charter, host: &str) -> laravel::Result<SharedConsole> {
-    let now = laravel::now().timestamp();
-    let (mut live_resources, roles_count, users_count, tokens_count) = tokio::try_join!(
+    let (live_resources, roles_count, users_count, tokens_count) = tokio::try_join!(
         Resource::all_live(),
         Role::query().filter(Role::deleted_at.is_null()).count(),
         User::query().count(),
-        AccessToken::query()
-            .filter(AccessToken::revoked_at.is_null() & AccessToken::expires_at.gt(now))
-            .count(),
+        AccessToken::query().filter(AccessToken::active()).count(),
     )?;
-
-    live_resources.sort_by(|left, right| left.name.cmp(&right.name));
 
     let resources = live_resources
         .into_iter()
@@ -143,7 +143,7 @@ async fn load_console_props(charter: &crate::config::charter::Charter, host: &st
             tokens: tokens_count,
         },
         resources,
-        license: shared_license(license::report_for_host(host).await),
+        license: shared_license(license::cached_report_for_host(host).await),
     })
 }
 

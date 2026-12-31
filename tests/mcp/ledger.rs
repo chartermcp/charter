@@ -140,6 +140,10 @@ async fn creating_updating_and_deleting_a_record_appends_mcp_ledger_rows(app: Ap
     assert_eq!(updated_entry.len(), 1);
     assert_eq!(updated_entry[0].context["source"], "mcp");
     assert_eq!(updated_entry[0].data["attributes"]["views"], 4);
+    assert_eq!(
+        updated_entry[0].data["changes"],
+        json!({ "views": { "old": 3, "new": 4 } })
+    );
     assert_eq!(updated_entry[0].subject.as_ref().unwrap()["id"], user.id.to_string());
 
     client

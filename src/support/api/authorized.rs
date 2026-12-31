@@ -12,9 +12,10 @@ use serde_json::{Map, Value};
 use laravel::prelude::Request;
 
 use super::error::{ApiError, ApiErrors};
-use super::query::{self, ListQuery, Param};
+use super::query::{self, ListQuery, ListQueryBuilder};
 use super::sql::{self, Sql, Write};
 use super::write::{Mode, WriteFailure, Writer};
+use crate::models::User;
 use crate::support::authz::{Action, Claims, Filter, ResolvedPermission};
 use crate::support::registry::{ResourceDef, Snapshot};
 use crate::support::sensitive;
@@ -33,6 +34,24 @@ impl Caller {
             role_ids: principal.role_ids(),
             claims: principal.claims(),
         }
+    }
+
+    /// A signed-in user with the roles they hold. The roles are remembered for the rest of the
+    /// request, so this is meant for request paths that don't change them.
+    pub async fn for_user(user: &User) -> laravel::Result<Self> {
+        let mut role_ids = user
+            .live_roles_once()
+            .await?
+            .into_iter()
+            .map(|role| role.id)
+            .collect::<Vec<_>>();
+        role_ids.sort_unstable();
+        role_ids.dedup();
+
+        Ok(Self {
+            role_ids,
+            claims: Claims::for_user(user),
+        })
     }
 
     /// A request without credentials, which holds the `public` role when there is one.
@@ -88,9 +107,9 @@ impl Grant {
         Ok(self.plan(Plan::List(list), reveal))
     }
 
-    /// A list, from parameters already split into keys and values, as the MCP record tools pass them.
-    pub fn list_params(self, params: impl IntoIterator<Item = (String, Param)>) -> Result<Authorized, ApiErrors> {
-        let list = ListQuery::from_params(params, &self.resource, &self.read.fields)?;
+    /// A list, from typed arguments as the MCP and assistant tools and the console pass them.
+    pub fn list_with(self, query: ListQueryBuilder) -> Result<Authorized, ApiErrors> {
+        let list = query.build(&self.resource, &self.read.fields)?;
         let reveal = list.reveal;
 
         Ok(self.plan(Plan::List(list), reveal))

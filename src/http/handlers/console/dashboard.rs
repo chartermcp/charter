@@ -4,9 +4,11 @@ use laravel::db::{self, AssertSqlSafe, col};
 use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
 use laravel::str::Uuid;
+use laravel::task;
 use laravel::time::{Dates, Timestamp, ToSpan, Unit, ZonedDateTime};
 use serde::Serialize;
 
+use crate::http::handlers::console::resources::{COUNT_CONCURRENCY, existing_tables};
 use crate::models::{AccessToken, Field, LedgerEntry, Permission, Resource};
 use crate::support::api::openapi;
 use crate::support::auth_gates;
@@ -427,7 +429,7 @@ pub async fn index(Query(query): Query<DashboardQuery>) -> laravel::Result<Page>
         resources,
         fields,
         binding_pairs,
-        permissions,
+        has_permission,
         tokens,
         recent_entries,
         audit_in_window,
@@ -437,7 +439,7 @@ pub async fn index(Query(query): Query<DashboardQuery>) -> laravel::Result<Page>
         Resource::all_live(),
         Field::all_live(),
         fetch_binding_pairs(),
-        Permission::query().get(),
+        Permission::query().filter(Permission::live()).exists(),
         fetch_token_status(now_ts),
         LedgerEntry::query()
             .order_by(LedgerEntry::occurred_at.desc())
@@ -469,7 +471,7 @@ pub async fn index(Query(query): Query<DashboardQuery>) -> laravel::Result<Page>
         window_start,
         window.record_bucket_sql(),
     )
-    .await;
+    .await?;
     collected.sort_by(|left, right| {
         right
             .item
@@ -493,9 +495,7 @@ pub async fn index(Query(query): Query<DashboardQuery>) -> laravel::Result<Page>
     let setup = SetupProgress {
         has_resource: !resources.is_empty(),
         has_fields_attached: !fields_by_resource.is_empty(),
-        has_permission: permissions
-            .iter()
-            .any(|permission| live_resource_ids.contains(&permission.resource_id)),
+        has_permission,
         has_active_token: tokens.active > 0,
     };
 
@@ -582,13 +582,10 @@ async fn fetch_binding_pairs() -> laravel::Result<Vec<(Uuid, Uuid)>> {
 
 async fn fetch_token_status(now: Timestamp) -> laravel::Result<TokenStatus> {
     let soon = now.plus(7.days());
-    let expiring =
-        AccessToken::revoked_at.is_null() & AccessToken::expires_at.gt(now) & AccessToken::expires_at.le(soon);
+    let expiring = AccessToken::active() & AccessToken::expires_at.le(soon);
 
     let (active, expiring_soon, next_expiring) = tokio::try_join!(
-        AccessToken::query()
-            .filter(AccessToken::revoked_at.is_null() & AccessToken::expires_at.gt(now))
-            .count(),
+        AccessToken::query().filter(AccessToken::active()).count(),
         AccessToken::query().filter(expiring.clone()).count(),
         AccessToken::query()
             .filter(expiring)
@@ -610,99 +607,87 @@ async fn collect_resources(
     fields_by_resource: &HashMap<Uuid, usize>,
     window_start: Timestamp,
     bucket_sql: &'static str,
-) -> Vec<CollectedResource> {
-    let connection = match db::default_connection() {
-        Ok(connection) => connection,
-        Err(error) => {
-            tracing::warn!(%error, "Failed to acquire default DB connection for dashboard resources");
-            return resources
-                .iter()
-                .map(|resource| CollectedResource {
+) -> laravel::Result<Vec<CollectedResource>> {
+    if resources.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let tables = existing_tables().await;
+
+    task::map(resources, COUNT_CONCURRENCY, |resource| {
+        let provisioned = tables.contains(&resource.name);
+        async move {
+            if !provisioned {
+                return Ok(CollectedResource {
                     item: dashboard_resource(resource, fields_by_resource, false, 0),
                     added_in_window: 0,
                     bucket_counts: HashMap::new(),
-                })
-                .collect();
+                });
+            }
+
+            Ok(collect_resource(resource, fields_by_resource, window_start, bucket_sql).await)
+        }
+    })
+    .await
+}
+
+async fn collect_resource(
+    resource: &Resource,
+    fields_by_resource: &HashMap<Uuid, usize>,
+    window_start: Timestamp,
+    bucket_sql: &'static str,
+) -> CollectedResource {
+    let (total_result, bucket_result) = tokio::join!(
+        db::table(resource.name.as_str())
+            .filter(col("deleted_at").is_null())
+            .count(),
+        db::table(resource.name.as_str())
+            .filter(col("deleted_at").is_null() & col("created_at").ge(window_start))
+            .select((
+                db::raw!(AssertSqlSafe(bucket_sql)).alias("bucket"),
+                col("*").count().alias("total"),
+            ))
+            .group_by([db::raw!(AssertSqlSafe(bucket_sql))])
+            .get::<(String, i64)>(),
+    );
+
+    let record_count = match total_result {
+        Ok(count) => count,
+        Err(error) => {
+            tracing::warn!(
+                table = %resource.name,
+                %error,
+                "Failed to count live records for dashboard"
+            );
+            0
         }
     };
 
-    let mut items = Vec::with_capacity(resources.len());
-    for resource in resources {
-        let provisioned = match connection.schema().has_table(&resource.name).await {
-            Ok(exists) => exists,
-            Err(error) => {
-                tracing::warn!(
-                    table = %resource.name,
-                    %error,
-                    "Failed to check resource table existence for dashboard"
-                );
-                false
-            }
-        };
-
-        if !provisioned {
-            items.push(CollectedResource {
-                item: dashboard_resource(resource, fields_by_resource, false, 0),
-                added_in_window: 0,
-                bucket_counts: HashMap::new(),
-            });
-            continue;
+    let bucket_rows = match bucket_result {
+        Ok(rows) => rows,
+        Err(error) => {
+            tracing::warn!(
+                table = %resource.name,
+                %error,
+                "Failed to query bucketed record counts for dashboard"
+            );
+            Vec::new()
         }
+    };
 
-        let (total_result, bucket_result) = tokio::join!(
-            db::table(resource.name.as_str())
-                .filter(col("deleted_at").is_null())
-                .count(),
-            db::table(resource.name.as_str())
-                .filter(col("deleted_at").is_null() & col("created_at").ge(window_start))
-                .select((
-                    db::raw!(AssertSqlSafe(bucket_sql)).alias("bucket"),
-                    col("*").count().alias("total"),
-                ))
-                .group_by([db::raw!(AssertSqlSafe(bucket_sql))])
-                .get::<(String, i64)>(),
-        );
-
-        let record_count = match total_result {
-            Ok(count) => count,
-            Err(error) => {
-                tracing::warn!(
-                    table = %resource.name,
-                    %error,
-                    "Failed to count live records for dashboard"
-                );
-                0
-            }
-        };
-
-        let bucket_rows = match bucket_result {
-            Ok(rows) => rows,
-            Err(error) => {
-                tracing::warn!(
-                    table = %resource.name,
-                    %error,
-                    "Failed to query bucketed record counts for dashboard"
-                );
-                Vec::new()
-            }
-        };
-
-        let mut bucket_counts = HashMap::with_capacity(bucket_rows.len());
-        let mut added_in_window = 0u64;
-        for (bucket, raw_total) in bucket_rows {
-            let count = u64::try_from(raw_total).unwrap_or(0);
-            added_in_window = added_in_window.saturating_add(count);
-            bucket_counts.insert(bucket, count);
-        }
-
-        items.push(CollectedResource {
-            item: dashboard_resource(resource, fields_by_resource, true, record_count),
-            added_in_window,
-            bucket_counts,
-        });
+    let mut bucket_counts = HashMap::with_capacity(bucket_rows.len());
+    let mut added_in_window = 0u64;
+    for (bucket, raw_total) in bucket_rows {
+        let count = u64::try_from(raw_total).unwrap_or(0);
+        added_in_window = added_in_window.saturating_add(count);
+        bucket_counts.insert(bucket, count);
     }
 
-    items
+    CollectedResource {
+        item: dashboard_resource(resource, fields_by_resource, true, record_count),
+        added_in_window,
+        bucket_counts,
+    }
 }
 
 fn dashboard_resource(

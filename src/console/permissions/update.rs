@@ -4,7 +4,6 @@ use laravel::{
 };
 
 use crate::actions::permissions::{self, Rules};
-use crate::actions::resources::optional_description;
 use crate::models::{Permission, Resource};
 
 use super::{ask_fields, parse_optional_json_array, pick_permission_id};
@@ -22,7 +21,7 @@ pub async fn update_permission(
         let id = match id {
             Some(id) => id,
             None => {
-                if !Permission::query().exists().await? {
+                if !Permission::query().filter(Permission::live()).exists().await? {
                     console.error("No permissions found.");
                     return Ok(());
                 }
@@ -67,22 +66,19 @@ pub async fn update_permission(
             .required(false)
             .await?;
 
-        let description = optional_description(Some(description_raw))?;
+        let rules = Rules {
+            fields: field_names,
+            filters,
+            checks,
+            description: Some(description_raw),
+        };
+        let rules = permissions::validate(&resource, rules).await?;
 
         if !console.confirm("Update this permission?").default(true).await? {
             return Ok(());
         }
 
-        permissions::update(
-            permission.id,
-            Rules {
-                fields: field_names,
-                filters,
-                checks,
-                description,
-            },
-        )
-        .await?;
+        permissions::update(permission.id, rules).await?;
 
         console.success(format!("Permission {} updated successfully", permission.id));
 

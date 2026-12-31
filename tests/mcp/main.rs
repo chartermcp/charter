@@ -6,6 +6,7 @@ mod permissions;
 mod records;
 mod resources;
 mod roles;
+mod shared_actions;
 mod users;
 mod webhooks;
 
@@ -54,7 +55,7 @@ pub async fn connect() -> Client {
 
 /// Start the server for `user`, as `/mcp` would for one of their access tokens, and connect to it.
 pub async fn connect_as(user: &User) -> Client {
-    let issued = tokens::issue(user, "mcp", 3600).await.expect("token is issued");
+    let issued = tokens::issue(user, "mcp", Some(3600)).await.expect("token is issued");
     let principal = tokens::authenticate(&issued.token)
         .await
         .expect("token is checked")

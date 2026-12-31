@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 use thiserror::Error;
 
 use crate::models::{LedgerEntry, LedgerFilter, Resource, Role, User};
+use crate::support::names;
 
 /// Lookup and parse failures from ledger queries. Display text stays stable for CLI and MCP.
 #[derive(Debug, Error)]
@@ -115,22 +116,30 @@ pub struct Page {
 
 pub async fn list(condition: Condition, limit: u64, oldest: bool) -> laravel::Result<Page> {
     let total = LedgerEntry::query().filter(condition.clone()).count().await?;
+    let entries = ordered(condition, limit, oldest).await?;
 
+    Ok(Page { total, entries })
+}
+
+/// Up to `limit` of the newest matching entries, without counting them all.
+pub async fn recent(condition: Condition, limit: u64) -> laravel::Result<Vec<LedgerEntry>> {
+    ordered(condition, limit, false).await
+}
+
+async fn ordered(condition: Condition, limit: u64, oldest: bool) -> laravel::Result<Vec<LedgerEntry>> {
     let order = if oldest {
         LedgerEntry::occurred_at.asc()
     } else {
         LedgerEntry::occurred_at.desc()
     };
 
-    let entries = LedgerEntry::query()
+    LedgerEntry::query()
         .filter(condition)
         .order_by(order)
         .order_by(LedgerEntry::id.desc())
         .limit(limit)
         .get()
-        .await?;
-
-    Ok(Page { total, entries })
+        .await
 }
 
 /// Read `30m`, `2h`, `7d`, `2w`, a date (`2026-12-01`) or a timestamp. A bare date means the start of
@@ -253,13 +262,7 @@ pub async fn history(record: &Record, limit: u64) -> laravel::Result<Vec<LedgerE
         ..LedgerFilter::default()
     };
 
-    let mut entries = LedgerEntry::query()
-        .filter(filter.condition())
-        .order_by(LedgerEntry::occurred_at.desc())
-        .order_by(LedgerEntry::id.desc())
-        .limit(limit)
-        .get()
-        .await?;
+    let mut entries = recent(filter.condition(), limit).await?;
     entries.reverse();
 
     Ok(entries)
@@ -348,7 +351,7 @@ async fn role_id(name: &str) -> laravel::Result<String> {
     }
 
     let role = Role::query()
-        .filter(Role::name.eq(name.trim().to_lowercase()))
+        .filter(Role::name.eq(names::normalize_identifier(name)))
         .order_by(Role::created_at.desc())
         .first()
         .await?;
@@ -363,7 +366,7 @@ async fn resource_id(name: &str) -> laravel::Result<String> {
     }
 
     let resource = Resource::query()
-        .filter(Resource::name.eq(name.trim().to_lowercase()))
+        .filter(Resource::name.eq(names::normalize_identifier(name)))
         .order_by(Resource::created_at.desc())
         .first()
         .await?;

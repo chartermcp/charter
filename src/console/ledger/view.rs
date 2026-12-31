@@ -135,7 +135,11 @@ fn print_details(console: &mut Console, entry: &LedgerEntry) {
 }
 
 fn print_data(console: &mut Console, data: &Value) {
-    if let Some(changes) = data.get("changes").and_then(Value::as_object) {
+    if let Some(changes) = data
+        .get("changes")
+        .and_then(Value::as_object)
+        .filter(|changes| !changes.is_empty())
+    {
         console.table(
             ["Column", "Old", "New"],
             changes

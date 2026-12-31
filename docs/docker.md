@@ -38,6 +38,8 @@ services:
       APP_URL: "http://localhost:8000"
       SERVER_HOST: "0.0.0.0"
       SERVER_PORT: "8000"
+      CACHE_STORE: "database"
+      QUEUE_CONNECTION: "database"
 
 volumes:
   postgres_data:

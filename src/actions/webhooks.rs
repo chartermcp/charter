@@ -133,7 +133,7 @@ pub async fn find(reference: &str) -> laravel::Result<Webhook> {
         return Webhook::find_live_or_fail(id).await;
     }
 
-    Webhook::find_live_by_name_or_fail(reference).await
+    Webhook::find_live_by_name_or_fail(&names::normalize_identifier(reference)).await
 }
 
 pub async fn find_delivery(id: Uuid) -> laravel::Result<WebhookDelivery> {
@@ -144,11 +144,11 @@ pub async fn find_delivery(id: Uuid) -> laravel::Result<WebhookDelivery> {
 }
 
 pub async fn name_is_taken(name: &str) -> laravel::Result<bool> {
-    Ok(Webhook::query()
-        .filter(Webhook::deleted_at.is_null() & Webhook::name.eq(name))
-        .first()
-        .await?
-        .is_some())
+    let name = names::normalize_identifier(name);
+    Webhook::query()
+        .filter(Webhook::deleted_at.is_null() & Webhook::name.eq(name.as_str()))
+        .exists()
+        .await
 }
 
 pub fn validate_events(events: &[String]) -> Result<(), String> {

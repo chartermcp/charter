@@ -3,10 +3,9 @@
 use laravel::prelude::*;
 use serde_json::json;
 
-use crate::actions::users::{self, UserChanges};
+use crate::actions::users::{self, UserError};
 use crate::models::{User, normalize_email, validate_user_email, validate_user_name, validate_user_password};
 use crate::support::api::{ApiError, ApiErrors};
-use crate::support::auth_gates;
 use crate::support::ledger::{self, Source};
 use crate::support::tokens::Principal;
 
@@ -34,11 +33,8 @@ pub struct ChangePassword {
 
 /// Create a new user account when signups are enabled.
 pub async fn store(request: Request) -> laravel::Result<Response> {
-    if let Err(error) = auth_gates::require_password_mode() {
-        return Ok(error.into_response());
-    }
-    if let Err(error) = auth_gates::require_signup_enabled() {
-        return Ok(error.into_response());
+    if let Err(error) = users::ensure_signup_allowed() {
+        return Ok(refusal(error.into()));
     }
 
     if let Some(response) = reject_non_json_write(&request) {
@@ -107,20 +103,11 @@ pub async fn store(request: Request) -> laravel::Result<Response> {
     let email = email.expect("BUG: email is present after required-field checks");
     let password = password.expect("BUG: password is present after required-field checks");
 
-    if let Err(error) = User::ensure_email_available(&email, None).await {
-        return Ok(ApiError::conflict(error.to_string()).into_response());
-    }
-
-    let roles = match auth_gates::charter().resolve_default_roles().await {
-        Ok(roles) => roles,
-        Err(error) => return Ok(ApiError::bad_request(error.to_string()).into_response()),
-    };
-
     ledger::source(Source::Api);
 
-    match users::create(&name, &email, &password, &roles).await {
+    match users::register(&name, &email, &password).await {
         Ok(user) => Ok((StatusCode::CREATED, Json(user_json(&user).await?)).into_response()),
-        Err(error) => Ok(ApiError::bad_request(error.to_string()).into_response()),
+        Err(error) => Ok(refusal(error)),
     }
 }
 
@@ -132,7 +119,7 @@ pub async fn show(request: Request) -> laravel::Result<Response> {
 
 /// Update the authenticated user's name and/or email.
 pub async fn update(request: Request) -> laravel::Result<Response> {
-    let user = current_user(&request).await?;
+    let mut user = current_user(&request).await?;
 
     if let Some(response) = reject_non_json_write(&request) {
         return Ok(response);
@@ -184,32 +171,16 @@ pub async fn update(request: Request) -> laravel::Result<Response> {
     ledger::source(Source::Api);
     ledger::acting_as(&user).await?;
 
-    match users::update(
-        user.id,
-        UserChanges {
-            name,
-            email,
-            ..UserChanges::default()
-        },
-    )
-    .await
-    {
-        Ok(user) => Ok(Json(user_json(&user).await?).into_response()),
-        Err(error) => {
-            let message = error.to_string();
-            if message.contains("already taken") {
-                Ok(ApiError::conflict(message).into_response())
-            } else {
-                Ok(ApiError::bad_request(message).into_response())
-            }
-        }
+    match users::update_profile(&mut user, name, email).await {
+        Ok(()) => Ok(Json(user_json(&user).await?).into_response()),
+        Err(error) => Ok(refusal(error)),
     }
 }
 
 /// Change the authenticated user's password.
 pub async fn update_password(request: Request) -> laravel::Result<Response> {
-    if let Err(error) = auth_gates::require_password_mode() {
-        return Ok(error.into_response());
+    if let Err(error) = users::ensure_password_auth() {
+        return Ok(refusal(error.into()));
     }
 
     let mut user = current_user(&request).await?;
@@ -266,17 +237,24 @@ pub async fn update_password(request: Request) -> laravel::Result<Response> {
 
     match users::change_password(&mut user, current, password).await {
         Ok(()) => Ok(StatusCode::NO_CONTENT.into_response()),
-        Err(error) => {
-            let message = error.to_string();
-            if message.contains("incorrect") {
-                Ok(ApiError::validation("invalid", "current_password", message)
-                    .pointer("/current_password")
-                    .into_response())
-            } else {
-                Ok(ApiError::bad_request(message).into_response())
-            }
-        }
+        Err(error) => Ok(refusal(error)),
     }
+}
+
+fn refusal(error: laravel::Error) -> Response {
+    let message = error.to_string();
+
+    let error = match error.downcast_ref::<UserError>() {
+        Some(UserError::PasswordAuthDisabled) => ApiError::not_found(message),
+        Some(UserError::SignupDisabled) => ApiError::forbidden(message),
+        Some(UserError::EmailTaken { .. }) => ApiError::conflict(message),
+        Some(UserError::IncorrectPassword) => {
+            ApiError::validation("invalid", "current_password", message).pointer("/current_password")
+        }
+        _ => ApiError::bad_request(message),
+    };
+
+    error.into_response()
 }
 
 async fn current_user(request: &Request) -> laravel::Result<User> {

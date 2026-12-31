@@ -49,3 +49,20 @@ async fn login_ignores_an_intended_url_outside_docs(app: Application) -> laravel
 
     Ok(())
 }
+
+#[laravel::test]
+async fn changing_your_email_on_the_account_page_clears_verification(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+
+    app.patch("/account")
+        .acting_as(&user)
+        .form([("name", "Grace"), ("email", "grace@example.com")])
+        .await
+        .assert_redirect_to("/account");
+
+    let user = User::find_or_fail(user.id).await?;
+    assert_eq!(user.email, "grace@example.com");
+    assert!(user.email_verified_at.is_none());
+
+    Ok(())
+}

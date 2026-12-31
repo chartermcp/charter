@@ -38,8 +38,7 @@ impl Charter {
     #[tool(description = "List every resource.", annotations(read_only_hint = true))]
     async fn resources_list(&self) -> CallToolResult {
         self.run(async {
-            let mut resources = Resource::all_live().await?;
-            resources.sort_by(|a, b| a.name.cmp(&b.name));
+            let resources = Resource::all_live().await?;
 
             listing("resources", &resources)
         })
@@ -53,14 +52,7 @@ impl Charter {
     async fn resources_view(&self, Parameters(ResourceRef { resource }): Parameters<ResourceRef>) -> CallToolResult {
         self.run(async {
             let resource = lookup::resource(&resource).await?;
-            let mut fields = resource.fields().joined().get().await?;
-            fields.sort_by(|left, right| {
-                (left.join.position.is_none(), left.join.position, &left.name).cmp(&(
-                    right.join.position.is_none(),
-                    right.join.position,
-                    &right.name,
-                ))
-            });
+            let fields = resource.bound_fields().await?;
 
             Ok(json!({ "resource": to_json(&resource)?, "fields": to_json(&fields)? }))
         })
@@ -95,7 +87,7 @@ impl Charter {
 
             if let Some(prepared) = prepared {
                 super::fields::attach_prepared(&resource, prepared).await?;
-                let fields = resource.fields().joined().get().await?;
+                let fields = resource.bound_fields().await?;
 
                 return Ok(json!({ "resource": to_json(&resource)?, "fields": to_json(&fields)? }));
             }

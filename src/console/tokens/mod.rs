@@ -49,13 +49,13 @@ pub async fn tokens(
 }
 
 async fn pick_token_id(console: &mut Console, prompt: &str) -> laravel::Result<Uuid> {
-    if !AccessToken::query().filter(live_token()).exists().await? {
+    if !AccessToken::query().filter(AccessToken::active()).exists().await? {
         return Err(laravel::Error::msg("no active tokens found"));
     }
 
     Ok(console
         .search(prompt, |query: String| async move {
-            let mut tokens = AccessToken::query().filter(live_token());
+            let mut tokens = AccessToken::query().filter(AccessToken::active());
 
             if !query.is_empty() {
                 tokens = tokens.filter(AccessToken::name.contains(&query));
@@ -67,9 +67,4 @@ async fn pick_token_id(console: &mut Console, prompt: &str) -> laravel::Result<U
         })
         .placeholder("Search by name")
         .await?)
-}
-
-/// Not revoked, and not expired as of this call.
-fn live_token() -> laravel::db::Condition {
-    AccessToken::revoked_at.is_null() & !AccessToken::expires_at.is_past()
 }

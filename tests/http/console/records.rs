@@ -510,6 +510,10 @@ async fn console_record_writes_append_ledger_rows(app: Application) -> laravel::
     );
     assert_eq!(updated_entry.data["resource"], "notes");
     assert_eq!(
+        updated_entry.data["attributes"],
+        json!({ "title": "Launch checklist v2" })
+    );
+    assert_eq!(
         updated_entry.data["changes"]["title"],
         json!({ "old": "Launch checklist", "new": "Launch checklist v2" })
     );

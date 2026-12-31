@@ -40,7 +40,7 @@ async fn a_request_costs_one_statement_once_the_token_is_cached(app: Application
     count(&statements);
 
     // cold token: the lookup, then the resource statement
-    let other = app::support::tokens::issue(&api.user, "other", 3600).await?;
+    let other = app::support::tokens::issue(&api.user, "other", Some(3600)).await?;
     count(&statements);
     app.get("/v1/posts").token(&other.token).await.assert_ok();
     assert_eq!(count(&statements), 2, "cold token");
@@ -60,8 +60,8 @@ async fn a_request_costs_one_statement_once_the_token_is_cached(app: Application
         .header("content-type", JSON_API)
         .await;
     created.assert_created();
-    // write + user lookup + role lookup + ledger insert
-    assert_eq!(count(&statements), 4, "create");
+    // user lookup + role lookup + begin + write + ledger insert + commit + webhook lookup
+    assert_eq!(count(&statements), 7, "create");
 
     let id = created.json()["data"]["id"].as_str().expect("id").to_string();
 
@@ -74,15 +74,17 @@ async fn a_request_costs_one_statement_once_the_token_is_cached(app: Application
         .header("content-type", JSON_API)
         .await
         .assert_ok();
-    // write + user lookup + role lookup + ledger insert
-    assert_eq!(count(&statements), 4, "update");
+    // user lookup + role lookup + begin + locked read for the diff + write + ledger insert + commit
+    // + webhook lookup
+    assert_eq!(count(&statements), 8, "update");
 
     app.delete(format!("/v1/posts/{id}"))
         .token(&api.token)
         .await
         .assert_no_content();
-    // live-row read + delete + user lookup + role lookup + ledger insert
-    assert_eq!(count(&statements), 5, "delete");
+    // user lookup + role lookup + begin + delete returning the row + ledger insert + commit
+    // + webhook lookup
+    assert_eq!(count(&statements), 7, "delete");
 
     // refused requests never reach the database
     app.get("/v1/posts?_sort=body")

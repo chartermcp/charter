@@ -4,50 +4,19 @@ use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::CallToolResult;
 use rmcp::{tool, tool_router};
 use schemars::JsonSchema;
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::{Charter, listing, lookup, message, to_json};
-use crate::actions::fields::{self, Binding, BoundField, FieldInput};
+use crate::actions::fields::{self, Binding, BoundField, FieldChanges, FieldInput};
 use crate::models::{Field, Resource};
 use crate::support::field_validations;
+use crate::support::relation::Relation;
 
 #[derive(Deserialize, JsonSchema)]
 struct FieldRef {
     /// The field id or name.
     field: String,
-}
-
-#[derive(Deserialize, Serialize, JsonSchema)]
-#[serde(rename_all = "kebab-case")]
-enum RelationKind {
-    ManyToOne,
-    OneToOne,
-    OneToMany,
-    ManyToMany,
-}
-
-#[derive(Deserialize, Serialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-enum OnDelete {
-    Cascade,
-    Restrict,
-    None,
-}
-
-/// A relation field's link to another resource.
-#[derive(Deserialize, Serialize, JsonSchema)]
-struct Relation {
-    /// The name of the target resource, or `auth_users`.
-    resource: String,
-    #[serde(rename = "type")]
-    kind: RelationKind,
-    /// An optional alias for the relation.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    name: Option<String>,
-    /// What happens to dependents on delete. Defaults to `cascade`.
-    #[serde(rename = "onDelete", skip_serializing_if = "Option::is_none")]
-    on_delete: Option<OnDelete>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -77,7 +46,7 @@ impl FieldDefinition {
             display_name: self.display_name,
             description: self.description,
             enum_values: self.enum_values.map(|values| json!(values)),
-            relations: self.relation.as_ref().map(to_json).transpose()?,
+            relations: self.relation.as_ref().map(Relation::to_value),
             sensitive: self.sensitive.unwrap_or(false),
         })
     }
@@ -186,8 +155,7 @@ impl Charter {
     #[tool(description = "List every field.", annotations(read_only_hint = true))]
     async fn fields_list(&self) -> CallToolResult {
         self.run(async {
-            let mut fields = Field::all_live().await?;
-            fields.sort_by(|a, b| a.name.cmp(&b.name));
+            let fields = Field::all_live().await?;
 
             listing("fields", &fields)
         })
@@ -201,7 +169,7 @@ impl Charter {
     async fn fields_view(&self, Parameters(FieldRef { field }): Parameters<FieldRef>) -> CallToolResult {
         self.run(async {
             let field = lookup::field(&field).await?;
-            let resources = field.resources().joined().get().await?;
+            let resources = field.bound_resources().await?;
 
             let allowed = field_validations::allowed_rules(&field.field_type)
                 .iter()
@@ -239,9 +207,7 @@ impl Charter {
                 let resource = lookup::resource(&resource).await?;
                 let validated = fields::validate(definition.into_input()?, &[]).await?;
                 let siblings = resource
-                    .fields()
-                    .joined()
-                    .get()
+                    .bound_fields()
                     .await?
                     .into_iter()
                     .map(|field| field.name.clone())
@@ -267,41 +233,16 @@ impl Charter {
         self.run(Box::pin(async {
             let field = lookup::field(&input.field).await?;
 
-            let content_type = match input.content_type {
-                Some(content_type) => fields::parse_content_type(Some(content_type))?,
-                None => field.content_type.clone(),
-            };
-
-            let enum_values = if content_type.as_deref() == Some("enum") {
-                input
-                    .enum_values
-                    .map(|values| json!(values))
-                    .or_else(|| field.enum_values.clone())
-            } else {
-                None
-            };
-
-            let relations = if content_type.as_deref() == Some("relation") {
-                input
-                    .relation
-                    .as_ref()
-                    .map(to_json)
-                    .transpose()?
-                    .or_else(|| field.relations.clone())
-            } else {
-                None
-            };
-
-            let updated = fields::update(
+            let updated = fields::patch(
                 field.id,
-                FieldInput {
-                    name: input.name.unwrap_or_else(|| field.name.clone()),
-                    content_type,
-                    display_name: input.display_name.or_else(|| field.display_name.clone()),
-                    description: input.description.or_else(|| field.description.clone()),
-                    enum_values,
-                    relations,
-                    sensitive: input.sensitive.unwrap_or(field.sensitive),
+                FieldChanges {
+                    name: input.name,
+                    content_type: input.content_type,
+                    display_name: input.display_name,
+                    description: input.description,
+                    enum_values: input.enum_values.map(|values| json!(values)),
+                    relations: input.relation.as_ref().map(Relation::to_value),
+                    sensitive: input.sensitive,
                 },
             )
             .await?;
@@ -530,15 +471,13 @@ fn agrees_with_existing(existing: &Field, definition: &FieldDefinition) -> Resul
         }
     }
 
-    if let Some(relation) = &definition.relation {
-        let sent = to_json(relation).map_err(|error| error.to_string())?;
-
-        if existing.relations.as_ref() != Some(&sent) {
-            return Err(format!(
-                "field `{}` already exists with a different relation",
-                existing.name
-            ));
-        }
+    if let Some(relation) = &definition.relation
+        && existing.relations.as_ref().and_then(Relation::from_stored).as_ref() != Some(relation)
+    {
+        return Err(format!(
+            "field `{}` already exists with a different relation",
+            existing.name
+        ));
     }
 
     if let Some(sensitive) = definition.sensitive

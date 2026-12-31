@@ -1,3 +1,4 @@
+use laravel::db::Condition;
 use laravel::model::{BelongsTo, Faker, IntoCreate, create, factory, model};
 use laravel::prelude::*;
 use laravel::str::Uuid;
@@ -22,9 +23,46 @@ pub struct AccessToken {
     pub user: BelongsTo<User>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TokenStatus {
+    Active,
+    Expired,
+    Revoked,
+}
+
+impl TokenStatus {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Active => "active",
+            Self::Expired => "expired",
+            Self::Revoked => "revoked",
+        }
+    }
+}
+
 impl AccessToken {
+    /// Tokens that are neither revoked nor expired as of this call.
+    pub fn active() -> Condition {
+        Self::revoked_at.is_null() & Self::expires_at.gt(laravel::now().timestamp())
+    }
+
+    /// Tokens that are revoked or expired as of this call.
+    pub fn inactive() -> Condition {
+        Self::revoked_at.is_not_null() | Self::expires_at.le(laravel::now().timestamp())
+    }
+
+    pub fn status(&self) -> TokenStatus {
+        if self.revoked_at.is_some() {
+            TokenStatus::Revoked
+        } else if self.expires_at <= laravel::now().timestamp() {
+            TokenStatus::Expired
+        } else {
+            TokenStatus::Active
+        }
+    }
+
     pub fn is_live(&self) -> bool {
-        self.revoked_at.is_none() && !self.expires_at.is_past()
+        self.status() == TokenStatus::Active
     }
 }
 

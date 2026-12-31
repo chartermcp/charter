@@ -8,6 +8,8 @@ pub mod config;
 pub mod fields;
 pub mod ledger;
 pub mod permissions;
+pub mod pruning;
+pub mod records;
 pub mod resources;
 pub mod roles;
 pub mod users;

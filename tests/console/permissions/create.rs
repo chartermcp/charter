@@ -1,3 +1,4 @@
+use app::actions::fields::{self, Binding};
 use app::models::{Field, Permission, Resource, Role};
 use app::support::authz::Action;
 use laravel::testing::prelude::*;
@@ -148,6 +149,28 @@ async fn attach_fields(resource: &Resource, names: &[&str]) -> laravel::Result<(
             .await?;
         resource.fields().attach(&field).await?;
     }
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn sensitive_filters_are_refused_before_confirming(app: Application) -> laravel::Result<()> {
+    let role = Role::factory().create().await?;
+    let resource = Resource::factory().create().await?;
+    let secret = Field::factory()
+        .state(|field, _| field.name("secret").sensitive(true))
+        .create()
+        .await?;
+    fields::attach(&secret, &resource, Binding::default()).await?;
+    let filters = json!([{ "field": "secret", "operator": "eq", "value": "x" }]).to_string();
+
+    app.command(&format!(
+        "permissions:create {} {} read secret '{filters}' '[]' 'Reads secrets'",
+        role.id, resource.id
+    ))
+    .await
+    .assert_failed()
+    .assert_error_output_contains("filters cannot name sensitive field `secret`");
 
     Ok(())
 }

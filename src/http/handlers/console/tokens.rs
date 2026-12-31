@@ -1,10 +1,12 @@
 use std::collections::HashMap;
 
+use laravel::db::Condition;
 use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
 use laravel::str::Uuid;
 use laravel::validation::invalid;
 use serde::Serialize;
+use serde_json::json;
 
 use crate::models::{AccessToken, User};
 use crate::support::{auth_gates, tokens};
@@ -42,18 +44,87 @@ pub struct IssueTokenInput {
     pub ttl_seconds: Option<i64>,
 }
 
-pub async fn index() -> laravel::Result<Page> {
-    let (all_users, all_tokens) = tokio::try_join!(
+#[laravel::query]
+#[derive(Serialize)]
+pub struct TokensQuery {
+    #[serde(default)]
+    pub status: Option<String>,
+    #[serde(default)]
+    pub search: Option<String>,
+    #[serde(default)]
+    pub page: Option<u64>,
+    #[serde(default)]
+    pub per_page: Option<u64>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+enum StatusFilter {
+    Active,
+    /// Revoked and expired tokens.
+    Revoked,
+    All,
+}
+
+impl StatusFilter {
+    fn parse(raw: Option<&str>) -> Self {
+        match raw {
+            Some("revoked") => Self::Revoked,
+            Some("all") => Self::All,
+            _ => Self::Active,
+        }
+    }
+
+    fn condition(self) -> Option<Condition> {
+        match self {
+            Self::Active => Some(AccessToken::active()),
+            Self::Revoked => Some(AccessToken::inactive()),
+            Self::All => None,
+        }
+    }
+}
+
+fn matching(search: &str) -> Condition {
+    AccessToken::name.contains(search)
+        | AccessToken::user.exists_where(User::name.contains(search) | User::email.contains(search))
+}
+
+pub async fn index(Query(query): Query<TokensQuery>) -> laravel::Result<Page> {
+    let status = StatusFilter::parse(query.status.as_deref());
+    let search = query.search.as_deref().map(str::trim).unwrap_or_default();
+    let per_page = query.per_page.unwrap_or(25).clamp(1, 100);
+
+    let filtered = AccessToken::query()
+        .filter(status.condition())
+        .filter((!search.is_empty()).then(|| matching(search)))
+        .order_by(AccessToken::created_at.desc())
+        .order_by(AccessToken::id.desc());
+
+    let (all_users, mut tokens, total, active) = tokio::try_join!(
         User::query().order_by(User::name).get(),
-        AccessToken::query().order_by(AccessToken::created_at.desc()).get(),
+        filtered.paginate(per_page),
+        AccessToken::query().count(),
+        AccessToken::query().filter(AccessToken::active()).count(),
     )?;
+
+    // Revoking the last token on the final page leaves that page empty...
+    if tokens.current_page() > tokens.last_page() {
+        tokens = filtered.paginate(per_page).page(tokens.last_page()).await?;
+    }
+    let pagination = json!({
+        "page": tokens.current_page(),
+        "perPage": tokens.per_page(),
+        "total": tokens.total(),
+        "lastPage": tokens.last_page(),
+    });
 
     let mut user_map: HashMap<Uuid, (&str, &str)> = HashMap::with_capacity(all_users.len());
     for user in &all_users {
         user_map.insert(user.id, (user.name.as_str(), user.email.as_str()));
     }
 
-    let rows = all_tokens
+    let rows = tokens
+        .into_items()
         .into_iter()
         .map(|token| {
             let (user_name, user_email) = user_map
@@ -61,13 +132,7 @@ pub async fn index() -> laravel::Result<Page> {
                 .map(|(name, email)| (String::from(*name), String::from(*email)))
                 .unwrap_or_else(|| (String::from("Unknown"), String::from("—")));
 
-            let status = if token.revoked_at.is_some() {
-                "revoked"
-            } else if token.expires_at.is_past() {
-                "expired"
-            } else {
-                "active"
-            };
+            let status = token.status().as_str();
 
             TokenRow {
                 id: token.id,
@@ -98,6 +163,9 @@ pub async fn index() -> laravel::Result<Page> {
         "console/tokens/Index",
         props! {
             tokens => rows,
+            pagination => pagination,
+            filters => json!({ "status": status, "search": search }),
+            counts => json!({ "active": active, "revoked": total.saturating_sub(active), "all": total }),
             users => user_options,
             defaultTtl => default_ttl,
         },
@@ -109,10 +177,7 @@ pub async fn store(Valid(input): Valid<IssueTokenInput>) -> laravel::Result<Redi
         invalid!(user_id => "Selected user does not exist.");
     };
 
-    let ttl = input
-        .ttl_seconds
-        .filter(|seconds| *seconds > 0)
-        .unwrap_or_else(|| auth_gates::charter().token_ttl);
+    let ttl = input.ttl_seconds.filter(|seconds| *seconds > 0);
 
     let issued = match tokens::issue(&user, &input.name, ttl).await {
         Ok(issued) => issued,
@@ -128,9 +193,9 @@ pub async fn store(Valid(input): Valid<IssueTokenInput>) -> laravel::Result<Redi
     Ok(Redirect::to("/console/tokens"))
 }
 
-pub async fn destroy(Params(id): Params<Uuid>) -> laravel::Result<Redirect> {
+pub async fn destroy(Params(id): Params<Uuid>, Query(query): Query<TokensQuery>) -> laravel::Result<Redirect> {
     let revoked = tokens::revoke(id).await?;
     inertia::flash("toast", format!("Revoked API token `{}`.", revoked.name))?;
 
-    Ok(Redirect::to("/console/tokens"))
+    Ok(Redirect::to("/console/tokens").with_query(query))
 }

@@ -57,3 +57,15 @@ async fn creating_rejects_an_invalid_role_slug(app: Application) -> laravel::Res
 
     Ok(())
 }
+
+#[laravel::test]
+async fn creating_a_duplicate_role_in_another_spelling_fails(app: Application) -> laravel::Result<()> {
+    Role::factory().state(|role, _| role.name("user")).create().await?;
+
+    app.command("roles:create User_")
+        .await
+        .assert_failed()
+        .assert_error_output_contains("role `user` already exists");
+
+    Ok(())
+}

@@ -7,9 +7,9 @@ async fn account_lists_the_users_live_tokens(app: Application) -> laravel::Resul
     let user = User::factory().create().await?;
     let other = User::factory().create().await?;
 
-    let mine = tokens::issue(&user, "laptop", 3600).await?;
-    let _theirs = tokens::issue(&other, "other", 3600).await?;
-    let revoked = tokens::issue(&user, "old", 3600).await?;
+    let mine = tokens::issue(&user, "laptop", Some(3600)).await?;
+    let _theirs = tokens::issue(&other, "other", Some(3600)).await?;
+    let revoked = tokens::issue(&user, "old", Some(3600)).await?;
     tokens::revoke(revoked.record.id).await?;
 
     app.get("/account")
@@ -58,7 +58,7 @@ async fn users_can_create_an_account_token(app: Application) -> laravel::Result<
 #[laravel::test]
 async fn users_can_revoke_their_own_account_token(app: Application) -> laravel::Result<()> {
     let user = User::factory().create().await?;
-    let issued = tokens::issue(&user, "laptop", 3600).await?;
+    let issued = tokens::issue(&user, "laptop", Some(3600)).await?;
 
     app.delete(format!("/account/tokens/{}", issued.record.id))
         .acting_as(&user)
@@ -85,7 +85,7 @@ async fn users_can_revoke_their_own_account_token(app: Application) -> laravel::
 async fn users_cannot_revoke_someone_elses_token(app: Application) -> laravel::Result<()> {
     let user = User::factory().create().await?;
     let other = User::factory().create().await?;
-    let issued = tokens::issue(&other, "secret", 3600).await?;
+    let issued = tokens::issue(&other, "secret", Some(3600)).await?;
 
     app.delete(format!("/account/tokens/{}", issued.record.id))
         .acting_as(&user)

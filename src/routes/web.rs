@@ -3,6 +3,7 @@ use laravel::http::middleware::Throttle;
 use laravel::prelude::*;
 
 use crate::http::handlers::{auth, social};
+use crate::http::middleware::attribute_to_account;
 use crate::models::User;
 
 pub fn routes(route: &mut Router, console_enabled: bool) {
@@ -24,13 +25,23 @@ pub fn routes(route: &mut Router, console_enabled: bool) {
     });
 
     route.middleware(Authenticate).group(|route| {
-        route.get("/account", auth::home::show);
-        route.patch("/account", auth::account::update);
-        route.put("/account/password", auth::account::update_password);
-        route.post("/account/tokens", auth::tokens::store);
-        route.delete("/account/tokens/{id}", auth::tokens::destroy);
-        // Session-authenticated token issue for API clients after SSO login.
-        route.post("/api/auth/token/session", auth::tokens::store_json);
+        route.middleware(attribute_to_account).group(|route| {
+            let issue_token = || Throttle::per_minute(10).bucket("session-token");
+
+            route.get("/account", auth::home::show);
+            route.patch("/account", auth::account::update);
+            route
+                .put("/account/password", auth::account::update_password)
+                .middleware(Throttle::per_minute(10).bucket("account-password"));
+            route
+                .post("/account/tokens", auth::tokens::store)
+                .middleware(issue_token());
+            route.delete("/account/tokens/{id}", auth::tokens::destroy);
+            // Session-authenticated token issue for API clients after SSO login.
+            route
+                .post("/api/auth/token/session", auth::tokens::store_json)
+                .middleware(issue_token());
+        });
         route.post("/logout", auth::logout::destroy);
     });
 

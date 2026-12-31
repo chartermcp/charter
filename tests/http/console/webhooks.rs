@@ -1,4 +1,5 @@
-use app::models::Webhook;
+use app::models::{Webhook, WebhookDelivery};
+use laravel::queue;
 use laravel::testing::prelude::*;
 
 use super::create_admin;
@@ -63,6 +64,85 @@ async fn admin_can_create_and_view_a_webhook(app: Application) -> laravel::Resul
 
     assert!(Webhook::find_live_by_name_or_fail("bad").await.is_err());
     assert!(Webhook::find_live_by_name_or_fail("typo").await.is_err());
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn deleted_webhooks_are_not_found(app: Application) -> laravel::Result<()> {
+    let (admin, _) = create_admin().await?;
+    let mut webhook = Webhook::factory().create().await?;
+    webhook.soft_delete().await?;
+    let path = format!("/console/webhooks/{}", webhook.id);
+
+    app.get(&path).acting_as(&admin).await.assert_not_found();
+    app.patch(&path)
+        .acting_as(&admin)
+        .json(json!({ "enabled": false }))
+        .await
+        .assert_not_found();
+    app.delete(&path).acting_as(&admin).await.assert_not_found();
+    app.post(format!("{path}/tests"))
+        .acting_as(&admin)
+        .await
+        .assert_not_found();
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn console_retries_only_failed_deliveries_on_a_live_webhook(app: Application) -> laravel::Result<()> {
+    let (admin, _) = create_admin().await?;
+    let queue = queue::fake();
+    let webhook = Webhook::factory().create().await?;
+    let webhook_id = webhook.id;
+
+    for status in ["pending", "succeeded"] {
+        let delivery = WebhookDelivery::factory()
+            .state(move |delivery, _| delivery.webhook_id(webhook_id).status(status))
+            .create()
+            .await?;
+
+        let refused = app
+            .post(format!("/console/webhook-deliveries/{}/retries", delivery.id))
+            .acting_as(&admin)
+            .await;
+        refused.assert_redirect();
+
+        app.get(format!("/console/webhooks/{webhook_id}"))
+            .acting_as(&admin)
+            .with_cookies_from(&refused)
+            .await
+            .assert_inertia()
+            .flash("error", "Only failed deliveries can be retried.");
+
+        assert_eq!(WebhookDelivery::find_or_fail(delivery.id).await?.status, status);
+    }
+    queue.assert_nothing_pushed();
+
+    let failed = WebhookDelivery::factory()
+        .state(move |delivery, _| delivery.webhook_id(webhook_id).status("failed"))
+        .create()
+        .await?;
+
+    app.post(format!("/console/webhook-deliveries/{}/retries", failed.id))
+        .acting_as(&admin)
+        .await
+        .assert_redirect();
+
+    assert_eq!(WebhookDelivery::find_or_fail(failed.id).await?.status, "pending");
+    queue.assert_pushed_times::<app::jobs::SendWebhook>(1);
+
+    let mut gone = webhook;
+    gone.soft_delete().await?;
+    let orphan = WebhookDelivery::factory()
+        .state(move |delivery, _| delivery.webhook_id(webhook_id).status("failed"))
+        .create()
+        .await?;
+    app.post(format!("/console/webhook-deliveries/{}/retries", orphan.id))
+        .acting_as(&admin)
+        .await
+        .assert_not_found();
 
     Ok(())
 }

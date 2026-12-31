@@ -2,46 +2,23 @@
 
 use std::collections::HashSet;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
-use std::sync::{LazyLock, PoisonError, RwLock};
+use std::sync::LazyLock;
 use std::time::Instant;
 
 use hmac::{Hmac, Mac};
 use laravel::config::app::Environment;
-use laravel::http::client;
+use laravel::http::client::{self, reqwest};
 use laravel::model::{create, update};
 use laravel::prelude::*;
-use laravel::str::Uuid;
+use laravel::queue;
+use laravel::str::{Uuid, uuid7};
+use laravel::task;
 use serde_json::{Value, json};
 use sha2::Sha256;
 
 use crate::events::{WebhookDispatching, WebhookFailed, WebhookFinalFailure, WebhookSucceeded};
 use crate::jobs::SendWebhook;
 use crate::models::{LedgerEntry, Webhook, WebhookDelivery, WebhookDeliveryAttempt, WebhookHeader};
-
-/// In-process snapshot of enabled webhooks so record writes do not query `_webhooks` every time.
-#[derive(Default)]
-pub struct EnabledWebhooks {
-    inner: RwLock<Option<Vec<Webhook>>>,
-}
-
-impl EnabledWebhooks {
-    pub fn forget(&self) {
-        *self.inner.write().unwrap_or_else(PoisonError::into_inner) = None;
-    }
-
-    async fn load(&self) -> laravel::Result<Vec<Webhook>> {
-        if let Some(cached) = self.inner.read().unwrap_or_else(PoisonError::into_inner).clone() {
-            return Ok(cached);
-        }
-
-        let loaded = Webhook::query()
-            .filter(Webhook::deleted_at.is_null() & Webhook::enabled.eq(true))
-            .get()
-            .await?;
-        *self.inner.write().unwrap_or_else(PoisonError::into_inner) = Some(loaded.clone());
-        Ok(loaded)
-    }
-}
 
 pub const DEFAULT_SECRET_ENV: &str = "CHARTER_WEBHOOK_SECRET";
 pub const MAX_ATTEMPTS: i32 = 3;
@@ -271,44 +248,9 @@ pub async fn warn_missing_env_on_boot() {
     }
 }
 
-pub fn start_serve_worker() {
-    if matches!(laravel::config().app.env, Environment::Testing) {
-        return;
-    }
-
-    if !is_serve_process() {
-        return;
-    }
-
-    let connection = std::env::var("QUEUE_CONNECTION").unwrap_or_else(|_| String::from("database"));
-    if connection == "sync" || connection == "discard" {
-        return;
-    }
-
-    let exe = match std::env::current_exe() {
-        Ok(exe) => exe,
-        Err(error) => {
-            tracing::warn!(%error, "could not start the webhook queue worker");
-            return;
-        }
-    };
-
-    if let Err(error) = std::process::Command::new(exe)
-        .args(["queue:work", "--sleep=1"])
-        .stdin(std::process::Stdio::null())
-        .spawn()
-    {
-        tracing::warn!(%error, "could not start the webhook queue worker");
-    }
-}
-
 /// Enqueue a delivery for every enabled webhook that matches `entry`. Failures are logged, never
 /// returned, so a webhook problem cannot undo the write that produced the ledger entry.
 pub async fn fanout(entry: &LedgerEntry) {
-    if entry.action.starts_with("webhook.") {
-        forget_enabled().await;
-    }
-
     if let Err(error) = enqueue_matching(entry).await {
         tracing::error!(
             ledger.entry_id = %entry.id,
@@ -320,18 +262,38 @@ pub async fn fanout(entry: &LedgerEntry) {
 }
 
 pub async fn enqueue_matching(entry: &LedgerEntry) -> laravel::Result<()> {
+    let mut ids = Vec::new();
+    let mut created = Ok(());
+
     for webhook in live_enabled().await? {
         if matches_webhook(&webhook, &entry.action) {
-            enqueue(&webhook, Some(entry.id), &entry.action, payload_for(Uuid::nil(), entry)).await?;
+            let id = uuid7();
+            created = create_delivery(id, &webhook, Some(entry.id), &entry.action, payload_for(id, entry))
+                .await
+                .map(drop);
+            if created.is_err() {
+                break;
+            }
+            ids.push(id);
         }
     }
 
-    Ok(())
+    // Deliveries inserted before a failed insert still need their jobs...
+    if !ids.is_empty() {
+        let jobs = ids.iter().map(|&delivery_id| SendWebhook { delivery_id });
+        if let Err(error) = queue::bulk(jobs).await {
+            fail_unqueued(&ids, &error).await;
+            return Err(error);
+        }
+    }
+
+    created
 }
 
 pub async fn enqueue_ping(webhook: &Webhook) -> laravel::Result<WebhookDelivery> {
+    let id = uuid7();
     let payload = json!({
-        "id": "",
+        "id": id.to_string(),
         "event": "webhook.test",
         "occurred_at": laravel::now().to_string(),
         "source": "cli",
@@ -341,28 +303,49 @@ pub async fn enqueue_ping(webhook: &Webhook) -> laravel::Result<WebhookDelivery>
         "data": { "ping": true },
     });
 
-    enqueue(webhook, None, "webhook.test", payload).await
+    let delivery = create_delivery(id, webhook, None, "webhook.test", payload).await?;
+    dispatch(id).await?;
+
+    Ok(delivery)
 }
 
 pub async fn retry(delivery: WebhookDelivery) -> laravel::Result<WebhookDelivery> {
-    if delivery.status == "succeeded" {
-        return Err(laravel::Error::msg("only failed or pending deliveries can be retried"));
-    }
-
-    let mut delivery = delivery;
-    update!(delivery {
+    // Claim the row in one statement so concurrent retries queue a single job...
+    let failed =
+        WebhookDelivery::query().filter(WebhookDelivery::id.eq(delivery.id) & WebhookDelivery::status.eq("failed"));
+    let claimed = update!(failed {
         status: "pending",
         last_error: None::<String>,
     })
     .await?;
-
-    SendWebhook {
-        delivery_id: delivery.id,
+    if claimed == 0 {
+        return Err(laravel::Error::msg("only failed deliveries can be retried"));
     }
-    .dispatch()
-    .await?;
+
+    let delivery = WebhookDelivery::find_or_fail(delivery.id).await?;
+    dispatch(delivery.id).await?;
 
     Ok(delivery)
+}
+
+/// Mark a delivery failed after its job gave up, so it can be retried by hand.
+pub async fn abandon(delivery_id: Uuid, error: &str) -> laravel::Result<()> {
+    let Some(mut delivery) = WebhookDelivery::find(delivery_id).await? else {
+        return Ok(());
+    };
+    if !delivery.is_pending() {
+        return Ok(());
+    }
+
+    let status = delivery.last_status_code;
+    fail_final(&mut delivery, status, error).await?;
+    WebhookFinalFailure {
+        delivery_id: delivery.id,
+        webhook_id: delivery.webhook_id,
+        error: error.to_string(),
+    }
+    .dispatch()
+    .await
 }
 
 /// Send one attempt for `delivery_id`. The job always finishes Ok so a failed destination cannot
@@ -468,8 +451,10 @@ pub async fn assert_destination_allowed(url: &str) -> Result<(), String> {
     }
 
     let local = allows_loopback_http();
-    let addresses = tokio::net::lookup_host((parsed.host.as_str(), parsed.port))
+    let lookup = tokio::net::lookup_host((parsed.host.as_str(), parsed.port));
+    let addresses = task::timeout(3.seconds(), lookup)
         .await
+        .map_err(|_| String::from("timed out resolving webhook host"))?
         .map_err(|error| format!("could not resolve webhook host: {error}"))?;
 
     for address in addresses {
@@ -523,63 +508,51 @@ pub fn sign(secret: &str, body: &[u8]) -> String {
     hex(&mac.finalize().into_bytes())
 }
 
-pub async fn warm_enabled() {
-    if let Err(error) = live_enabled().await {
-        tracing::warn!(%error, "could not warm the enabled webhook cache");
-    }
-}
-
-async fn forget_enabled() {
-    match laravel::resolve::<EnabledWebhooks>().await {
-        Ok(cache) => cache.forget(),
-        Err(error) => tracing::warn!(%error, "could not forget the enabled webhook cache"),
-    }
-}
-
 async fn live_enabled() -> laravel::Result<Vec<Webhook>> {
-    match laravel::resolve::<EnabledWebhooks>().await {
-        Ok(cache) => cache.load().await,
-        Err(_) => {
-            Webhook::query()
-                .filter(Webhook::deleted_at.is_null() & Webhook::enabled.eq(true))
-                .get()
-                .await
-        }
-    }
+    Webhook::query()
+        .filter(Webhook::deleted_at.is_null() & Webhook::enabled.eq(true))
+        .get()
+        .await
 }
 
-async fn enqueue(
+async fn create_delivery(
+    id: Uuid,
     webhook: &Webhook,
     event_id: Option<Uuid>,
     event: &str,
-    mut payload: Value,
+    payload: Value,
 ) -> laravel::Result<WebhookDelivery> {
-    let delivery = create!(WebhookDelivery {
+    create!(WebhookDelivery {
+        id,
         webhook_id: webhook.id,
         event_id,
         event: event.to_string(),
-        payload: payload.clone(),
+        payload,
         status: "pending",
         attempts: 0,
         last_status_code: None::<i32>,
         last_error: None::<String>,
     })
-    .await?;
+    .await
+}
 
-    if let Some(object) = payload.as_object_mut() {
-        object.insert("id".into(), json!(delivery.id.to_string()));
+async fn dispatch(delivery_id: Uuid) -> laravel::Result<()> {
+    if let Err(error) = (SendWebhook { delivery_id }).dispatch().await {
+        fail_unqueued(&[delivery_id], &error).await;
+        return Err(error);
     }
 
-    let mut delivery = delivery;
-    update!(delivery { payload }).await?;
+    Ok(())
+}
 
-    SendWebhook {
-        delivery_id: delivery.id,
+/// A pending delivery without a job could never be retried by hand.
+async fn fail_unqueued(ids: &[Uuid], error: &laravel::Error) {
+    let error = error.to_string();
+    for id in ids {
+        if let Err(error) = abandon(*id, &error).await {
+            tracing::error!(delivery_id = %id, %error, "could not mark the webhook delivery failed");
+        }
     }
-    .dispatch()
-    .await?;
-
-    Ok(delivery)
 }
 
 fn payload_for(delivery_id: Uuid, entry: &LedgerEntry) -> Value {
@@ -609,6 +582,7 @@ async fn send_once(webhook: &Webhook, delivery: &WebhookDelivery) -> Result<u16,
 
     let mut request = client::post(&webhook.url)
         .timeout(3.seconds())
+        .configure_transport(|transport| transport.redirect(reqwest::redirect::Policy::none()))
         .header("Content-Type", "application/json")
         .header("Signature", signature)
         .header("Webhook-Id", delivery.id.to_string())
@@ -717,6 +691,8 @@ fn allows_loopback_http() -> bool {
 }
 
 fn ip_blocked(ip: IpAddr, allow_loopback: bool) -> bool {
+    let ip = ip.to_canonical();
+
     if allow_loopback && ip.is_loopback() {
         return false;
     }
@@ -739,14 +715,6 @@ fn ipv4_blocked(ip: Ipv4Addr) -> bool {
 
 fn ipv6_blocked(ip: Ipv6Addr) -> bool {
     ip.is_loopback() || ip.is_unspecified() || ip.is_unique_local() || ip.is_unicast_link_local() || ip.is_multicast()
-}
-
-fn is_serve_process() -> bool {
-    let mut args = std::env::args().skip(1);
-    match args.next().as_deref() {
-        None | Some("serve") => true,
-        Some(_) => false,
-    }
 }
 
 fn glob_match(pattern: &str, action: &str) -> bool {

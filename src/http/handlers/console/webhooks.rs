@@ -91,12 +91,12 @@ pub struct UpdateWebhookInput {
 
 pub async fn index() -> laravel::Result<Page> {
     let mut webhooks = Webhook::all_live().await?;
-    webhooks.sort_by(|a, b| a.name.cmp(&b.name));
+    webhooks.load(Webhook::latest_delivery).await?;
 
-    let mut rows = Vec::with_capacity(webhooks.len());
-    for webhook in webhooks {
-        rows.push(row_for(&webhook).await?);
-    }
+    let rows = webhooks
+        .iter()
+        .map(|webhook| row_for(webhook, webhook.latest_delivery.as_ref()))
+        .collect::<Vec<_>>();
 
     let missing = webhook_support::missing_enabled_env().await?;
 
@@ -130,13 +130,13 @@ pub async fn store(Valid(input): Valid<StoreWebhookInput>) -> laravel::Result<Re
 }
 
 pub async fn show(webhook: Webhook) -> laravel::Result<Page> {
-    if webhook.deleted_at.is_some() {
-        return Err(laravel::Error::msg("webhook not found"));
-    }
+    ensure_live(&webhook)?;
 
     let deliveries = WebhookDelivery::query()
         .filter(WebhookDelivery::webhook_id.eq(webhook.id))
+        .with(WebhookDelivery::attempts_log.query(|attempts| attempts.order_by(WebhookDeliveryAttempt::attempt)))
         .order_by(WebhookDelivery::created_at.desc())
+        .order_by(WebhookDelivery::id.desc())
         .limit(50)
         .get()
         .await?;
@@ -145,18 +145,13 @@ pub async fn show(webhook: Webhook) -> laravel::Result<Page> {
     let mut attempts = Vec::new();
     for delivery in &deliveries {
         delivery_rows.push(delivery_row(delivery));
-        let found = WebhookDeliveryAttempt::query()
-            .filter(WebhookDeliveryAttempt::delivery_id.eq(delivery.id))
-            .order_by(WebhookDeliveryAttempt::attempt)
-            .get()
-            .await?;
-        attempts.extend(found.into_iter().map(attempt_row));
+        attempts.extend(delivery.attempts_log.iter().map(attempt_row));
     }
 
     Ok(inertia::render(
         "console/webhooks/Show",
         props! {
-            webhook => row_for(&webhook).await?,
+            webhook => row_for(&webhook, deliveries.first()),
             deliveries => delivery_rows,
             attempts => attempts,
             eventCatalog => event_catalog(),
@@ -165,6 +160,7 @@ pub async fn show(webhook: Webhook) -> laravel::Result<Page> {
 }
 
 pub async fn update(webhook: Webhook, Valid(input): Valid<UpdateWebhookInput>) -> laravel::Result<Redirect> {
+    ensure_live(&webhook)?;
     let id = webhook.id;
     if let Err(error) = webhooks::update_webhook(
         webhook,
@@ -188,19 +184,18 @@ pub async fn update(webhook: Webhook, Valid(input): Valid<UpdateWebhookInput>) -
 }
 
 pub async fn destroy(webhook: Webhook) -> laravel::Result<Redirect> {
+    ensure_live(&webhook)?;
     webhooks::delete_webhook(webhook).await?;
     inertia::flash("toast", "Webhook deleted.")?;
     Ok(Redirect::to("/console/webhooks"))
 }
 
-async fn row_for(webhook: &Webhook) -> laravel::Result<WebhookRow> {
-    let last = WebhookDelivery::query()
-        .filter(WebhookDelivery::webhook_id.eq(webhook.id))
-        .order_by(WebhookDelivery::created_at.desc())
-        .first()
-        .await?;
+pub(crate) fn ensure_live(webhook: &Webhook) -> laravel::Result<()> {
+    laravel::abort_if(webhook.deleted_at.is_some(), 404)
+}
 
-    Ok(WebhookRow {
+fn row_for(webhook: &Webhook, last: Option<&WebhookDelivery>) -> WebhookRow {
+    WebhookRow {
         id: webhook.id,
         name: webhook.name.clone(),
         url: webhook.url.clone(),
@@ -210,9 +205,9 @@ async fn row_for(webhook: &Webhook) -> laravel::Result<WebhookRow> {
         signing_env: webhook.signing_env().to_string(),
         headers: webhook.header_list(),
         missing_env: webhook_support::missing_env(webhook),
-        last_delivery_status: last.as_ref().map(|delivery| delivery.status.clone()),
+        last_delivery_status: last.map(|delivery| delivery.status.clone()),
         last_delivery_at: last.map(|delivery| delivery.created_at.to_string()),
-    })
+    }
 }
 
 fn delivery_row(delivery: &WebhookDelivery) -> DeliveryRow {
@@ -228,13 +223,13 @@ fn delivery_row(delivery: &WebhookDelivery) -> DeliveryRow {
     }
 }
 
-fn attempt_row(attempt: WebhookDeliveryAttempt) -> AttemptRow {
+fn attempt_row(attempt: &WebhookDeliveryAttempt) -> AttemptRow {
     AttemptRow {
         id: attempt.id,
         delivery_id: attempt.delivery_id,
         attempt: attempt.attempt,
         status_code: attempt.status_code,
-        error: attempt.error,
+        error: attempt.error.clone(),
         duration_ms: attempt.duration_ms,
         created_at: attempt.created_at.to_string(),
     }

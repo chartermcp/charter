@@ -68,7 +68,7 @@ async fn posts(app: &Application) -> laravel::Result<Api> {
 
     let user = User::factory().create().await?;
     user.assign_role(&role).await?;
-    let token = tokens::issue(&user, "test", 3600).await?.token;
+    let token = tokens::issue(&user, "test", Some(3600)).await?.token;
 
     Ok(Api { user, token })
 }

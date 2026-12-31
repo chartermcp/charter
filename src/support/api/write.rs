@@ -1,6 +1,6 @@
 //! Reading and validating the JSON:API document of a create, replace or update.
 
-use laravel::db::{self, AssertSqlSafe};
+use laravel::db::{self, col};
 use laravel::str::Uuid;
 use laravel::time::Timestamp;
 use serde_json::{Map, Value};
@@ -287,27 +287,36 @@ async fn check_relation(field: &FieldDef, value: &Value) -> Result<(), CheckErro
         value.as_str().into_iter().collect::<Vec<_>>()
     };
 
-    for id in ids {
-        if !related_live(&relation.resource, id).await.map_err(CheckError::Server)? {
-            return Err(CheckError::Invalid(ApiError::validation(
-                "invalid_value",
-                &field.name,
-                format!("`{}` must be the id of a live {} record", field.name, relation.resource),
-            )));
-        }
+    if !all_related_live(&relation.resource, &ids)
+        .await
+        .map_err(CheckError::Server)?
+    {
+        return Err(CheckError::Invalid(ApiError::validation(
+            "invalid_value",
+            &field.name,
+            format!("`{}` must be the id of a live {} record", field.name, relation.resource),
+        )));
     }
 
     Ok(())
 }
 
-async fn related_live(target: &str, id: &str) -> laravel::Result<bool> {
+async fn all_related_live(target: &str, ids: &[&str]) -> laravel::Result<bool> {
+    if ids.is_empty() {
+        return Ok(true);
+    }
+
     // INTENTIONAL: a relation id that is not a UUID is not a live related record.
-    let Ok(uuid) = id.parse::<Uuid>() else {
+    let Ok(mut uuids) = ids.iter().map(|id| id.parse::<Uuid>()).collect::<Result<Vec<_>, _>>() else {
         return Ok(false);
     };
+    uuids.sort_unstable();
+    uuids.dedup();
+    let expected = u64::try_from(uuids.len())?;
 
     if target == AUTH_USERS {
-        return Ok(User::query().filter(User::id.eq(uuid)).first().await?.is_some());
+        let found = User::query().filter(User::id.is_in(&uuids)).count().await?;
+        return Ok(found == expected);
     }
 
     if !target
@@ -322,13 +331,12 @@ async fn related_live(target: &str, id: &str) -> laravel::Result<bool> {
         return Ok(false);
     }
 
-    let sql = format!("SELECT 1 AS found FROM \"{target}\" WHERE id = $1::uuid AND deleted_at IS NULL");
-    Ok(connection
-        .query(AssertSqlSafe(sql))
-        .bind(uuid)
-        .select_one()
-        .await?
-        .is_some())
+    let found = db::table(target)
+        .filter(col("id").is_in(&uuids) & col("deleted_at").is_null())
+        .count()
+        .await?;
+
+    Ok(found == expected)
 }
 
 fn check_type(field: &FieldDef, value: &Value) -> Result<(), String> {

@@ -3,33 +3,25 @@
 
 use laravel::prelude::*;
 
-use crate::support::api::ApiError;
+use crate::http::middleware::{bearer_principal, challenge, missing_token};
 use crate::support::api::authorized::Caller;
 use crate::support::api::document;
 use crate::support::authz::Action;
 use crate::support::registry::{Registry, ResourceDef};
-use crate::support::tokens;
 
 pub async fn index(request: Request) -> laravel::Result<Response> {
     let snapshot = laravel::resolve::<Registry>().await?.snapshot().await?;
 
-    let (caller, anonymous) = match request.bearer_token() {
-        Some(raw) => {
-            let Some(principal) = tokens::authenticate(raw).await? else {
-                return Ok(ApiError::unauthenticated("token is invalid, expired or revoked").into_response());
-            };
-
-            (Caller::of(&principal), false)
-        }
-        None => {
+    let (caller, anonymous) = match bearer_principal(&request).await? {
+        Err(error) => return Ok(challenge(error)),
+        Ok(Some(principal)) => (Caller::of(&principal), false),
+        Ok(None) => {
             let allows_anonymous = snapshot
                 .resources()
                 .any(|resource| resource.enabled && resource.allow_anonymous_access);
 
             if !allows_anonymous {
-                return Ok(
-                    ApiError::unauthenticated("send a credential as `Authorization: Bearer <token>`").into_response(),
-                );
+                return Ok(challenge(missing_token()));
             }
 
             (Caller::anonymous(&snapshot), true)

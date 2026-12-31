@@ -303,6 +303,7 @@ impl Rows {
             offset: 0,
             fields: Vec::new(),
             reveal: false,
+            search_any: Vec::new(),
         };
         let found = sql::list(&self.resource, &query, &filters, claims)
             .query()?
@@ -716,6 +717,76 @@ async fn equality_rules_compare_ids_and_timestamps_as_text(app: Application) -> 
             std::slice::from_ref(expected),
             "memory: {filters}"
         );
+    }
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn id_rules_compare_as_uuid_only_for_canonical_values(app: Application) -> laravel::Result<()> {
+    let first = json!({ "value": "first" });
+    let second = json!({ "value": "second" });
+    let rows = Rows::store(
+        &app,
+        vec![
+            ("2026-01-15T10:30:00Z", first.clone()),
+            ("2026-01-15T10:30:00Z", second.clone()),
+        ],
+    )
+    .await?;
+    let id = rows.rows[0].0;
+    let other = rows.rows[1].0;
+    let upper = id.to_string().to_uppercase();
+    let simple = id.simple().to_string();
+    let claims = Claims {
+        id: Some(id.to_string()),
+    };
+
+    for (filter, as_uuid, expected) in [
+        (
+            json!({ "field": "id", "operator": "eq", "claim": "id" }),
+            true,
+            vec![first.clone()],
+        ),
+        (
+            json!({ "field": "id", "operator": "in", "values": [id, other] }),
+            true,
+            vec![first.clone(), second.clone()],
+        ),
+        (
+            json!({ "field": "id", "operator": "nin", "values": [id] }),
+            true,
+            vec![second.clone()],
+        ),
+        (
+            json!({ "field": "id", "operator": "eq", "value": upper }),
+            false,
+            vec![],
+        ),
+        (
+            json!({ "field": "id", "operator": "eq", "value": simple }),
+            false,
+            vec![],
+        ),
+        (
+            json!({ "field": "id", "operator": "neq", "value": upper }),
+            false,
+            vec![first.clone(), second.clone()],
+        ),
+        (
+            json!({ "field": "id", "operator": "in", "values": [upper, other] }),
+            false,
+            vec![second.clone()],
+        ),
+    ] {
+        let filters = json!([filter]);
+        let SqlFilter::Clause { sql, .. } = filters_to_sql(&parse_filters(&filters).expect("filters parse"), &claims)
+        else {
+            panic!("expected a clause for {filters}");
+        };
+
+        assert_eq!(sql.contains("?::uuid"), as_uuid, "{sql}");
+        rows.assert_admits_data(filters, &claims, &expected).await?;
     }
 
     Ok(())

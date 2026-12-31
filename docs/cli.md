@@ -260,7 +260,7 @@ charter assistant
 
 ## Other commands
 
-The same binary also ships framework commands for migrations, cache, queues, the scheduler, and workflows. `migrate` applies pending schema changes. `queue:work` and `schedule:work` run background work. `inspire` prints a quote and is scheduled hourly.
+The same binary also ships framework commands for migrations, cache, queues, the scheduler, and workflows. `migrate` applies pending schema changes. `queue:work` and `schedule:work` run background work.
 
 ```sh
 charter list

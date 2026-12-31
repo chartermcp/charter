@@ -55,6 +55,11 @@ pub struct Charter {
     #[env("CHARTER_DOCS_CACHE_TTL", default = 30)]
     pub docs_cache_ttl: i64,
 
+    /// Days to keep finished webhook deliveries, expired or revoked tokens, and failed queue jobs.
+    /// `0` keeps them forever.
+    #[env("CHARTER_PRUNE_AFTER_DAYS", default = 30)]
+    pub prune_after_days: u32,
+
     /// Hide `/openapi.json`, `/openapi.yaml`, and `/.well-known/api-catalog`.
     #[env("CHARTER_DISABLE_OPENAPI", default = false)]
     pub disable_openapi: bool,
@@ -79,6 +84,11 @@ pub struct Charter {
     /// Falls back to the request origin when unset.
     #[env("CHARTER_BASE_URL")]
     pub base_url: Option<String>,
+
+    /// Comma-separated IP addresses or networks of reverse proxies whose `X-Forwarded-*` headers
+    /// are trusted. `*` trusts whichever proxy connects. Empty trusts none.
+    #[env("CHARTER_TRUSTED_PROXIES", default = "")]
+    pub trusted_proxies: String,
 
     /// Name of the operator admin role (registry tools, and later user management).
     #[env("CHARTER_ADMIN_ROLE", default = "admin")]
@@ -154,6 +164,15 @@ impl Charter {
 
     pub fn allows_signup(&self) -> bool {
         self.allow_signup
+    }
+
+    /// Entries of `CHARTER_TRUSTED_PROXIES`.
+    pub fn trusted_proxies(&self) -> Vec<&str> {
+        self.trusted_proxies
+            .split(',')
+            .map(str::trim)
+            .filter(|proxy| !proxy.is_empty())
+            .collect()
     }
 
     /// Provider names from `CHARTER_AI_DISABLED_PROVIDERS`, lowercased and trimmed.

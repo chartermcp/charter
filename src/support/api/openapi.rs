@@ -11,7 +11,8 @@ use super::query::{self, Column, Op, SystemColumn};
 use laravel::time::{Dates, ToSpan};
 
 use crate::config::charter::{AuthMode, Charter};
-use crate::support::registry::{FieldDef, FieldKind, OnDelete, Relation, ResourceDef};
+use crate::support::registry::{FieldDef, FieldKind, ResourceDef};
+use crate::support::relation::{OnDelete, Relation};
 use crate::support::sensitive::MASK;
 
 pub(crate) const EXAMPLE_UUID: &str = "00000000-0000-4000-8000-000000000000";
@@ -2039,7 +2040,7 @@ fn auth_paths(paths: &mut Map<String, Value>) {
                     "tags": ["Auth"],
                     "operationId": "issueTokenFromSession",
                     "summary": "Issue an access token for the current web session after SSO",
-                    "description": "Requires a web session cookie from the SSO/login UI. CSRF applies. A body without a JSON Content-Type returns 415.",
+                    "description": "Requires a web session cookie from the SSO/login UI. CSRF applies. Rate limited to 10 requests per minute. A body without a JSON Content-Type returns 415.",
                     "requestBody": {
                         "required": false,
                         "content": {
@@ -2064,6 +2065,7 @@ fn auth_paths(paths: &mut Map<String, Value>) {
                         },
                         "401": { "$ref": "#/components/responses/Unauthenticated" },
                         "415": { "$ref": "#/components/responses/JsonUnsupportedMediaType" },
+                        "429": { "$ref": "#/components/responses/TooManyRequests" },
                     }
                 }
             }),
@@ -2171,7 +2173,7 @@ fn auth_paths(paths: &mut Map<String, Value>) {
                     "tags": ["Auth"],
                     "operationId": "changePassword",
                     "summary": "Change the authenticated user's password",
-                    "description": "Changes the authenticated user's password. A wrong `current_password` returns 422. 401 means the bearer token is missing, invalid, expired, or revoked. A body without a JSON Content-Type returns 415.",
+                    "description": "Changes the authenticated user's password. Rate limited to 10 requests per minute. A wrong `current_password` returns 422. 401 means the bearer token is missing, invalid, expired, or revoked. A body without a JSON Content-Type returns 415.",
                     "security": [{ "bearerAuth": [] }],
                     "requestBody": {
                         "required": true,
@@ -2186,6 +2188,7 @@ fn auth_paths(paths: &mut Map<String, Value>) {
                         "400": { "$ref": "#/components/responses/BadRequest" },
                         "401": { "$ref": "#/components/responses/Unauthenticated" },
                         "415": { "$ref": "#/components/responses/JsonUnsupportedMediaType" },
+                        "429": { "$ref": "#/components/responses/TooManyRequests" },
                         "422": {
                             "description": "Validation failed, including a wrong current password.",
                             "content": {

@@ -26,7 +26,7 @@ pub use resource::{Resource, ResourceFactory};
 pub use resource_field::ResourceField;
 pub use role::{Role, RoleFactory, validate_role_name};
 pub use role_user::RoleUser;
-pub use token::{AccessToken, AccessTokenFactory};
+pub use token::{AccessToken, AccessTokenFactory, TokenStatus};
 pub use user::{User, UserFactory, normalize_email, validate_user_email, validate_user_name, validate_user_password};
 pub use webhook::{Webhook, WebhookFactory, WebhookHeader};
 pub use webhook_delivery::{WebhookDelivery, WebhookDeliveryFactory};

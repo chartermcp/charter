@@ -1,5 +1,7 @@
 mod access;
+mod batched_lists;
 mod dashboard;
+mod fields;
 mod permissions;
 mod profile;
 mod record_permissions;
@@ -7,6 +9,7 @@ mod records;
 mod resources;
 mod sensitive;
 mod system;
+mod tokens;
 mod users_tokens;
 mod webhooks;
 

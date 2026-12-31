@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
 use laravel::inertia::{self, Page, props};
@@ -9,16 +9,16 @@ use serde::Serialize;
 use serde_json::{Map, Value, json};
 
 use crate::actions::fields::AUTH_USERS;
+use crate::actions::records;
 use crate::http::handlers::console::resources::{find_resource_or_404, readable_record_count, table_exists};
 use crate::models::{Permission, Resource, Role, User};
 use crate::support::api::authorized::{Caller, Grant, Plan, record_id};
 use crate::support::api::document;
-use crate::support::api::query::{self, MAX_OFFSET, Param};
+use crate::support::api::query::{ListQuery, MAX_OFFSET};
 use crate::support::api::sql;
 use crate::support::api::write::{Mode, WriteFailure};
 use crate::support::api::{ApiError, ApiErrors};
-use crate::support::authz::{Action, Claims};
-use crate::support::ledger::{self, Entry, RecordChange};
+use crate::support::authz::Action;
 use crate::support::registry::{FieldDef, FieldKind, Registry, ResourceDef, Snapshot};
 use crate::support::sensitive;
 
@@ -106,9 +106,8 @@ pub async fn index(
         return Err(laravel::abort(404));
     };
 
-    let caller = caller_for(&user).await?;
+    let caller = Caller::for_user(&user).await?;
     let capabilities = capabilities_for(&resource_def, &caller);
-    let record_count = readable_record_count(&resource_def, caller.clone()).await?;
     let requested_page = query.page.unwrap_or(1).max(1);
     let per_page = query.per_page.unwrap_or(25).clamp(1, 100);
     let max_page = MAX_OFFSET / per_page + 1;
@@ -150,7 +149,7 @@ pub async fn index(
                     page_num = last_page;
                     match list_records(
                         &resource_def,
-                        caller,
+                        caller.clone(),
                         page_num,
                         per_page,
                         sort.as_deref(),
@@ -170,6 +169,11 @@ pub async fn index(
         }
     };
 
+    let record_count = if search.is_none() && error_message.is_none() {
+        total
+    } else {
+        readable_record_count(&resource_def, caller).await?
+    };
     let last_page = last_page_for(total, per_page).min(max_page);
     let fields = build_field_meta(&resource_def, &[], None);
 
@@ -219,7 +223,7 @@ pub async fn create(Authenticated(user): Authenticated<User>, Params(name): Para
         return Err(laravel::abort(404));
     };
 
-    let caller = caller_for(&user).await?;
+    let caller = Caller::for_user(&user).await?;
     let capabilities = capabilities_for(&resource_def, &caller);
     let create_grant = resource_def.grant(Action::Create, &caller.role_ids);
     let writable = create_grant.as_ref().map_or(&[][..], |grant| grant.fields.as_slice());
@@ -276,7 +280,7 @@ pub async fn store(
         return Err(laravel::abort(404));
     };
 
-    let caller = caller_for(&user).await?;
+    let caller = Caller::for_user(&user).await?;
     let body = jsonapi_body(&resource_def, None, input.attributes)?;
 
     let access = match Grant::check(Arc::clone(&resource_def), Action::Create, caller, false).map_err(ApiErrors::from) {
@@ -288,15 +292,14 @@ pub async fn store(
         Err(errors) => invalid!(record => format_api_errors(&errors)),
     };
 
-    let (statement, attributes) = access.insert()?;
-    let row = statement.query()?.use_write_connection().select_one().await?;
-    let saved = match document::saved_record(&access.resource, attributes, row.as_ref(), access.reveal)? {
+    let saved = match records::create(&access).await? {
         Ok(doc) => doc,
         Err(error) => invalid!(record => error.detail),
     };
 
-    let id = saved_id(&saved)?;
-    ledger::record_change(RecordChange::Created, &resource_def, id, attributes).await?;
+    let id = saved["data"]["id"]
+        .as_str()
+        .ok_or_else(|| laravel::Error::msg("a write saved no row"))?;
     inertia::flash("toast", format!("Created record in `{}`.", resource_model.name))?;
 
     Ok(Redirect::to(format!(
@@ -317,7 +320,7 @@ pub async fn edit(
     };
 
     let id = record_id(&resource_def, &raw_id).map_err(|_| laravel::abort(404))?;
-    let caller = caller_for(&user).await?;
+    let caller = Caller::for_user(&user).await?;
     let capabilities = capabilities_for(&resource_def, &caller);
 
     let update_grant = resource_def.grant(Action::Update, &caller.role_ids);
@@ -329,8 +332,7 @@ pub async fn edit(
         .show(id, reveal.then_some("reveal=true"))
         .map_err(|_| laravel::abort(400))?;
 
-    let row = access.show()?.query()?.select_one().await?;
-    let found = document::found(&access.resource, row.as_ref(), access.reveal)?.ok_or_else(|| laravel::abort(404))?;
+    let found = records::show(&access).await?.ok_or_else(|| laravel::abort(404))?;
     let current = found["data"]["attributes"].as_object();
     let fields = build_field_meta(&resource_def, writable, current);
 
@@ -379,8 +381,7 @@ pub async fn update(
     };
 
     let id = record_id(&resource_def, &raw_id).map_err(|_| laravel::abort(404))?;
-    let caller = caller_for(&user).await?;
-    let previous = readable_attributes(&resource_def, caller.clone(), id).await?;
+    let caller = Caller::for_user(&user).await?;
     let body = jsonapi_body(&resource_def, Some(id), input.attributes)?;
 
     let access = match Grant::check(Arc::clone(&resource_def), Action::Update, caller, true).map_err(ApiErrors::from) {
@@ -392,23 +393,9 @@ pub async fn update(
         Err(errors) => invalid!(record => format_api_errors(&errors)),
     };
 
-    let (statement, attributes) = access.update()?;
-    let row = statement.query()?.use_write_connection().select_one().await?;
-    let saved = match document::saved_record(&access.resource, attributes, row.as_ref(), access.reveal)? {
-        Ok(doc) => doc,
-        Err(error) => invalid!(record => error.detail),
-    };
-
-    record_update(
-        &resource_def,
-        id,
-        attribute_changes(
-            &resource_def,
-            previous.as_ref(),
-            saved["data"]["attributes"].as_object(),
-        ),
-    )
-    .await?;
+    if let Err(error) = records::update(&access).await? {
+        invalid!(record => error.detail);
+    }
 
     inertia::flash("toast", "Saved record changes.")?;
 
@@ -429,19 +416,14 @@ pub async fn destroy(
     };
 
     let id = record_id(&resource_def, &raw_id).map_err(|_| laravel::abort(404))?;
-    let caller = caller_for(&user).await?;
-    let previous = readable_attributes(&resource_def, caller.clone(), id).await?;
+    let caller = Caller::for_user(&user).await?;
     let access = Grant::check(Arc::clone(&resource_def), Action::Delete, caller, true)
         .map_err(|_| laravel::abort_with(403, "Your role does not allow deleting this record."))?
         .delete(id);
 
-    let deleted = access.delete()?.query()?.update_returning().await?;
-    if deleted.is_none() {
+    if !records::delete(&access).await? {
         return Err(laravel::abort(404));
     }
-
-    let attributes = previous.unwrap_or_default();
-    ledger::record_change(RecordChange::Deleted, &resource_def, id, &attributes).await?;
 
     inertia::flash("toast", format!("Soft-deleted record `{id}`."))?;
 
@@ -465,24 +447,6 @@ fn capabilities_for(resource: &ResourceDef, caller: &Caller) -> Capabilities {
         can_update: !resource.read_only && resource.grant(Action::Update, &caller.role_ids).is_some(),
         can_delete: !resource.read_only && resource.grant(Action::Delete, &caller.role_ids).is_some(),
     }
-}
-
-pub(crate) async fn caller_for(user: &User) -> laravel::Result<Caller> {
-    let mut role_ids = user
-        .live_roles()
-        .await?
-        .into_iter()
-        .map(|role| role.id)
-        .collect::<Vec<_>>();
-    role_ids.sort_unstable();
-    role_ids.dedup();
-
-    Ok(Caller {
-        role_ids,
-        claims: Claims {
-            id: Some(user.id.to_string()),
-        },
-    })
 }
 
 fn build_field_meta(
@@ -635,55 +599,26 @@ async fn list_records(
     reveal: bool,
 ) -> laravel::Result<Result<Value, ApiErrors>> {
     let offset = page.saturating_sub(1).saturating_mul(per_page).min(MAX_OFFSET);
-    let mut params = Vec::with_capacity(4);
-    params.push((String::from("_limit"), Param::Text(per_page.to_string())));
-    params.push((String::from("_offset"), Param::Text(offset.to_string())));
-    params.push((
-        String::from("_sort"),
-        Param::Text(sort.unwrap_or("-updated_at").to_string()),
-    ));
-    if reveal {
-        params.push((String::from("reveal"), Param::Text(String::from("true"))));
-    }
+    let query = ListQuery::builder()
+        .limit(per_page)
+        .offset(offset)
+        .sort(sort.unwrap_or("-updated_at").to_string())
+        .reveal(reveal)
+        .search(search);
 
-    list_page(resource, caller, params, search).await
-}
-
-fn is_reveal_requested(reveal: Option<&str>, reveal_sensitive: Option<&str>) -> bool {
-    sensitive::requested(reveal) || sensitive::requested(reveal_sensitive)
-}
-
-/// A page of the records `caller` can read, or why there is none.
-async fn list_page(
-    resource: &Arc<ResourceDef>,
-    caller: Caller,
-    params: Vec<(String, Param)>,
-    search: Option<&str>,
-) -> laravel::Result<Result<Value, ApiErrors>> {
     let access = match Grant::check(Arc::clone(resource), Action::Read, caller, false)
         .map_err(ApiErrors::from)
-        .and_then(|grant| grant.list_params(params))
+        .and_then(|grant| grant.list_with(query))
     {
         Ok(access) => access,
         Err(errors) => return Ok(Err(errors)),
     };
 
-    let Plan::List(query) = &access.plan else {
-        return Err(laravel::Error::msg("the authorized plan does not match the handler"));
-    };
-    let search_any = search
-        .map(|term| query::readable_contains_filters(&access.resource, &access.read.fields, term))
-        .unwrap_or_default();
-    let statement = sql::list_matching(
-        &access.resource,
-        query,
-        &access.permission.filters,
-        &access.claims,
-        &search_any,
-    );
-    let rows = statement.query()?.select().await?;
+    records::list(&access).await.map(Ok)
+}
 
-    document::page(&access.resource, &rows, query, access.reveal).map(Ok)
+fn is_reveal_requested(reveal: Option<&str>, reveal_sensitive: Option<&str>) -> bool {
+    sensitive::requested(reveal) || sensitive::requested(reveal_sensitive)
 }
 
 /// The records each relation field can point at, limited to what `caller` can read.
@@ -762,73 +697,89 @@ async fn include_current_options(
 ) -> laravel::Result<()> {
     let present: HashSet<&str> = candidates.iter().map(|option| option.id.as_str()).collect();
     let mut seen = HashSet::new();
-    let missing: Vec<&str> = needed
+    // INTENTIONAL: a stored relation id that is not a UUID is not a picker option.
+    let missing: Vec<Uuid> = needed
         .iter()
         .map(String::as_str)
-        .filter(|id| !present.contains(id) && seen.insert(*id))
+        .filter(|id| !present.contains(id))
+        .filter_map(|id| id.parse().ok())
+        .filter(|id| seen.insert(*id))
         .collect();
 
-    for id in missing {
-        let option = if target == AUTH_USERS {
-            user_option(id).await?
-        } else if let Some(resource) = snapshot.resource(target) {
-            related_option(&resource, caller, id).await?
-        } else {
-            None
-        };
-
-        if let Some(option) = option {
-            candidates.push(option);
-        }
+    if missing.is_empty() {
+        return Ok(());
     }
+
+    let mut found = if target == AUTH_USERS {
+        user_options_by_id(&missing).await?
+    } else if let Some(resource) = snapshot.resource(target) {
+        related_options(&resource, caller, &missing).await?
+    } else {
+        return Ok(());
+    };
+
+    candidates.extend(missing.iter().filter_map(|id| found.remove(id)));
 
     Ok(())
 }
 
-async fn user_option(id: &str) -> laravel::Result<Option<RelationOption>> {
-    // INTENTIONAL: a stored user id that is not a UUID is not a picker option.
-    let Ok(uuid) = id.parse::<Uuid>() else {
-        return Ok(None);
-    };
-    let Some(user) = User::query().filter(User::id.eq(uuid)).first().await? else {
-        return Ok(None);
-    };
+async fn user_options_by_id(ids: &[Uuid]) -> laravel::Result<HashMap<Uuid, RelationOption>> {
+    let users = User::query().filter(User::id.is_in(ids)).get().await?;
 
-    Ok(Some(RelationOption {
-        id: user.id.to_string(),
-        label: format!("{} ({})", user.name, user.email),
-    }))
+    Ok(users
+        .into_iter()
+        .map(|user| {
+            let option = RelationOption {
+                id: user.id.to_string(),
+                label: format!("{} ({})", user.name, user.email),
+            };
+            (user.id, option)
+        })
+        .collect())
 }
 
-async fn related_option(
+async fn related_options(
     resource: &Arc<ResourceDef>,
     caller: &Caller,
-    id: &str,
-) -> laravel::Result<Option<RelationOption>> {
-    // INTENTIONAL: a stored relation id that does not parse is not a picker option.
-    let Ok(uuid) = record_id(resource, id) else {
-        return Ok(None);
+    ids: &[Uuid],
+) -> laravel::Result<HashMap<Uuid, RelationOption>> {
+    let mut options = HashMap::with_capacity(ids.len());
+    let Some(first) = ids.first() else {
+        return Ok(options);
     };
     // INTENTIONAL: a missing read grant or unreadable row means this id is not a picker option.
     let Ok(grant) = Grant::check(Arc::clone(resource), Action::Read, caller.clone(), true) else {
-        return Ok(None);
+        return Ok(options);
     };
-    let Ok(access) = grant.show(uuid, None) else {
-        return Ok(None);
+    let Ok(access) = grant.show(*first, None) else {
+        return Ok(options);
     };
-    let row = access.show()?.query()?.select_one().await?;
-    let Some(found) = document::found(&access.resource, row.as_ref(), access.reveal)? else {
-        return Ok(None);
+    let Plan::Show { fields, .. } = &access.plan else {
+        return Ok(options);
     };
-    let Some(found_id) = found["data"]["id"].as_str() else {
-        return Ok(None);
-    };
-    let attributes = found["data"]["attributes"].as_object();
 
-    Ok(Some(RelationOption {
-        id: found_id.to_string(),
-        label: relation_label(found_id, attributes),
-    }))
+    let rows = sql::show_many(&access.resource, ids, fields, &access.row_filters(), &access.claims)
+        .query()?
+        .select()
+        .await?;
+
+    for row in &rows {
+        let id = row.try_get::<Uuid>("id")?;
+        if let Some(found) = document::object(&access.resource, row, access.reveal)? {
+            options.insert(id, related_option(&found));
+        }
+    }
+
+    Ok(options)
+}
+
+fn related_option(record: &Value) -> RelationOption {
+    let id = record["id"].as_str().unwrap_or_default();
+
+    RelationOption {
+        id: id.to_string(),
+        label: relation_label(id, record["attributes"].as_object()),
+    }
 }
 
 pub(crate) async fn search_relation_options(
@@ -898,22 +849,34 @@ async fn readable_options(
         return Ok(Vec::new());
     }
 
-    let params = vec![
-        (String::from("_limit"), Param::Text(String::from("100"))),
-        (String::from("_sort"), Param::Text(String::from("-updated_at"))),
-    ];
+    let query = ListQuery::builder()
+        .limit(100)
+        .sort(String::from("-updated_at"))
+        .search(search);
     // INTENTIONAL: a missing read grant yields no relation options rather than failing the editor.
-    let Ok(page) = list_page(resource, caller.clone(), params, search).await? else {
+    let Ok(access) = Grant::check(Arc::clone(resource), Action::Read, caller.clone(), false)
+        .map_err(ApiErrors::from)
+        .and_then(|grant| grant.list_with(query))
+    else {
+        return Ok(Vec::new());
+    };
+    let Plan::List(query) = &access.plan else {
         return Ok(Vec::new());
     };
 
-    Ok(parse_record_rows(&page["data"])
-        .into_iter()
-        .map(|RecordRow { id, attributes }| RelationOption {
-            label: relation_label(&id, Some(&attributes)),
-            id,
-        })
-        .collect())
+    let rows = sql::page_matching(&access.resource, query, &access.permission.filters, &access.claims)
+        .query()?
+        .select()
+        .await?;
+
+    let mut options = Vec::with_capacity(rows.len());
+    for row in &rows {
+        if let Some(record) = document::object(&access.resource, row, access.reveal)? {
+            options.push(related_option(&record));
+        }
+    }
+
+    Ok(options)
 }
 
 fn relation_label(id: &str, attributes: Option<&Map<String, Value>>) -> String {
@@ -927,84 +890,6 @@ fn relation_label(id: &str, attributes: Option<&Map<String, Value>>) -> String {
             || id.to_string(),
             |text| format!("{text} ({})", id.get(..8).unwrap_or(id)),
         )
-}
-
-async fn readable_attributes(
-    resource: &Arc<ResourceDef>,
-    caller: Caller,
-    id: Uuid,
-) -> laravel::Result<Option<Map<String, Value>>> {
-    // INTENTIONAL: update/delete still proceed when the previous row cannot be read for the ledger diff.
-    let Ok(grant) = Grant::check(Arc::clone(resource), Action::Read, caller, true) else {
-        return Ok(None);
-    };
-    let Ok(access) = grant.show(id, None) else {
-        return Ok(None);
-    };
-    let row = access.show()?.query()?.select_one().await?;
-    let Some(found) = document::found(&access.resource, row.as_ref(), access.reveal)? else {
-        return Ok(None);
-    };
-
-    Ok(found["data"]["attributes"].as_object().cloned())
-}
-
-fn saved_id(document: &Value) -> laravel::Result<Uuid> {
-    document["data"]["id"]
-        .as_str()
-        .ok_or_else(|| laravel::Error::msg("a write saved no row"))?
-        .parse()
-        .map_err(|_| laravel::Error::msg("a write saved no row"))
-}
-
-async fn record_update(resource: &ResourceDef, id: Uuid, changes: Map<String, Value>) -> laravel::Result<()> {
-    let id = id.to_string();
-    ledger::record(
-        Entry::new("record.updated")
-            .object(json!({ "type": "record", "id": id, "label": resource.name }))
-            .scoped("record_id", &id)
-            .scoped("resource", &resource.name)
-            .scoped("resource_id", resource.id.to_string())
-            .data(json!({
-                "resource": resource.name,
-                "changes": changes,
-            })),
-    )
-    .await?;
-
-    Ok(())
-}
-
-fn attribute_changes(
-    resource: &ResourceDef,
-    previous: Option<&Map<String, Value>>,
-    current: Option<&Map<String, Value>>,
-) -> Map<String, Value> {
-    let mut changes = Map::new();
-    let empty = Map::new();
-    let previous = previous.unwrap_or(&empty);
-    let current = current.unwrap_or(&empty);
-
-    for (name, new) in current {
-        if resource.field(name).is_some_and(|field| field.sensitive)
-            || is_secret_attribute(name)
-            || matches!(name.as_str(), "created_at" | "updated_at")
-        {
-            continue;
-        }
-
-        let old = previous.get(name).unwrap_or(&Value::Null);
-        if old != new {
-            changes.insert(name.clone(), json!({ "old": old, "new": new }));
-        }
-    }
-
-    changes
-}
-
-fn is_secret_attribute(name: &str) -> bool {
-    let name = name.to_ascii_lowercase();
-    name.contains("password") || name.contains("secret") || name.contains("token")
 }
 
 async fn load_role_access(resource: &Resource) -> laravel::Result<Vec<RoleAccessSummary>> {

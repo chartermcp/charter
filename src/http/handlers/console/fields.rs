@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 use crate::actions::fields::{self, AUTH_USERS, CONTENT_TYPES, FieldInput, ON_DELETE, RELATION_TYPES};
 use crate::http::handlers::console::resources::field_usage_map;
 use crate::models::{Field, Resource};
+use crate::support::relation::Relation;
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -51,7 +52,7 @@ pub struct SaveFieldInput {
 
 pub async fn index() -> laravel::Result<Page> {
     let usage_map = field_usage_map().await?;
-    let mut rows = Field::all_live()
+    let rows = Field::all_live()
         .await?
         .into_iter()
         .map(|field| FieldLibraryRow {
@@ -63,20 +64,18 @@ pub async fn index() -> laravel::Result<Page> {
             description: field.description,
             content_type: field.content_type,
             enum_values: field.enum_values,
-            relations: field.relations,
+            relations: field.relations.map(Relation::normalize),
             sensitive: field.sensitive,
             created_at: field.created_at.to_string(),
             updated_at: field.updated_at.to_string(),
         })
         .collect::<Vec<_>>();
-    rows.sort_by(|left, right| left.name.cmp(&right.name));
 
     let mut relation_targets = Resource::all_live()
         .await?
         .into_iter()
         .map(|resource| resource.name)
         .collect::<Vec<_>>();
-    relation_targets.sort();
     relation_targets.push(AUTH_USERS.to_string());
 
     Ok(inertia::render(
@@ -92,7 +91,7 @@ pub async fn index() -> laravel::Result<Page> {
 }
 
 pub async fn store(Valid(input): Valid<SaveFieldInput>) -> laravel::Result<Redirect> {
-    let field_input = to_field_input(input);
+    let field_input = to_field_input(input, None);
     let created = match fields::create(field_input).await {
         Ok(field) => field,
         Err(error) => invalid!(name => error.to_string()),
@@ -104,8 +103,14 @@ pub async fn store(Valid(input): Valid<SaveFieldInput>) -> laravel::Result<Redir
 }
 
 pub async fn update(Params(id): Params<Uuid>, Valid(input): Valid<SaveFieldInput>) -> laravel::Result<Redirect> {
-    Field::find_live_or_fail(id).await?;
-    let field_input = to_field_input(input);
+    let field = Field::find_live_or_fail(id).await?;
+    // The editor has no alias input, so carry over the stored one...
+    let alias = field
+        .relations
+        .as_ref()
+        .and_then(Relation::from_stored)
+        .and_then(|relation| relation.name);
+    let field_input = to_field_input(input, alias);
     let updated = match fields::update(id, field_input).await {
         Ok(field) => field,
         Err(error) => invalid!(name => error.to_string()),
@@ -123,7 +128,7 @@ pub async fn destroy(Params(id): Params<Uuid>) -> laravel::Result<Redirect> {
     Ok(Redirect::to("/console/fields"))
 }
 
-fn to_field_input(input: SaveFieldInput) -> FieldInput {
+fn to_field_input(input: SaveFieldInput, alias: Option<String>) -> FieldInput {
     let enum_values = if input.field_type == "enum" {
         let values = input
             .enum_values
@@ -145,6 +150,9 @@ fn to_field_input(input: SaveFieldInput) -> FieldInput {
         }
         if let Some(relation_type) = input.relation_type.filter(|value| !value.trim().is_empty()) {
             map.insert(String::from("type"), json!(relation_type.trim()));
+        }
+        if let Some(alias) = alias {
+            map.insert(String::from("name"), json!(alias));
         }
         if let Some(on_delete) = input.relation_on_delete.filter(|value| !value.trim().is_empty()) {
             map.insert(String::from("onDelete"), json!(on_delete.trim()));

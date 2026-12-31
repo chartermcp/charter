@@ -1,5 +1,6 @@
 use std::cmp::Ordering;
 
+use laravel::str::Uuid;
 use serde_json::{Number, Value};
 
 use super::resolve::Claims;
@@ -225,9 +226,17 @@ fn compile_membership(field: &str, values: &[Value], positive: bool) -> Result<C
         return Err(());
     }
 
+    let text_binds = values.iter().map(json_to_text_bind);
+
+    if field == "id" && has_only_canonical_uuids(values) {
+        return Ok(Compiled {
+            sql: one_of("\"id\"", "?::uuid", values.len(), positive),
+            binds: text_binds.collect(),
+        });
+    }
+
     let column = column_expr(field);
     let as_text = one_of(&column, "?", values.len(), positive);
-    let text_binds = values.iter().map(json_to_text_bind);
 
     if is_system_column(field) || values.iter().all(|value| rule_number(value).is_none()) {
         return Ok(Compiled {
@@ -253,6 +262,19 @@ fn compile_membership(field: &str, values: &[Value], positive: bool) -> Result<C
         ),
         binds,
     })
+}
+
+/// Whether every value is null or spelled exactly as `"id"::text` renders a uuid, so comparing as
+/// uuid matches the same rows. PostgreSQL would also accept uppercase and unhyphenated spellings.
+fn has_only_canonical_uuids(values: &[Value]) -> bool {
+    let mut present = values.iter().filter(|value| !value.is_null()).peekable();
+
+    present.peek().is_some()
+        && present.all(|value| {
+            value
+                .as_str()
+                .is_some_and(|text| text.parse::<Uuid>().is_ok_and(|id| id.to_string() == text))
+        })
 }
 
 fn one_of(column: &str, placeholder: &str, count: usize, positive: bool) -> String {
@@ -350,6 +372,7 @@ fn is_system_column(field: &str) -> bool {
 }
 
 /// System columns compare as text so claim and literal binds, which are text, match their types.
+/// Membership of canonical uuids in `id` skips this and compares as uuid.
 /// Timestamps render as `2026-01-15T10:30:00Z`, which orders the same as the instants.
 fn column_expr(field: &str) -> String {
     if field == "created_at" || field == "updated_at" {

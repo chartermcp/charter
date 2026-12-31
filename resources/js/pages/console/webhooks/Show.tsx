@@ -193,7 +193,7 @@ export default function WebhooksShow({ webhook, deliveries, attempts, eventCatal
                                     </td>
                                     <td className="py-3 pr-3 text-muted">{delivery.attempts}</td>
                                     <td className="py-3 pr-4 text-right">
-                                        {delivery.status !== 'succeeded' && (
+                                        {delivery.status === 'failed' && (
                                             <ConsoleButton
                                                 variant="secondary"
                                                 size="sm"

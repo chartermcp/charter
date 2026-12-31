@@ -16,7 +16,7 @@ Trusted local operator. No token. Records have no CLI commands.
 | Ledger | `ledger:list`, `ledger:view`, `ledger:history`, `ledger:summary` (`ledger:list --follow` only long enough to see a new row) |
 | Config | `config:export --path <temp.toml>`, `config:import --path <temp.toml>` (preview only) |
 | MCP | `mcp:instructions`, `mcp:stdio` |
-| Other | `list`, `license:status`, `serve`, `assistant` (load or unavailable; a model key is optional), `inspire` |
+| Other | `list`, `license:status`, `serve`, `version`, `assistant` (load or unavailable; a model key is optional) |
 
 `resources`, `fields`, `roles`, `permissions`, `users`, `tokens`, and `ledger` without a subcommand are interactive menus. Prefer the colon commands. Pass ids so attach, create, and update do not wait on a prompt. There is no CLI `fields:detach`; detach through the console or MCP `fields_detach`.
 

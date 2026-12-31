@@ -1,4 +1,4 @@
-//! Boot-time webhook env warnings and an in-process queue worker for `serve`.
+//! Boot-time webhook env warnings.
 
 use laravel::config::{Config, Env};
 use laravel::container::Container;
@@ -19,9 +19,7 @@ impl ServiceProvider for WebhookServiceProvider {
             return Ok(());
         }
 
-        crate::support::webhooks::warm_enabled().await;
         crate::support::webhooks::warn_missing_env_on_boot().await;
-        crate::support::webhooks::start_serve_worker();
         Ok(())
     }
 }

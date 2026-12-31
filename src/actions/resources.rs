@@ -25,6 +25,7 @@ pub async fn validate_name(name: &str) -> Result<(), String> {
     names::validate_resource_name(name)?;
 
     let name = names::normalize_identifier(name);
+    names::validate_resource_name(&name)?;
     let taken = Resource::query()
         .filter(Resource::name.eq(name.as_str()))
         .first()

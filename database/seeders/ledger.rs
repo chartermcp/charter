@@ -101,7 +101,11 @@ fn object_for(action: &str) -> Value {
 fn summary_for(action: &str) -> Value {
     match action {
         "role.assigned" => json!({ "role": "editor", "user": "seeded" }),
-        "record.updated" => json!({ "changes": { "status": { "old": "draft", "new": "published" } } }),
+        "record.updated" => json!({
+            "resource": "articles",
+            "attributes": { "status": "published" },
+            "changes": { "status": { "old": "draft", "new": "published" } },
+        }),
         "field.attached" => json!({ "field": "status", "resource": "articles" }),
         _ => json!({}),
     }

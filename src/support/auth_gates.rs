@@ -15,14 +15,6 @@ pub fn require_password_mode() -> Result<(), ApiError> {
     }
 }
 
-pub fn require_signup_enabled() -> Result<(), ApiError> {
-    if charter().allows_signup() {
-        Ok(())
-    } else {
-        Err(ApiError::forbidden("signups are disabled"))
-    }
-}
-
 /// Providers with both client id and secret set in the environment.
 pub fn configured_sso_providers() -> Vec<&'static str> {
     [

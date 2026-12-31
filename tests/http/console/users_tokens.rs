@@ -1,5 +1,6 @@
-use app::models::{AccessToken, Role, User};
+use app::models::{AccessToken, Role, TokenStatus, User};
 use laravel::testing::prelude::*;
+use laravel::time::{Dates, ToSpan};
 
 use super::create_admin;
 
@@ -89,6 +90,99 @@ async fn admin_can_manage_users_bulk_actions_and_tokens(app: Application) -> lar
         .assert_ok()
         .assert_inertia();
     assert_eq!(users_page.page().component, "console/users/Index");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn updating_a_user_keeps_spaces_in_the_password(app: Application) -> laravel::Result<()> {
+    let (admin, _) = create_admin().await?;
+    let user = User::factory().create().await?;
+    let path = format!("/console/users/{}", user.id);
+
+    app.patch(&path)
+        .acting_as(&admin)
+        .json(json!({ "name": "Grace", "email": user.email, "password": " padded-secret " }))
+        .await
+        .assert_redirect_to("/console/users");
+
+    let user = User::find_or_fail(user.id).await?;
+    assert!(laravel::hash::check(" padded-secret ", user.password.as_ref().expect("password")).await);
+
+    app.patch(&path)
+        .acting_as(&admin)
+        .json(json!({ "name": "Grace", "email": user.email, "password": "x" }))
+        .await
+        .assert_invalid(&["password"]);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn bulk_revocation_leaves_expired_tokens_alone(app: Application) -> laravel::Result<()> {
+    let (admin, _) = create_admin().await?;
+    let user_id = User::factory().create().await?.id;
+    let active = AccessToken::factory()
+        .state(move |token, _| token.user_id(user_id))
+        .create()
+        .await?;
+    let expired = AccessToken::factory()
+        .state(move |token, _| {
+            token
+                .user_id(user_id)
+                .expires_at(laravel::now().timestamp().minus(1.hour()))
+        })
+        .create()
+        .await?;
+
+    app.post("/console/users/bulk")
+        .acting_as(&admin)
+        .json(json!({ "action": "revoke_tokens", "user_ids": [user_id] }))
+        .await
+        .assert_redirect_to("/console/users");
+
+    assert_eq!(
+        AccessToken::find_or_fail(active.id).await?.status(),
+        TokenStatus::Revoked
+    );
+    assert_eq!(
+        AccessToken::find_or_fail(expired.id).await?.status(),
+        TokenStatus::Expired
+    );
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn profile_password_and_token_routes_are_throttled(app: Application) -> laravel::Result<()> {
+    let (admin, _) = create_admin().await?;
+    let attempt = json!({ "current_password": "wrong-password", "password": "new-secret-password" });
+
+    for _ in 0..10 {
+        app.put("/console/profile/password")
+            .acting_as(&admin)
+            .json(attempt.clone())
+            .await
+            .assert_invalid(&["current_password"]);
+    }
+    app.put("/console/profile/password")
+        .acting_as(&admin)
+        .json(attempt)
+        .await
+        .assert_too_many_requests();
+
+    for _ in 0..10 {
+        app.post("/console/profile/tokens")
+            .acting_as(&admin)
+            .json(json!({ "name": "cli" }))
+            .await
+            .assert_redirect_to("/console/profile");
+    }
+    app.post("/console/profile/tokens")
+        .acting_as(&admin)
+        .json(json!({ "name": "cli" }))
+        .await
+        .assert_too_many_requests();
 
     Ok(())
 }

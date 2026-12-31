@@ -1,5 +1,6 @@
 use std::collections::HashSet;
 
+use laravel::db;
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::CallToolResult;
 use rmcp::{tool, tool_router};
@@ -9,9 +10,9 @@ use serde_json::{Map, Value, json};
 
 use super::permissions::{Actions, grant_actions};
 use super::{Charter, OneOrMany, listing, lookup, message, to_json};
-use crate::actions::permissions::Rules;
+use crate::actions::permissions::{self, Rules};
 use crate::actions::roles;
-use crate::models::{Permission, Resource, Role, User};
+use crate::models::{Resource, Role, User};
 use crate::support::authz::Action;
 
 #[derive(Deserialize, JsonSchema)]
@@ -83,7 +84,11 @@ impl Charter {
     async fn roles_view(&self, Parameters(RoleRef { role }): Parameters<RoleRef>) -> CallToolResult {
         self.run(async {
             let role = lookup::role(&role).await?;
-            let permissions = role.permissions().get().await?;
+            let permissions = permissions::list(Some(role.id), None)
+                .await?
+                .into_iter()
+                .map(|listed| listed.permission)
+                .collect::<Vec<_>>();
 
             Ok(json!({ "role": to_json(&role)?, "permissions": to_json(&permissions)? }))
         })
@@ -105,32 +110,35 @@ impl Charter {
                 None => None,
             };
 
-            let role = roles::create(&input.name, input.description).await?;
-            let mut value = Map::new();
-            value.insert("role".into(), to_json(&role)?);
+            db::transaction(async move |_| {
+                let role = roles::create(&input.name, input.description).await?;
+                let mut value = Map::new();
+                value.insert("role".into(), to_json(&role)?);
 
-            if let Some(grants) = grants {
-                let mut created = Vec::with_capacity(grants.iter().map(|grant| grant.actions.len()).sum());
+                if let Some(grants) = grants {
+                    let mut created = Vec::with_capacity(grants.iter().map(|grant| grant.actions.len()).sum());
 
-                for grant in grants {
-                    created.extend(grant_actions(&role, &grant.resource, grant.actions, grant.rules).await?);
+                    for grant in grants {
+                        created.extend(grant_actions(&role, &grant.resource, grant.actions, grant.rules).await?);
+                    }
+
+                    value.insert("permissions".into(), to_json(&created)?);
                 }
 
-                value.insert("permissions".into(), to_json(&created)?);
-            }
+                if let Some(users) = users {
+                    let mut assignments = Vec::with_capacity(users.len());
 
-            if let Some(users) = users {
-                let mut assignments = Vec::with_capacity(users.len());
+                    for user in &users {
+                        let assigned = roles::assign(&role, user).await?;
+                        assignments.push(json!({ "user": user.email, "assigned": assigned }));
+                    }
 
-                for user in &users {
-                    let assigned = roles::assign(&role, user).await?;
-                    assignments.push(json!({ "user": user.email, "assigned": assigned }));
+                    value.insert("assignments".into(), json!(assignments));
                 }
 
-                value.insert("assignments".into(), json!(assignments));
-            }
-
-            Ok(Value::Object(value))
+                Ok(Value::Object(value))
+            })
+            .await
         })
         .await
     }
@@ -281,19 +289,18 @@ async fn prepare_grants(grants: Vec<RoleGrant>) -> laravel::Result<Vec<PreparedG
             }
         }
 
-        let fields = Value::Array(grant.fields.iter().cloned().map(Value::String).collect());
-        Permission::validate_payload(&fields, grant.filters.as_ref(), grant.checks.as_ref())
-            .map_err(|error| laravel::Error::msg(error.to_string()))?;
+        let rules = Rules {
+            fields: grant.fields,
+            filters: grant.filters,
+            checks: grant.checks,
+            description: grant.description,
+        };
+        let rules = permissions::validate(&resource, rules).await?;
 
         prepared.push(PreparedGrant {
             resource,
             actions,
-            rules: Rules {
-                fields: grant.fields,
-                filters: grant.filters,
-                checks: grant.checks,
-                description: grant.description,
-            },
+            rules,
         });
     }
 

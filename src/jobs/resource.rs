@@ -1,4 +1,4 @@
-use laravel::db;
+use laravel::db::{self, AssertSqlSafe};
 use laravel::queue::{Queueable, job};
 use laravel::str::Uuid;
 
@@ -45,6 +45,13 @@ pub async fn create_table(name: &str) -> laravel::Result<bool> {
             table.index("data").algorithm("gin");
         })
         .await?;
+
+    // Unnamed so PostgreSQL picks a free name even when the table name nears the identifier limit...
+    let index = format!(
+        "CREATE INDEX ON \"{}\" (updated_at DESC NULLS LAST, id) WHERE deleted_at IS NULL",
+        name.replace('"', "\"\"")
+    );
+    connection.query(AssertSqlSafe(index)).statement().await?;
 
     Ok(true)
 }

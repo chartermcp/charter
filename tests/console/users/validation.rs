@@ -60,3 +60,44 @@ async fn taken_emails_exclude_the_given_user(_app: Application) -> laravel::Resu
 
     Ok(())
 }
+
+#[laravel::test]
+async fn email_availability_ignores_case_and_tolerates_existing_duplicates(_app: Application) -> laravel::Result<()> {
+    let user = User::factory()
+        .state(|user, _| user.email("Ada@Example.com"))
+        .create()
+        .await?;
+    let other = User::factory()
+        .state(|user, _| user.email("grace@example.com"))
+        .create()
+        .await?;
+
+    let error = User::ensure_email_available("ada@example.com", Some(other.id))
+        .await
+        .expect_err("taken");
+    assert!(error.to_string().contains("email `ada@example.com` is already taken"));
+    assert!(User::ensure_email_available("GRACE@example.com", None).await.is_err());
+    assert!(User::ensure_email_available("new@example.com", None).await.is_ok());
+
+    User::factory()
+        .state(|user, _| user.email("ADA@example.com"))
+        .create()
+        .await?;
+    laravel::db::query!("DROP INDEX users_lower_email_index")
+        .statement()
+        .await?;
+    laravel::db::query!(
+        "DELETE FROM migrations WHERE migration = '2026_12_31_100001_add_lower_email_index_to_users_table'"
+    )
+    .statement()
+    .await?;
+    assert_eq!(laravel::db::migrate().await?, 1);
+
+    assert!(
+        User::ensure_email_available("ada@example.com", Some(user.id))
+            .await
+            .is_err()
+    );
+
+    Ok(())
+}

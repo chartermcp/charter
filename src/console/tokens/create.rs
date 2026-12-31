@@ -1,7 +1,6 @@
 use laravel::console::{Console, command};
 use laravel::str::Uuid;
 
-use crate::config::charter::Charter;
 use crate::console::users::pick_user_id;
 use crate::models::{User, normalize_email};
 use crate::support::tokens;
@@ -31,9 +30,8 @@ pub async fn create_token(
         };
 
         let name = name.unwrap_or_else(|| String::from("cli"));
-        let ttl = laravel::config().section::<Charter>().token_ttl;
 
-        let issued = tokens::issue(&user, &name, ttl).await?;
+        let issued = tokens::issue(&user, &name, None).await?;
 
         console.success(format!(
             "Token `{}` issued for {}, valid until {}",

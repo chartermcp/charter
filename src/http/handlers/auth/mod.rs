@@ -1,4 +1,7 @@
 use laravel::prelude::*;
+use laravel::validation::InvalidInput;
+
+use crate::actions::users::UserError;
 
 pub mod account;
 pub mod home;
@@ -7,6 +10,17 @@ pub mod logout;
 pub mod page;
 pub mod register;
 pub mod tokens;
+
+/// Turn a refusal the user can correct into a validation error on its form field.
+pub(crate) fn form_error(error: laravel::Error) -> laravel::Error {
+    let Some(field) = error.downcast_ref::<UserError>().and_then(UserError::field) else {
+        return error;
+    };
+
+    let mut errors = InvalidInput::new();
+    errors.add(field, error.to_string());
+    errors.into()
+}
 
 /// Drop a stored console URL so a member is not sent to a 403 after login.
 pub(crate) fn forget_inaccessible_console_intent(session: &Session) {

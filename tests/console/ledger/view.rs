@@ -79,3 +79,24 @@ async fn an_ambiguous_prefix_asks_for_more_characters(app: Application) -> larav
 
     Ok(())
 }
+
+#[laravel::test]
+async fn viewing_an_update_without_changes_shows_its_attributes(app: Application) -> laravel::Result<()> {
+    let recorded = LedgerEntry::factory()
+        .state(|entry, _| {
+            entry.action("record.updated").data(json!({
+                "resource": "posts",
+                "attributes": { "title": "unchanged title" },
+                "changes": {},
+            }))
+        })
+        .create()
+        .await?;
+
+    app.command(&format!("ledger:view {}", recorded.id))
+        .await
+        .assert_successful()
+        .assert_output_contains("unchanged title");
+
+    Ok(())
+}

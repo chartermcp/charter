@@ -92,18 +92,22 @@ pub async fn create_permission(
             }
         };
 
-        let fields_json = Value::Array(field_names.iter().cloned().map(Value::String).collect());
-        Permission::validate_payload(&fields_json, filters.as_ref(), checks.as_ref())
-            .map_err(|error| laravel::Error::msg(error.to_string()))?;
+        let rules = Rules {
+            fields: field_names,
+            filters,
+            checks,
+            description,
+        };
+        let rules = permissions::validate(&resource, rules).await?;
 
-        let fields_display = if authz::grants_all_fields(&field_names) {
+        let fields_display = if authz::grants_all_fields(&rules.fields) {
             String::from("all")
         } else {
-            fields_json.to_string()
+            Value::from(rules.fields.clone()).to_string()
         };
-        let filters_display = filters.as_ref().map_or_default(std::string::ToString::to_string);
-        let checks_display = checks.as_ref().map_or_default(std::string::ToString::to_string);
-        let description_display = description.as_deref().unwrap_or("");
+        let filters_display = rules.filters.as_ref().map_or_default(std::string::ToString::to_string);
+        let checks_display = rules.checks.as_ref().map_or_default(std::string::ToString::to_string);
+        let description_display = rules.description.as_deref().unwrap_or("");
 
         console.table(
             [
@@ -130,18 +134,7 @@ pub async fn create_permission(
             return Ok(());
         }
 
-        let permission = permissions::grant(
-            &role,
-            &resource,
-            action,
-            Rules {
-                fields: field_names,
-                filters,
-                checks,
-                description,
-            },
-        )
-        .await?;
+        let permission = permissions::grant(&role, &resource, action, rules).await?;
 
         console.success(format!(
             "Granted {} on {} to role {} ({})",

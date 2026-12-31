@@ -5,6 +5,7 @@
 
 use std::collections::HashSet;
 
+use laravel::db;
 use laravel::model::{JoinValues, create, joined, update};
 use laravel::str::Uuid;
 use serde_json::{Map, Value};
@@ -13,6 +14,7 @@ use crate::actions::resources::optional_description;
 use crate::events::{FieldCreated, FieldDeleted, FieldUpdated};
 use crate::models::{Field, Resource, ResourceField};
 use crate::support::ledger::{self, Link};
+use crate::support::relation::Relation;
 use crate::support::{field_validations, names, registry, sensitive};
 
 pub const CONTENT_TYPES: &[&str] = &[
@@ -62,6 +64,44 @@ pub struct FieldInput {
     pub sensitive: bool,
 }
 
+/// A partial update. `None` keeps the current value, and an empty string clears it.
+#[derive(Clone, Debug, Default)]
+pub struct FieldChanges {
+    pub name: Option<String>,
+    pub content_type: Option<String>,
+    pub display_name: Option<String>,
+    pub description: Option<String>,
+    pub enum_values: Option<Value>,
+    pub relations: Option<Value>,
+    pub sensitive: Option<bool>,
+}
+
+impl FieldChanges {
+    /// Merge these changes into `field`. Kept enum values and relations are dropped when the
+    /// resulting type no longer takes them.
+    pub fn apply(self, field: &Field) -> laravel::Result<FieldInput> {
+        let content_type = match self.content_type {
+            Some(content_type) => parse_content_type(Some(content_type))?,
+            // An unset content type means `string`, so any other stored type has to be carried over...
+            None if field.content_type.is_none() && field.field_type != "string" => Some(field.field_type.clone()),
+            None => field.content_type.clone(),
+        };
+        let kept = |kind: &str, value: &Option<Value>| value.clone().filter(|_| content_type.as_deref() == Some(kind));
+
+        Ok(FieldInput {
+            enum_values: self.enum_values.or_else(|| kept("enum", &field.enum_values)),
+            relations: self
+                .relations
+                .or_else(|| kept("relation", &field.relations).map(Relation::normalize)),
+            name: self.name.unwrap_or_else(|| field.name.clone()),
+            content_type,
+            display_name: self.display_name.or_else(|| field.display_name.clone()),
+            description: self.description.or_else(|| field.description.clone()),
+            sensitive: self.sensitive.unwrap_or(field.sensitive),
+        })
+    }
+}
+
 pub async fn create(input: FieldInput) -> laravel::Result<Field> {
     let input = checked(input, None, &[]).await?;
     let field_type = input.content_type.clone().unwrap_or_else(|| String::from("string"));
@@ -84,28 +124,51 @@ pub async fn create(input: FieldInput) -> laravel::Result<Field> {
 }
 
 pub async fn update(id: Uuid, input: FieldInput) -> laravel::Result<Field> {
-    let mut field = Field::find_live_or_fail(id).await?;
-    let was_sensitive = field.sensitive;
-    let input = checked(input, Some(field.id), &[]).await?;
+    let field = Field::find_live_or_fail(id).await?;
+    replace(field, input).await
+}
+
+pub async fn patch(id: Uuid, changes: FieldChanges) -> laravel::Result<Field> {
+    let field = Field::find_live_or_fail(id).await?;
+    let input = changes.apply(&field)?;
+    replace(field, input).await
+}
+
+async fn replace(field: Field, input: FieldInput) -> laravel::Result<Field> {
+    let id = field.id;
+    let input = checked(input, Some(id), &[]).await?;
     let field_type = input.content_type.clone().unwrap_or_else(|| String::from("string"));
 
     if input.sensitive {
         refuse_sensitive_bindings(&field).await?;
     }
 
-    update!(field {
-        name: input.name,
-        field_type: field_type,
-        display_name: input.display_name,
-        description: input.description,
-        content_type: input.content_type,
-        enum_values: input.enum_values,
-        relations: input.relations,
-        sensitive: input.sensitive,
-    })
-    .await?;
+    let field = Box::pin(db::transaction(async |_| {
+        // Locking serializes concurrent flips of `sensitive`, which would otherwise rewrite twice...
+        let mut field = Field::query()
+            .filter(Field::deleted_at.is_null() & Field::id.eq(id))
+            .lock_for_update()
+            .first_or_fail()
+            .await?;
+        let was_sensitive = field.sensitive;
 
-    sensitive::rewrite_stored(&field, was_sensitive).await?;
+        update!(field {
+            name: input.name,
+            field_type: field_type,
+            display_name: input.display_name,
+            description: input.description,
+            content_type: input.content_type,
+            enum_values: input.enum_values,
+            relations: input.relations,
+            sensitive: input.sensitive,
+        })
+        .await?;
+
+        sensitive::rewrite_stored(&field, was_sensitive).await?;
+
+        Ok(field)
+    }))
+    .await?;
 
     FieldUpdated { field: field.clone() }.dispatch().await?;
 
@@ -261,7 +324,7 @@ fn not_attached(field: &Field, resource: &Resource) -> laravel::Error {
 }
 
 async fn checked_binding(field: &Field, resource: &Resource, mut binding: Binding) -> laravel::Result<Binding> {
-    let bound = resource.fields().joined().get().await?;
+    let bound = resource.bound_fields().await?;
     let siblings = bound.iter().map(|sibling| sibling.name.clone()).collect::<Vec<_>>();
     let sensitive_siblings = bound
         .iter()

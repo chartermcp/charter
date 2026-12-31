@@ -1,5 +1,5 @@
 use std::borrow::Cow;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::str::FromStr;
 
 use laravel::str::Uuid;
@@ -72,39 +72,19 @@ impl Charter {
     )]
     async fn permissions_list(&self, Parameters(input): Parameters<ListPermissions>) -> CallToolResult {
         self.run(async {
-            let mut query = Permission::query();
+            let resource_id = match &input.resource {
+                Some(resource) => Some(lookup::resource(resource).await?.id),
+                None => None,
+            };
+            let role_id = match &input.role {
+                Some(role) => Some(lookup::role(role).await?.id),
+                None => None,
+            };
 
-            if let Some(resource) = &input.resource {
-                query = query.filter(Permission::resource_id.eq(lookup::resource(resource).await?.id));
-            }
-
-            if let Some(role) = &input.role {
-                query = query.filter(Permission::role_id.eq(lookup::role(role).await?.id));
-            }
-
-            let permissions = query
-                .order_by(Permission::role_id)
-                .order_by(Permission::resource_id)
-                .order_by(Permission::action)
-                .get()
-                .await?;
-
-            let roles = Role::query()
-                .get()
+            let items = permissions::list(role_id, resource_id)
                 .await?
-                .into_iter()
-                .map(|role| (role.id, role.name))
-                .collect::<HashMap<_, _>>();
-            let resources = Resource::query()
-                .get()
-                .await?
-                .into_iter()
-                .map(|resource| (resource.id, resource.name))
-                .collect::<HashMap<_, _>>();
-
-            let items = permissions
                 .iter()
-                .map(|permission| described(permission, &roles, &resources))
+                .map(|listed| described(&listed.permission, Some(&listed.role), Some(&listed.resource)))
                 .collect::<laravel::Result<Vec<_>>>()?;
 
             listing("permissions", &items)
@@ -122,13 +102,13 @@ impl Charter {
                 .first()
                 .await?;
 
-            let roles = role.into_iter().map(|role| (role.id, role.name)).collect();
-            let resources = resource
-                .into_iter()
-                .map(|resource| (resource.id, resource.name))
-                .collect();
+            let described = described(
+                &permission,
+                role.as_ref().map(|role| role.name.as_str()),
+                resource.as_ref().map(|resource| resource.name.as_str()),
+            )?;
 
-            Ok(json!({ "permission": described(&permission, &roles, &resources)? }))
+            Ok(json!({ "permission": described }))
         })
         .await
     }
@@ -149,9 +129,7 @@ impl Charter {
                 description: input.description,
             };
 
-            let fields = Value::Array(rules.fields.iter().cloned().map(Value::String).collect());
-            Permission::validate_payload(&fields, rules.filters.as_ref(), rules.checks.as_ref())
-                .map_err(|error| laravel::Error::msg(error.to_string()))?;
+            let rules = permissions::validate(&resource, rules).await?;
 
             for action in &actions {
                 if Permission::find_for(role.id, resource.id, *action).await?.is_some() {
@@ -336,16 +314,12 @@ fn replaced(new: Option<Value>, current: Option<Value>) -> Option<Value> {
     }
 }
 
-fn described(
-    permission: &Permission,
-    roles: &HashMap<Uuid, String>,
-    resources: &HashMap<Uuid, String>,
-) -> laravel::Result<Value> {
+fn described(permission: &Permission, role: Option<&str>, resource: Option<&str>) -> laravel::Result<Value> {
     let mut value = to_json(permission)?;
 
     if let Some(object) = value.as_object_mut() {
-        object.insert("role".into(), json!(roles.get(&permission.role_id)));
-        object.insert("resource".into(), json!(resources.get(&permission.resource_id)));
+        object.insert("role".into(), json!(role));
+        object.insert("resource".into(), json!(resource));
     }
 
     Ok(value)

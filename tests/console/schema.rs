@@ -165,3 +165,55 @@ async fn a_resource_may_keep_the_table_it_already_owns(app: Application) -> lara
 
     Ok(())
 }
+
+async fn recent_first_indexes(table: &str) -> laravel::Result<Vec<String>> {
+    db::query!(
+        "SELECT indexdef::text FROM pg_indexes WHERE tablename = {table} \
+         AND indexdef LIKE '%(updated_at DESC NULLS LAST, id) WHERE (deleted_at IS NULL)'"
+    )
+    .select_as::<String>()
+    .await
+}
+
+#[laravel::test]
+async fn resource_tables_get_a_partial_updated_at_index(app: Application) -> laravel::Result<()> {
+    let resource = Resource::factory()
+        .state(|resource, _| resource.name("posts"))
+        .create()
+        .await?;
+
+    app.job(ProcessResource { resource }).await.assert_succeeded();
+
+    assert_eq!(recent_first_indexes("posts").await?.len(), 1);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn the_updated_at_index_migration_backfills_existing_resource_tables(_app: Application) -> laravel::Result<()> {
+    for name in ["legacy", "order", "missing", "indexed"] {
+        Resource::factory()
+            .state(move |resource, _| resource.name(name))
+            .create()
+            .await?;
+    }
+    db::query!(
+        "CREATE TABLE legacy (id uuid PRIMARY KEY, created_at timestamp, updated_at timestamp, \
+         deleted_at timestamp, data jsonb NOT NULL); \
+         CREATE TABLE \"order\" (LIKE legacy)"
+    )
+    .unprepared()
+    .await?;
+    app::jobs::create_table("indexed").await?;
+
+    db::query!("DELETE FROM migrations WHERE migration = '2026_12_31_100000_add_updated_at_index_to_resource_tables'")
+        .statement()
+        .await?;
+    assert_eq!(db::migrate().await?, 1);
+
+    for table in ["legacy", "order", "indexed"] {
+        assert_eq!(recent_first_indexes(table).await?.len(), 1, "{table}");
+    }
+
+    Ok(())
+}

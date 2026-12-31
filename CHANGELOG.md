@@ -12,14 +12,32 @@ Before 1.0.0 there is no compatibility promise between releases.
 
 - `charter version` prints the Charter version and checks GitHub Releases for a newer one. If that check fails, the command still prints the local version.
 - Added usage metrics for every Assistant run in the console and the terminal. Each run records its provider, model, outcome, model and tool calls, tokens, text lengths, and timing. Charter stores these metrics in the database and exports them on `assistant.run` and `assistant.tool` spans. The metrics leave out prompts, answers, and tool data.
+- `charter serve` starts a queue worker for webhook deliveries unless `QUEUE_CONNECTION` is `sync` or `discard`. The worker restarts if it exits. Serve stops it when the server shuts down.
+- Serve and the scheduler prune finished webhook deliveries, expired or revoked tokens, and failed jobs older than `CHARTER_PRUNE_AFTER_DAYS` (default 30). Set the variable to `0` to keep them.
+- The console tokens page paginates results and adds search plus Active, Revoked, and All tabs.
 
 ### Changed
 
 - The published container image now has GHCR labels for the source repository, description, and license. Multi-arch indexes have the same labels, so the package page can show them.
+- When `CACHE_STORE` is unset, Charter uses the database cache so a token revoked in the CLI stops working in `serve`.
+- `.env.example` sets `QUEUE_CONNECTION=database`. `charter serve` runs the worker that delivers those jobs.
+- `record.updated` ledger and webhook payloads include both `attributes` and a `changes` map of `{old, new}` values. Sensitive fields and secret-looking names stay `[redacted]` in both.
+- Password changes and session token issue are rate limited to 10 requests per minute. `/v1` and `/mcp` answer a missing or invalid token with `401` and `WWW-Authenticate: Bearer`.
+- Changing your own email clears `email_verified_at`. Social login that claims an unverified account replaces an earlier provider link and ends that account's tokens and sessions.
+- The console shows Retry only on failed webhook deliveries.
 
 ### Fixed
 
 - Fixed `charter --version` on a fresh install. It now prints the Charter version without connecting to Postgres.
+- Record writes and their ledger entries commit together. A failed ledger insert rolls the record back.
+- Webhook delivery no longer follows redirects, and IPv4-mapped IPv6 destinations follow the same private-address rules as IPv4.
+- Ledger redaction treats `api_key` as a secret. Names such as `max_tokens` and `token_count` stay visible.
+- A webhook created from the CLI is visible to `serve` immediately. The process no longer keeps a stale in-memory list.
+- Sensitive field rewrites run in the same transaction as the flag change and update only that key.
+
+### Removed
+
+- Removed the `inspire` console command.
 
 ## [1.0.0-rc.1] - 2026-12-28
 
