@@ -1,6 +1,6 @@
 # Release
 
-CI runs on GitHub Actions for pull requests and pushes to `develop`. The Rust checks job runs `cargo test`, which includes `tests/e2e`. A separate Console e2e tests job installs Chromium and runs `npm run test:e2e:console` against Postgres. CircleCI config stays in the repo. Its workflows are turned off.
+CI runs on GitHub Actions for pull requests and pushes to `develop`. The Rust lint job runs `cargo fmt --check` and `cargo clippy`. The Rust e2e tests job runs `cargo test --test e2e`, and the Rust checks job runs every other `cargo test` target, including doctests. A separate Console e2e tests job installs Chromium and runs `npm run test:e2e:console` against Postgres. CircleCI config stays in the repo. Its workflows are turned off.
 
 To cut a release, bump `Cargo.toml` and `CHANGELOG.md`, then publish a `vX.Y.Z` GitHub Release whose tag matches `Cargo.toml`. Mark alpha, beta, and rc releases as pre-releases.
 
