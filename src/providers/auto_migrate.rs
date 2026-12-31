@@ -16,7 +16,8 @@ pub struct AutoMigrateServiceProvider;
 
 impl ServiceProvider for AutoMigrateServiceProvider {
     async fn boot(&self, app: &Container) -> laravel::Result<()> {
-        // `new` writes `.env` and starts Postgres, so a fresh directory has nothing to migrate yet...
+        // `new` writes `.env` and starts Postgres. `version` prints the Charter version.
+        // A fresh directory has nothing to migrate yet...
         if !app.config().section::<Charter>().auto_migrate || skips_auto_migrate() {
             return Ok(());
         }
@@ -58,10 +59,7 @@ fn skips_auto_migrate() -> bool {
 }
 
 fn skips_auto_migrate_for(args: impl IntoIterator<Item = impl AsRef<std::ffi::OsStr>>) -> bool {
-    args.into_iter()
-        .skip(1)
-        .find(|arg| !arg.as_ref().to_string_lossy().starts_with('-'))
-        .is_some_and(|arg| arg.as_ref() == "new")
+    super::is_invoked_as_for(args, &["new", "version"])
 }
 
 async fn run(app: &Container) -> laravel::Result<()> {
@@ -113,5 +111,13 @@ mod tests {
         assert!(!skips_auto_migrate_for(["charter"]));
         assert!(!skips_auto_migrate_for(["charter", "serve"]));
         assert!(!skips_auto_migrate_for(["charter", "config:import", "--path", "new"]));
+    }
+
+    #[test]
+    fn version_skips_auto_migrate() {
+        assert!(skips_auto_migrate_for(["charter", "version"]));
+        assert!(skips_auto_migrate_for(["charter", "--json", "version"]));
+        assert!(skips_auto_migrate_for(["charter", "version", "--json"]));
+        assert!(!skips_auto_migrate_for(["charter", "serve", "version"]));
     }
 }

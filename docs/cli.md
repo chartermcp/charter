@@ -13,13 +13,13 @@ These flags work on every command:
 - `-q`, `--quiet` shows errors only
 - `-n`, `--no-interaction` uses prompt defaults and does not ask questions
 - `-h`, `--help` prints help
-- `-V`, `--version` prints the version
+- `-V`, `--version` prints the Charter version. This works on a fresh install, before Postgres is available
 
-`--json` is a flag on Charter management commands, not a global flag. On failure it prints one JSON object on stderr. A few commands also print JSON on success: `ledger:list`, `ledger:view`, and `license:status`. `--json` never prompts.
+`--json` is a flag on Charter management commands, not a global flag. On failure it prints one JSON object on stderr. A few commands also print JSON on success: `ledger:list`, `ledger:view`, `license:status`, and `version`. `--json` never prompts.
 
 ## Environment
 
-Management commands need a reachable Postgres at `DATABASE_URL`. Pending migrations run on boot unless `CHARTER_AUTO_MIGRATE=false`. `charter new` skips that boot step.
+Management commands need a reachable Postgres at `DATABASE_URL`. Pending migrations run on boot unless `CHARTER_AUTO_MIGRATE=false`. `charter new`, `charter --version`, and `charter version` skip that boot step.
 
 | Variable | Default | CLI effect |
 | --- | --- | --- |
@@ -73,6 +73,8 @@ charter new ./library
 `charter key:generate` writes `APP_KEY` into `.env`. `--show` prints a key without changing the file. `--force` replaces an existing key.
 
 `charter license:status` prints the host class, cached license result, and last check time. `--json` prints the same report as JSON.
+
+`charter version` prints the Charter version, then looks up the newest GitHub Release. For a prerelease such as `1.0.0-rc.1`, that includes other prereleases. A stable binary such as `1.0.0` uses GitHub's latest stable release. If GitHub is unreachable, the command still prints the local version and exits 0. `--json` prints the same report as JSON. `charter --version` prints the local version and skips the GitHub lookup.
 
 ## Config
 
