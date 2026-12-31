@@ -11,6 +11,7 @@ Before 1.0.0 there is no compatibility promise between releases.
 ### Added
 
 - `charter version` prints the Charter version and looks up GitHub Releases for a newer build. If the lookup fails, the command still prints the local version.
+- Added usage metrics for every Assistant run in the console and the terminal. Each run records its provider, model, outcome, model and tool calls, tokens, text lengths, and timing. Charter stores these metrics in the database and exports them on `assistant.run` and `assistant.tool` spans. They leave out prompts, answers, and tool data.
 
 ### Changed
 

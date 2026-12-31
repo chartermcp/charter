@@ -114,6 +114,48 @@ Open a saved conversation and the picker shows the key or provider from the last
 
 `charter assistant` asks which key to use and defaults to the Automatic choice. `/key` asks again.
 
+## Telemetry
+
+Charter records metrics for every question you ask in the console or in `charter assistant`. It stores them in the `_assistant_runs` and `_assistant_tool_calls` tables and keeps them after you delete the conversation.
+
+Metrics hold IDs, counts, timings, and fixed categories. Charter leaves out prompts, answers, conversation titles, tool arguments and results, error text, and key names.
+
+Each question runs in an `assistant.run` span with these attributes:
+
+| Attribute | Value |
+| --- | --- |
+| `assistant.run.id` | Run ID |
+| `gen_ai.conversation.id` | Conversation ID |
+| `user.id` | Signed-in user, console only |
+| `gen_ai.provider.name` | Provider |
+| `gen_ai.request.model` | Model |
+| `gen_ai.usage.input_tokens` | Input tokens across all model calls |
+| `gen_ai.usage.output_tokens` | Output tokens across all model calls |
+| `assistant.cache_read_tokens`, `assistant.cache_write_tokens` | Input tokens read from or written to the prompt cache, when reported |
+| `assistant.reasoning_tokens` | Output tokens spent on reasoning, when reported |
+| `assistant.status` | `completed`, `failed`, `stopped`, or `disconnected` |
+| `assistant.stopped_by` | Why the run ended, such as `model` or `max_steps` |
+| `assistant.finish_reason` | Why the last model call ended, such as `stop` or `length` |
+| `assistant.model_calls` | Number of model calls |
+| `assistant.tool_calls` | Number of tool calls the model asked for |
+| `assistant.prompt_chars`, `assistant.output_chars` | Characters in the question and in the generated text |
+| `assistant.duration_ms` | Total time in milliseconds |
+| `assistant.time_to_first_token_ms` | Milliseconds until the first text, reasoning, or tool call |
+| `error.type` | `rejected_key`, `no_credit`, `rate_limited`, `overloaded`, `timed_out`, `unreachable`, or `other`. Failed runs only |
+| `assistant.failure_status` | HTTP status from the provider, when known |
+
+Each tool call that runs has its own `assistant.tool` child span:
+
+| Attribute | Value |
+| --- | --- |
+| `gen_ai.tool.name` | Tool name |
+| `assistant.tool.status` | `completed`, `failed`, or `abandoned` |
+| `assistant.duration_ms` | Milliseconds the tool took |
+
+Token counts leave out a model call that was cut off partway. If a stop request arrives after the run's span has closed, the span keeps `disconnected` and Charter records `stopped` in the database.
+
+Set `OTEL_EXPORTER_OTLP_ENDPOINT` and Charter exports these spans with the rest of its traces. See [OpenTelemetry](/docs/opentelemetry).
+
 ## Next steps
 
 - [CLI](/docs/cli)

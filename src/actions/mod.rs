@@ -3,6 +3,7 @@
 //! Actions validate their input, write through the models, dispatch events and return the result.
 //! They never prompt or print, so callers decide how to ask for input and show the outcome.
 
+pub mod assistant_metrics;
 pub mod config;
 pub mod fields;
 pub mod ledger;

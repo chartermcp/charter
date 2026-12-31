@@ -1,6 +1,9 @@
+use std::net::TcpListener;
+use std::sync::OnceLock;
+
 use app::ai::providers::{self, Credential};
 use app::ai::{AssistantAgent, Identity};
-use app::models::{AiProviderKey, AiSetting, User};
+use app::models::{AiProviderKey, AiSetting, AssistantRun, AssistantRunStatus, User};
 use laravel::ai::{Agent, Reply};
 use laravel::console::Signal;
 use laravel::db::{self, col};
@@ -375,6 +378,59 @@ async fn an_interrupt_stops_the_run_and_keeps_the_session(app: Application) -> l
         .assert_error_output_contains("Stopped.")
         .assert_error_output_contains("Worked for");
     assert_eq!(conversations().await?.len(), 1);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn terminal_runs_record_metrics_without_a_user(app: Application) -> laravel::Result<()> {
+    let _fake = AssistantAgent::fake().script([Reply::call("list_resources", json!({})), Reply::text("Done")]);
+
+    app.command("assistant")
+        .expects_choice(CREDENTIAL, environment("openai"))
+        .expects_question(ASK, "What is here?")
+        .expects_question(ASK, "/exit")
+        .await
+        .assert_successful();
+
+    let run = AssistantRun::query().first_or_fail().await?;
+    assert_eq!(run.conversation_id, Some(conversations().await?.remove(0).0));
+    assert_eq!(run.user_id, None);
+    assert_eq!(run.status, AssistantRunStatus::Completed);
+    assert_eq!((run.model_calls, run.tool_calls), (2, 1));
+
+    Ok(())
+}
+
+/// A provider that accepts connections and never answers, so an interrupt always lands mid-run.
+fn silent_provider_app() -> Application {
+    static LISTENER: OnceLock<TcpListener> = OnceLock::new();
+    let listener = LISTENER.get_or_init(|| TcpListener::bind("127.0.0.1:0").expect("a free port"));
+    let url = format!("http://{}/v1", listener.local_addr().expect("a bound address"));
+
+    app::testing::configure()
+        .with_envs([
+            ("OPENAI_API_KEY", String::new()),
+            ("AI_PROVIDER", "ollama".to_string()),
+            ("OLLAMA_URL", url),
+        ])
+        .create()
+}
+
+#[laravel::test(app = silent_provider_app)]
+async fn an_interrupted_run_is_recorded_as_stopped(app: Application) -> laravel::Result<()> {
+    app.command("assistant")
+        .expects_choice(CREDENTIAL, environment("ollama"))
+        .expects_question(ASK, "Stop this")
+        .expects_question(ASK, "/exit")
+        .sends_signal(Signal::Interrupt)
+        .await
+        .assert_successful();
+
+    let run = AssistantRun::query().first_or_fail().await?;
+    assert_eq!(run.status, AssistantRunStatus::Stopped);
+    assert_eq!(run.prompt_chars, 9);
+    assert!(run.duration_ms.is_some());
 
     Ok(())
 }

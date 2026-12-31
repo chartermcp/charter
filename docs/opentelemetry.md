@@ -15,6 +15,10 @@ Charter uses OTLP HTTP on port 4318. The service name is always `charter`. `OTEL
 
 Optional Sentry OTLP: set `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` and `OTEL_EXPORTER_OTLP_TRACES_HEADERS`.
 
+## Assistant
+
+Charter exports Assistant runs and tool calls as `assistant.run` and `assistant.tool` spans. See [Assistant telemetry](/docs/assistant#telemetry) for their attributes.
+
 ## Logs
 
 `LOG_LEVEL` sets log detail. The default is `info`.

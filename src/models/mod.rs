@@ -1,5 +1,7 @@
 mod ai_provider_key;
 mod ai_setting;
+mod assistant_run;
+mod assistant_tool_call;
 mod fields;
 mod ledger_entry;
 mod permission;
@@ -15,6 +17,8 @@ mod webhook_delivery_attempt;
 
 pub use ai_provider_key::{AiProviderKey, AiProviderKeyFactory};
 pub use ai_setting::AiSetting;
+pub use assistant_run::{AssistantRun, AssistantRunFactory, AssistantRunStatus};
+pub use assistant_tool_call::{AssistantToolCall, AssistantToolCallFactory, AssistantToolStatus};
 pub use fields::Field;
 pub use ledger_entry::{LedgerEntry, LedgerEntryFactory, LedgerFilter};
 pub use permission::{Permission, PermissionFactory};

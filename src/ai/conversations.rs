@@ -8,6 +8,7 @@ use serde::Serialize;
 use serde_json::Value;
 
 use super::identity::Identity;
+use super::metrics;
 use super::trail::{self, ConversationMessage, StoredMessage};
 
 const MAX_TITLE_CHARS: usize = 100;
@@ -206,7 +207,7 @@ pub async fn stop_run(owner: &Identity, id: &str, run_id: Uuid) -> laravel::Resu
         return Ok(false);
     }
 
-    let run_id = run_id.to_string();
+    let wanted = run_id.to_string();
     let prompts: Vec<(i64, Option<String>)> = db::table("agent_conversation_messages")
         .select(["id", "meta"])
         .filter(col("conversation_id").eq(id))
@@ -216,7 +217,7 @@ pub async fn stop_run(owner: &Identity, id: &str, run_id: Uuid) -> laravel::Resu
         .await?;
     let prompt = prompts
         .into_iter()
-        .find(|(_, meta)| meta_string(&meta_value(meta.as_deref()), "run_id").as_ref() == Some(&run_id));
+        .find(|(_, meta)| meta_string(&meta_value(meta.as_deref()), "run_id").as_ref() == Some(&wanted));
 
     let Some((prompt, _)) = prompt else {
         return Ok(false);
@@ -226,6 +227,7 @@ pub async fn stop_run(owner: &Identity, id: &str, run_id: Uuid) -> laravel::Resu
         .filter(col("id").eq(prompt))
         .update(db::values! { status: trail::STOPPED })
         .await?;
+    metrics::request_stop(id, run_id).await;
 
     Ok(true)
 }

@@ -24,7 +24,7 @@ docker pull ghcr.io/chartermcp/charter:1.0.0-rc.1
 The install script uses the latest GitHub Release, including a prerelease. Pin a version with `CHARTER_VERSION`:
 
 ```sh
-CHARTER_VERSION=1.0.0-rc.1 curl -fsSL https://chartermcp.com/install.sh | sh
+CHARTER_VERSION=1.0.0-rc.1 curl -fsSL https://chartermcp.com/install | sh
 ```
 
 ## Platforms
@@ -65,7 +65,7 @@ On macOS, use `shasum -a 256 --check --ignore-missing SHA256SUMS`. The release n
 Re-run the install script to replace a binary install. Homebrew and the container image upgrade with their own tools.
 
 ```sh
-curl -fsSL https://chartermcp.com/install.sh | sh
+curl -fsSL https://chartermcp.com/install | sh
 ```
 
 Homebrew:

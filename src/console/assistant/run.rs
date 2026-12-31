@@ -10,6 +10,7 @@ use tokio::sync::watch;
 
 use super::render;
 use crate::ai::failure::{FailureKind, RunFailure};
+use crate::ai::metrics::Recorder;
 use crate::ai::trail::Step;
 
 /// Ctrl-C while a run is active. One trap serves the whole session, because traps last until the
@@ -140,15 +141,24 @@ impl Trail {
         &mut self,
         stream: &mut Stream<String>,
         provider: &str,
+        recorder: &Recorder,
         interrupt: &mut Interrupt,
         spinner: &mut Progress<'_>,
     ) -> Moment {
         loop {
             let event = tokio::select! {
                 biased;
-                () = interrupt.requested() => return Moment::Stopped,
+                () = interrupt.requested() => {
+                    recorder.stopped();
+                    return Moment::Stopped;
+                }
                 event = stream.next() => event,
             };
+
+            match &event {
+                Some(event) => recorder.observe(event),
+                None => recorder.ended_early(),
+            }
 
             match event {
                 Some(Ok(Event::Finished(response))) => return Moment::Answered(Box::new(response)),
@@ -183,6 +193,7 @@ pub(super) async fn follow(
     console: &mut Console,
     mut stream: Stream<String>,
     provider: &str,
+    recorder: &Recorder,
     interrupt: &mut Interrupt,
 ) -> laravel::Result<Finished> {
     interrupt.arm(console)?;
@@ -193,7 +204,10 @@ pub(super) async fn follow(
     loop {
         let mut spinner = console.spinner("Working…")?;
 
-        match trail.next(&mut stream, provider, interrupt, &mut spinner).await {
+        match trail
+            .next(&mut stream, provider, recorder, interrupt, &mut spinner)
+            .await
+        {
             Moment::Step(index) => {
                 let step = &trail.steps[index];
                 spinner.finish(render::headline(step))?;

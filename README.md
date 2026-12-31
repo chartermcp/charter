@@ -28,7 +28,7 @@ Install a static binary on Linux or Apple silicon Mac, or pull the container ima
 Install script:
 
 ```sh
-curl -fsSL https://chartermcp.com/install.sh | sh
+curl -fsSL https://chartermcp.com/install | sh
 ```
 
 Homebrew:
