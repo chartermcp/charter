@@ -4,6 +4,7 @@ pub mod conversations;
 pub mod failure;
 mod identity;
 pub mod keys;
+pub mod metrics;
 pub mod providers;
 pub mod tools;
 pub mod trail;
@@ -13,6 +14,8 @@ use laravel::time::ToSpan;
 
 pub use identity::Identity;
 pub use tools::AssistantAgent;
+
+const RUN_TIMEOUT_MINUTES: i64 = 2;
 
 const INSTRUCTIONS: &str = "\
 You are Charter's Assistant. Help the operator understand the resources, fields and records in this \
@@ -40,7 +43,7 @@ impl Agent for AssistantAgent {
         AgentOptions::default()
             .provider(self.provider.clone())
             .max_steps(8)
-            .timeout(2.minutes())
+            .timeout(RUN_TIMEOUT_MINUTES.minutes())
     }
 
     fn tools(&self) -> Tools<Self> {

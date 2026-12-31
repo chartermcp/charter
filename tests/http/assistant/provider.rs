@@ -3,8 +3,10 @@
 use std::time::Duration;
 
 use app::ai::failure::{FailureKind, RunFailure};
+use app::ai::metrics::Recorder;
 use app::ai::{AssistantAgent, Identity};
 use app::http::handlers::assistant::messages;
+use app::models::{AssistantRun, AssistantRunStatus};
 use laravel::ai::{Agent, ProviderError, ProviderTarget};
 use laravel::config::ai::{OpenAiCompatible, ProviderConfig};
 use laravel::http::client;
@@ -22,13 +24,14 @@ async fn respond(listener: &TcpListener) -> laravel::Result<laravel::axum::body:
     let config = OpenAiCompatible::new(format!("http://{}/v1", listener.local_addr()?));
     let provider = ProviderTarget::from(ProviderConfig::OpenAiCompatible(config));
 
-    let stream = AssistantAgent::new(&Identity::LocalCli, provider)
+    let owner = Identity::from(&admin().await?);
+    let prompt = AssistantAgent::new(&owner, provider)
         .await?
-        .for_user(&Identity::LocalCli)
-        .prompt("Hi")
-        .stream();
+        .for_user(&owner)
+        .prompt("Hi");
+    let (recorder, stream) = Recorder::start(laravel::str::uuid7(), &owner, None, "openai", "Hi", prompt).await;
 
-    Ok(messages::event_stream("openai".into(), stream)
+    Ok(messages::event_stream("openai".into(), stream, recorder)
         .into_response()
         .into_http()
         .into_body())
@@ -60,6 +63,55 @@ async fn dropping_the_response_cancels_the_provider_request(_app: Application) -
         .await
         .expect("the provider connection should close when the client leaves")
         .ok();
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn dropping_the_response_records_a_disconnected_run(_app: Application) -> laravel::Result<()> {
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let mut body = respond(&listener).await?.into_data_stream();
+
+    let _socket = tokio::select! {
+        socket = accept(&listener) => socket?,
+        event = async { while body.next().await.is_some() {} } => panic!("the stream ended early: {event:?}"),
+    };
+    assert_eq!(
+        AssistantRun::query().first_or_fail().await?.status,
+        AssistantRunStatus::Running
+    );
+
+    drop(body);
+
+    let run = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let run = AssistantRun::query().first_or_fail().await?;
+            if run.status != AssistantRunStatus::Running {
+                return Ok::<_, laravel::Error>(run);
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the run should be saved after the client leaves")?;
+
+    assert_eq!(run.status, AssistantRunStatus::Disconnected);
+    assert_eq!(run.model_calls, 1);
+    assert!(run.duration_ms.is_some());
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_failed_run_records_its_category_and_model(app: Application) -> laravel::Result<()> {
+    fail_with(&app, 401).await?.assert_ok();
+
+    let run = AssistantRun::query().first_or_fail().await?;
+    assert_eq!(run.status, AssistantRunStatus::Failed);
+    assert_eq!(run.failure_kind, Some(FailureKind::RejectedKey));
+    assert_eq!(run.failure_status, Some(401));
+    assert!(run.model.is_some_and(|model| !model.is_empty()));
+    assert_eq!(run.time_to_first_token_ms, None);
 
     Ok(())
 }

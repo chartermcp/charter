@@ -1,4 +1,4 @@
-use laravel::ai::{Agent, Stream};
+use laravel::ai::{self, Agent, Stream};
 use laravel::auth::Authenticated;
 use laravel::http::sse::{Event, EventStream};
 use laravel::prelude::*;
@@ -7,6 +7,7 @@ use serde_json::json;
 
 use super::hide_when_env_disabled;
 use crate::ai::failure::{FailureKind, RunFailure};
+use crate::ai::metrics::Recorder;
 use crate::ai::providers::{self, Selection};
 use crate::ai::{AssistantAgent, Identity, conversations};
 use crate::models::User;
@@ -35,15 +36,24 @@ fn error_response(status: u16, message: impl Into<String>) -> Response {
 
 /// Stream a run in the SDK's own event format. The SDK's response sends one fixed message for every
 /// failure and logs the provider's text, so this one names the cause and reports a [`RunFailure`].
-pub fn event_stream(provider: String, mut run: Stream<String>) -> EventStream {
+pub fn event_stream(provider: String, mut run: Stream<String>, recorder: Recorder) -> EventStream {
     EventStream::channel(async move |sse| {
         while let Some(event) = run.next().await {
+            recorder.observe(&event);
+
             match event {
                 Ok(event) => {
-                    sse.send(Event::new(event.event_name(), serde_json::to_string(&event)?))
-                        .await?;
+                    let finished = matches!(event, ai::Event::Finished(_));
+                    let message = Event::new(event.event_name(), serde_json::to_string(&event)?);
+
+                    if finished {
+                        recorder.finish().await;
+                        return sse.send(message).await;
+                    }
+                    sse.send(message).await?;
                 }
                 Err(error) => {
+                    recorder.finish().await;
                     let failure = RunFailure::from_provider(&provider, &error);
                     let kind = failure.as_ref().map_or(FailureKind::Other, |failure| failure.kind);
                     let payload = json!({ "type": "error", "message": failure_message(kind) });
@@ -54,6 +64,9 @@ pub fn event_stream(provider: String, mut run: Stream<String>) -> EventStream {
                 }
             }
         }
+
+        recorder.ended_early();
+        recorder.finish().await;
 
         Ok(())
     })
@@ -132,14 +145,22 @@ pub async fn store(
         None => conversations::start(&identity, prompt, &meta).await?,
     };
 
-    let stream = agent
+    let pending = agent
         .for_user(&identity)
         .resume(conversation_id.as_str())
         .meta(meta)
-        .prompt(prompt)
-        .stream();
+        .prompt(prompt);
+    let (recorder, stream) = Recorder::start(
+        run_id,
+        &identity,
+        Some(&conversation_id),
+        &resolved.provider,
+        prompt,
+        pending,
+    )
+    .await;
 
     let headers = [(CONVERSATION_HEADER, conversation_id), (RUN_HEADER, run_id.to_string())];
 
-    Ok((headers, event_stream(resolved.provider, stream)).into_response())
+    Ok((headers, event_stream(resolved.provider, stream, recorder)).into_response())
 }
