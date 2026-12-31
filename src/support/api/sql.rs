@@ -47,6 +47,7 @@ impl Sql {
         };
 
         self.args.push(arg);
+        // INTENTIONAL: fmt::Write into String cannot fail.
         let _ = write!(self.text, "${}::{cast}", self.args.len());
         self
     }
@@ -139,6 +140,17 @@ fn attributes(resource: &ResourceDef, data_expr: &str, names: &[String]) -> Stri
         })
         .collect::<Vec<_>>()
         .join(" || ")
+}
+
+/// Every bound field of the row, as the ledger snapshots it.
+fn all_attributes(resource: &ResourceDef, data_expr: &str) -> String {
+    let names = resource
+        .fields
+        .iter()
+        .map(|field| field.name.clone())
+        .collect::<Vec<_>>();
+
+    attributes(resource, data_expr, &names)
 }
 
 fn column_sql(column: &Column) -> String {
@@ -243,44 +255,56 @@ fn operator(op: Op) -> &'static str {
 
 /// One row of a list: a `total` that is present even when the page is empty, then the page.
 pub fn list(resource: &ResourceDef, query: &ListQuery, filters: &[Filter], claims: &Claims) -> Sql {
-    list_matching(resource, query, filters, claims, &[])
-}
-
-/// Like [`list`], plus an OR group used by console search across readable searchable fields.
-pub(crate) fn list_matching(
-    resource: &ResourceDef,
-    query: &ListQuery,
-    filters: &[Filter],
-    claims: &Claims,
-    search_any: &[ClientFilter],
-) -> Sql {
-    let mut sql = Sql::new();
+    let mut sql = matching_rows(resource, query, filters, claims);
+    let matching = std::mem::take(&mut sql.text);
     let order = order_by(query.sort.as_ref());
 
     sql.push(&format!(
-        "WITH filtered AS (SELECT id, created_at, updated_at, data FROM {} WHERE deleted_at IS NULL",
-        table(resource)
+        "SELECT c.total, p.id, p.created_at, p.updated_at, {} AS attrs \
+         FROM (SELECT count(*) AS total {matching}) c \
+         LEFT JOIN (SELECT id, created_at, updated_at, data {matching}",
+        attributes(resource, "p.data", &query.fields)
     ));
+    push_window(&mut sql, query, &order);
+    sql.push(&format!(") p ON true ORDER BY {order}"));
+
+    sql
+}
+
+/// Like [`list`], without counting the matches: only the rows of the page.
+pub(crate) fn page_matching(resource: &ResourceDef, query: &ListQuery, filters: &[Filter], claims: &Claims) -> Sql {
+    let mut sql = matching_rows(resource, query, filters, claims);
+    let matching = std::mem::take(&mut sql.text);
+
+    sql.push(&format!(
+        "SELECT id, created_at, updated_at, {} AS attrs {matching}",
+        attributes(resource, "data", &query.fields)
+    ));
+    push_window(&mut sql, query, &order_by(query.sort.as_ref()));
+
+    sql
+}
+
+/// `FROM ... WHERE ...` for the live rows a list admits.
+fn matching_rows(resource: &ResourceDef, query: &ListQuery, filters: &[Filter], claims: &Claims) -> Sql {
+    let mut sql = Sql::new();
+
+    sql.push(&format!("FROM {} WHERE deleted_at IS NULL", table(resource)));
     sql.permission(filters, claims);
 
     for filter in &query.filters {
         push_client_filter(&mut sql, filter);
     }
-    push_any_filter(&mut sql, search_any);
+    push_any_filter(&mut sql, &query.search_any);
 
-    sql.push(&format!(
-        "), page AS (SELECT filtered.*, row_number() OVER (ORDER BY {order}) AS rn FROM filtered ORDER BY {order} LIMIT "
-    ));
+    sql
+}
+
+fn push_window(sql: &mut Sql, query: &ListQuery, order: &str) {
+    sql.push(&format!(" ORDER BY {order} LIMIT "));
     sql.arg(Arg::Int(query.limit));
     sql.push(" OFFSET ");
     sql.arg(Arg::Int(query.offset));
-    sql.push(&format!(
-        ") SELECT c.total, p.id, p.created_at, p.updated_at, {} AS attrs \
-         FROM (SELECT count(*) AS total FROM filtered) c LEFT JOIN page p ON true ORDER BY p.rn",
-        attributes(resource, "p.data", &query.fields)
-    ));
-
-    sql
 }
 
 /// One row: how many live records the filters admit, as `total`.
@@ -306,6 +330,50 @@ pub fn show(resource: &ResourceDef, id: Uuid, fields: &[String], filters: &[Filt
     ));
     sql.arg(Arg::Uuid(id));
     sql.push(" AND deleted_at IS NULL");
+    sql.permission(filters, claims);
+
+    sql
+}
+
+/// Every bound field of one live row as `attrs`, locking the row until the transaction ends.
+pub(crate) fn lock(resource: &ResourceDef, id: Uuid, filters: &[Filter], claims: &Claims) -> Sql {
+    let mut sql = Sql::new();
+
+    sql.push(&format!(
+        "SELECT {} AS attrs FROM {} WHERE id = ",
+        all_attributes(resource, "data"),
+        table(resource)
+    ));
+    sql.arg(Arg::Uuid(id));
+    sql.push(" AND deleted_at IS NULL");
+    sql.permission(filters, claims);
+    sql.push(" FOR UPDATE");
+
+    sql
+}
+
+/// Like [`show`], for every one of `ids` that is live and admitted, in no particular order.
+pub(crate) fn show_many(
+    resource: &ResourceDef,
+    ids: &[Uuid],
+    fields: &[String],
+    filters: &[Filter],
+    claims: &Claims,
+) -> Sql {
+    let mut sql = Sql::new();
+
+    sql.push(&format!(
+        "SELECT id, created_at, updated_at, {} AS attrs FROM {} WHERE id IN (",
+        attributes(resource, "data", fields),
+        table(resource)
+    ));
+    for (index, id) in ids.iter().enumerate() {
+        if index > 0 {
+            sql.push(", ");
+        }
+        sql.arg(Arg::Uuid(*id));
+    }
+    sql.push(") AND deleted_at IS NULL");
     sql.permission(filters, claims);
 
     sql
@@ -343,8 +411,15 @@ fn push_conflict(sql: &mut Sql, resource: &ResourceDef, unique: &[(&str, &Value)
         if index > 0 {
             sql.push(" OR ");
         }
-        sql.push(&format!("data->{} = ", key(name)));
+        // Containment lets the GIN index narrow the rows; equality keeps arrays and objects exact...
+        sql.push("(data @> ");
+        sql.arg(Arg::Json(Value::Object(Map::from_iter([(
+            (*name).to_string(),
+            (*value).clone(),
+        )]))));
+        sql.push(&format!(" AND data->{} = ", key(name)));
         sql.arg(Arg::Json((*value).clone()));
+        sql.push(")");
     }
 
     sql.push(") LIMIT 1)");
@@ -354,7 +429,7 @@ fn push_conflict(sql: &mut Sql, resource: &ResourceDef, unique: &[(&str, &Value)
 /// (`conflicts`), and the written row when it was written.
 fn outcome(found: &str, conflicts: &str, attrs: &str) -> String {
     format!(
-        "SELECT {found} AS found, {conflicts} AS conflicts, w.id, w.created_at, w.updated_at, {attrs} AS attrs \
+        "SELECT {found} AS found, {conflicts} AS conflicts, w.id, w.created_at, w.updated_at, {attrs} \
          FROM (SELECT 1) s LEFT JOIN written w ON true"
     )
 }
@@ -393,7 +468,7 @@ pub fn insert(resource: &ResourceDef, written: &Map<String, Value>, fields: &[St
     sql.push(&outcome(
         "1::bigint",
         conflicts,
-        &attributes(resource, "w.data", fields),
+        &format!("{} AS attrs", attributes(resource, "w.data", fields)),
     ));
 
     sql
@@ -406,6 +481,7 @@ pub enum Write<'a> {
     Replace { replaced: &'a [String] },
 }
 
+/// The outcome of an update, plus every bound field of the written row as `stored`.
 pub fn update(
     resource: &ResourceDef,
     id: Uuid,
@@ -461,12 +537,17 @@ pub fn update(
     sql.push(&outcome(
         "(SELECT count(*) FROM target)",
         conflicts,
-        &attributes(resource, "w.data", fields),
+        &format!(
+            "{} AS attrs, {} AS stored",
+            attributes(resource, "w.data", fields),
+            all_attributes(resource, "w.data")
+        ),
     ));
 
     sql
 }
 
+/// Soft-delete one row and return every bound field it held as `attrs`.
 pub fn delete(resource: &ResourceDef, id: Uuid, filters: &[Filter], claims: &Claims) -> Sql {
     let mut sql = Sql::new();
 
@@ -477,7 +558,7 @@ pub fn delete(resource: &ResourceDef, id: Uuid, filters: &[Filter], claims: &Cla
     sql.arg(Arg::Uuid(id));
     sql.push(" AND deleted_at IS NULL");
     sql.permission(filters, claims);
-    sql.push(" RETURNING id");
+    sql.push(&format!(" RETURNING id, {} AS attrs", all_attributes(resource, "data")));
 
     sql
 }

@@ -1,3 +1,4 @@
+use laravel::db::Condition;
 use laravel::model::{BelongsToMany, Changes, Draft, Faker, HasMany, Hooks, IntoCreate, create, factory, model};
 use laravel::str::Uuid;
 use laravel::time::Timestamp;
@@ -25,12 +26,13 @@ pub struct Role {
 }
 
 impl Role {
+    #[must_use]
+    pub fn live() -> Condition {
+        Self::deleted_at.is_null()
+    }
+
     pub async fn all_live() -> laravel::Result<Vec<Self>> {
-        Self::query()
-            .filter(Self::deleted_at.is_null())
-            .order_by(Self::name)
-            .get()
-            .await
+        Self::query().filter(Self::live()).order_by(Self::name).get().await
     }
 
     pub async fn find_live_or_fail(id: Uuid) -> laravel::Result<Self> {

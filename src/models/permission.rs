@@ -1,3 +1,5 @@
+use laravel::db::Condition;
+use laravel::model::Relation;
 use laravel::model::{BelongsTo, Faker, IntoCreate, create, factory, model};
 use laravel::str::Uuid;
 use laravel::time::Timestamp;
@@ -28,6 +30,12 @@ pub struct Permission {
 }
 
 impl Permission {
+    /// Permissions whose role and resource are both live.
+    #[must_use]
+    pub fn live() -> Condition {
+        Self::role.exists_where(Role::live()) & Self::resource.exists_where(Resource::deleted_at.is_null())
+    }
+
     pub async fn find_for(role_id: Uuid, resource_id: Uuid, action: Action) -> laravel::Result<Option<Self>> {
         Self::query()
             .filter(Self::role_id.eq(role_id) & Self::resource_id.eq(resource_id) & Self::action.eq(action))

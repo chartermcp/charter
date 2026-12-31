@@ -14,6 +14,7 @@ pub fn configure() -> ApplicationBuilder {
             // Keep the suite on a private host even if a developer `.env` points APP_URL elsewhere.
             ("APP_URL", "http://localhost:8000"),
             ("CHARTER_BASE_URL", ""),
+            ("CHARTER_TRUSTED_PROXIES", ""),
             ("APP_DEBUG", "true"),
             ("BCRYPT_ROUNDS", "4"),
             ("BROADCAST_CONNECTION", "discard"),
@@ -26,6 +27,7 @@ pub fn configure() -> ApplicationBuilder {
             ("CHARTER_DEFAULT_ROLE", ""),
             ("CHARTER_REVEAL_SECRETS", "false"),
             ("CHARTER_DOCS_CACHE_TTL", "30"),
+            ("CHARTER_PRUNE_AFTER_DAYS", "30"),
             ("CHARTER_DISABLE_LLMS", "false"),
             ("CHARTER_LLMS_TITLE", ""),
             ("CHARTER_LLMS_SUMMARY", ""),

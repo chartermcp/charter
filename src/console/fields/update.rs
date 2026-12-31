@@ -5,7 +5,7 @@ use laravel::{
     str::Uuid,
 };
 
-use crate::actions::fields::{self, FieldInput};
+use crate::actions::fields::{self, FieldChanges};
 use crate::console::error;
 use crate::models::Field;
 use crate::support::names;
@@ -122,16 +122,16 @@ pub async fn update_field(
             return Ok(());
         }
 
-        fields::update(
+        fields::patch(
             field.id,
-            FieldInput {
-                name,
-                content_type,
+            FieldChanges {
+                name: Some(name),
+                content_type: Some(content_type.unwrap_or_default()),
                 display_name: Some(display_name),
                 description: Some(description),
                 enum_values,
                 relations,
-                sensitive,
+                sensitive: Some(sensitive),
             },
         )
         .await?;

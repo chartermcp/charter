@@ -1,4 +1,5 @@
 use laravel::auth::Authenticate;
+use laravel::http::middleware::Throttle;
 use laravel::prelude::*;
 
 use crate::http::handlers::{assistant, console};
@@ -65,8 +66,12 @@ pub fn routes(route: &mut Router) {
             // Profile
             route.get("/console/profile", console::profile::show);
             route.patch("/console/profile", console::profile::update);
-            route.put("/console/profile/password", console::profile::update_password);
-            route.post("/console/profile/tokens", console::profile::store_token);
+            route
+                .put("/console/profile/password", console::profile::update_password)
+                .middleware(Throttle::per_minute(10).bucket("profile-password"));
+            route
+                .post("/console/profile/tokens", console::profile::store_token)
+                .middleware(Throttle::per_minute(10).bucket("profile-token"));
             route.delete("/console/profile/tokens/{id}", console::profile::destroy_token);
 
             // Assistant

@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use laravel::str::Uuid;
 use laravel::time::Timestamp;
+use serde_json::{Map, Value};
 
 use super::error::{ApiError, ApiErrors};
 use crate::support::registry::{FieldDef, FieldKind, ResourceDef};
@@ -16,6 +17,16 @@ pub const MAX_OFFSET: i64 = 100_000;
 pub(crate) const MAX_FILTERS: usize = 20;
 /// How many values `in` and `nin` accept.
 pub(crate) const MAX_LIST_VALUES: usize = 100;
+/// List parameters that are not filters.
+const RESERVED_KEYS: [&str; 7] = [
+    "fields",
+    "include",
+    "_limit",
+    "_offset",
+    "_sort",
+    "reveal",
+    "reveal_sensitive",
+];
 
 /// A value ready to bind, already converted to the type its column compares as.
 #[derive(Clone, Debug, PartialEq)]
@@ -206,6 +217,107 @@ pub struct ListQuery {
     pub offset: i64,
     pub fields: Vec<String>,
     pub reveal: bool,
+    /// Filters of which any one must match, from [`ListQueryBuilder::search`].
+    pub search_any: Vec<ClientFilter>,
+}
+
+/// A list described with typed arguments, as the MCP and assistant tools and the console build it.
+/// [`build`](Self::build) checks it exactly like a query string.
+#[derive(Clone, Debug, Default)]
+#[must_use]
+pub struct ListQueryBuilder {
+    filters: Vec<(String, Param)>,
+    sort: Option<String>,
+    limit: Option<i64>,
+    offset: Option<i64>,
+    fields: Option<Vec<String>>,
+    reveal: bool,
+    search: Option<String>,
+}
+
+impl ListQueryBuilder {
+    /// Add `field__operator` filters. A JSON list keeps each value whole, so a value may hold a
+    /// comma, and anything else is one value. Parameters that are not filters are refused.
+    pub fn filters(mut self, filters: Option<&Map<String, Value>>) -> Result<Self, ApiError> {
+        for (key, value) in filters.into_iter().flatten() {
+            if is_reserved(key) {
+                return Err(ApiError::invalid_query_param(
+                    key,
+                    format!("`{key}` is not a filter; use the tool's own arguments for sorting, paging and fields"),
+                ));
+            }
+
+            let param = match value {
+                Value::Array(values) => Param::List(values.iter().map(filter_text).collect()),
+                other => Param::Text(filter_text(other)),
+            };
+            self.filters.push((key.clone(), param));
+        }
+
+        Ok(self)
+    }
+
+    /// A field to sort by; a leading `-` sorts descending.
+    pub fn sort(mut self, sort: impl Into<Option<String>>) -> Self {
+        self.sort = sort.into();
+        self
+    }
+
+    pub fn limit(mut self, limit: impl Into<Option<i64>>) -> Self {
+        self.limit = limit.into();
+        self
+    }
+
+    pub fn offset(mut self, offset: impl Into<Option<i64>>) -> Self {
+        self.offset = offset.into();
+        self
+    }
+
+    pub fn fields(mut self, fields: impl Into<Option<Vec<String>>>) -> Self {
+        self.fields = fields.into();
+        self
+    }
+
+    pub fn reveal(mut self, reveal: bool) -> Self {
+        self.reveal = reveal;
+        self
+    }
+
+    /// Keep records in which any readable searchable text field contains `term`.
+    pub fn search(mut self, term: Option<&str>) -> Self {
+        self.search = term.map(ToString::to_string);
+        self
+    }
+
+    pub fn build(self, resource: &ResourceDef, readable: &[String]) -> Result<ListQuery, ApiErrors> {
+        let text = |key: &str, value: String| (key.to_string(), Param::Text(value));
+        let mut params = self.filters;
+
+        params.extend(self.sort.map(|sort| text("_sort", sort)));
+        params.extend(self.limit.map(|limit| text("_limit", limit.to_string())));
+        params.extend(self.offset.map(|offset| text("_offset", offset.to_string())));
+        params.extend(self.fields.map(|fields| text("fields", fields.join(","))));
+
+        let mut list = ListQuery::from_params(params, resource, readable)?;
+        list.reveal = self.reveal;
+        if let Some(term) = self.search {
+            list.search_any = readable_contains_filters(resource, readable, &term);
+        }
+
+        Ok(list)
+    }
+}
+
+fn is_reserved(key: &str) -> bool {
+    RESERVED_KEYS.contains(&key)
+}
+
+/// A filter value as the text a query string would carry for it.
+fn filter_text(value: &Value) -> String {
+    match value {
+        Value::String(text) => text.clone(),
+        other => other.to_string(),
+    }
 }
 
 /// The attributes a response carries: the `fields` parameter narrowed to what the caller may read.
@@ -262,6 +374,11 @@ fn not_readable(parameter: &str, name: &str, readable: &[String]) -> ApiError {
 }
 
 impl ListQuery {
+    /// Start a list from typed arguments.
+    pub fn builder() -> ListQueryBuilder {
+        ListQueryBuilder::default()
+    }
+
     pub fn parse(query: Option<&str>, resource: &ResourceDef, readable: &[String]) -> Result<Self, ApiErrors> {
         let params = form_urlencoded::parse(query.unwrap_or_default().as_bytes())
             .map(|(key, value)| (key.into_owned(), Param::Text(value.into_owned())));
@@ -283,13 +400,14 @@ impl ListQuery {
             offset: 0,
             fields: Vec::new(),
             reveal: false,
+            search_any: Vec::new(),
         };
         let mut fields = None;
         let mut too_many = false;
 
         for (key, value) in params {
             match (key.as_str(), value.text()) {
-                ("fields" | "include" | "_limit" | "_offset" | "_sort" | "reveal" | "reveal_sensitive", None) => {
+                (reserved, None) if is_reserved(reserved) => {
                     errors.push(ApiError::invalid_query_param(
                         &key,
                         format!("`{key}` takes a single value"),
@@ -563,7 +681,7 @@ fn parse_value(column: &Column, op: Op, raw: &str, key: &str) -> Result<Arg, Api
 ///
 /// REST list filters stay AND-only; this helper is not used by `/v1` query parsing.
 #[must_use]
-pub(crate) fn readable_contains_filters(resource: &ResourceDef, readable: &[String], term: &str) -> Vec<ClientFilter> {
+fn readable_contains_filters(resource: &ResourceDef, readable: &[String], term: &str) -> Vec<ClientFilter> {
     resource
         .fields
         .iter()

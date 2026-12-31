@@ -8,8 +8,7 @@ use crate::support::webhooks;
 #[command("webhooks:list")]
 pub async fn list_webhooks(#[arg(long)] json: bool, console: &mut Console) -> laravel::Result<u8> {
     let result = async {
-        let mut webhooks = Webhook::all_live().await?;
-        webhooks.sort_by(|a, b| a.name.cmp(&b.name));
+        let webhooks = Webhook::all_live().await?;
 
         if webhooks.is_empty() {
             if crate::console::offer_to_create(console, "webhook", "webhooks").await? {

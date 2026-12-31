@@ -79,3 +79,29 @@ async fn users_are_listed_with_their_roles_and_never_their_passwords(_app: Appli
 
     Ok(())
 }
+
+#[laravel::test]
+async fn listed_users_match_the_single_user_view(_app: Application) -> laravel::Result<()> {
+    // Arrange
+    let user = User::factory().create().await?;
+    for name in ["writer", "editor"] {
+        let role = Role::factory().state(move |role, _| role.name(name)).create().await?;
+        user.assign_role(&role).await?;
+    }
+    let mut gone = Role::factory().state(|role, _| role.name("gone")).create().await?;
+    user.assign_role(&gone).await?;
+    gone.soft_delete().await?;
+    let client = connect().await;
+
+    // Act
+    let listed = client.call("users_list", json!({})).await;
+    let viewed = client.call("users_view", json!({ "user": user.email })).await;
+
+    // Assert
+    let listed = &listed.assert_ok()["users"][0];
+    assert_eq!(listed, &viewed.assert_ok()["user"]);
+    assert_eq!(listed["roles"][0]["name"], "editor");
+    assert_eq!(listed["roles"].as_array().map(Vec::len), Some(2));
+
+    Ok(())
+}

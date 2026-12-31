@@ -34,7 +34,7 @@ async fn creating_a_token_prints_one_that_authenticates(app: Application) -> lar
 #[laravel::test]
 async fn revoking_a_token_stops_it_authenticating(app: Application) -> laravel::Result<()> {
     let user = User::factory().create().await?;
-    let issued = tokens::issue(&user, "ci", 3600).await?;
+    let issued = tokens::issue(&user, "ci", Some(3600)).await?;
 
     assert!(tokens::authenticate(&issued.token).await?.is_some());
 

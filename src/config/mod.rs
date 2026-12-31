@@ -1,3 +1,4 @@
+mod cache;
 pub mod charter;
 mod cors;
 mod database;

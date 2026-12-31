@@ -18,6 +18,7 @@ use serde_json::{Map, Value};
 use crate::config::charter::Charter;
 use crate::models::{Field, Permission, Resource, Role};
 use crate::support::authz::{self, Action, ParsedPermission, ResolvedPermission};
+use crate::support::relation::{Relation, RelationKind};
 
 pub const PUBLIC_ROLE: &str = "public";
 
@@ -153,76 +154,6 @@ impl FieldKind {
     }
 }
 
-/// How many records one side of a relation points at.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Cardinality {
-    ManyToOne,
-    OneToOne,
-    OneToMany,
-    ManyToMany,
-}
-
-impl Cardinality {
-    fn parse(raw: &str) -> Option<Self> {
-        match raw {
-            "many-to-one" => Some(Self::ManyToOne),
-            "one-to-one" => Some(Self::OneToOne),
-            "one-to-many" => Some(Self::OneToMany),
-            "many-to-many" => Some(Self::ManyToMany),
-            _ => None,
-        }
-    }
-
-    pub(crate) fn as_str(self) -> &'static str {
-        match self {
-            Self::ManyToOne => "many-to-one",
-            Self::OneToOne => "one-to-one",
-            Self::OneToMany => "one-to-many",
-            Self::ManyToMany => "many-to-many",
-        }
-    }
-
-    pub(crate) fn is_to_many(self) -> bool {
-        matches!(self, Self::OneToMany | Self::ManyToMany)
-    }
-}
-
-/// What deleting the related record does to rows that point at it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum OnDelete {
-    Cascade,
-    Restrict,
-    None,
-}
-
-impl OnDelete {
-    fn parse(raw: &str) -> Option<Self> {
-        match raw {
-            "cascade" => Some(Self::Cascade),
-            "restrict" => Some(Self::Restrict),
-            "none" => Some(Self::None),
-            _ => None,
-        }
-    }
-
-    pub(crate) fn as_str(self) -> &'static str {
-        match self {
-            Self::Cascade => "cascade",
-            Self::Restrict => "restrict",
-            Self::None => "none",
-        }
-    }
-}
-
-/// A relation field's target, parsed from the field definition.
-#[derive(Clone, Debug)]
-pub struct Relation {
-    pub resource: String,
-    pub kind: Cardinality,
-    pub name: Option<String>,
-    pub on_delete: Option<OnDelete>,
-}
-
 #[derive(Clone, Debug)]
 pub struct FieldDef {
     pub name: String,
@@ -252,6 +183,11 @@ pub struct Snapshot {
 impl Snapshot {
     pub fn resource(&self, name: &str) -> Option<Arc<ResourceDef>> {
         self.resources.get(name).cloned()
+    }
+
+    /// The resource named `name`, unless it is disabled.
+    pub fn enabled_resource(&self, name: &str) -> Option<Arc<ResourceDef>> {
+        self.resources.get(name).filter(|resource| resource.enabled).cloned()
     }
 
     pub fn public_role(&self) -> Option<Uuid> {
@@ -287,10 +223,13 @@ impl Registry {
 
         let snapshot = Arc::new(load().await?);
 
-        *self.loaded.write().unwrap_or_else(PoisonError::into_inner) = Some(Loaded {
-            at: Instant::now(),
-            snapshot: Arc::clone(&snapshot),
-        });
+        // A snapshot read inside a transaction may hold rows that roll back...
+        if !db::in_transaction()? {
+            *self.loaded.write().unwrap_or_else(PoisonError::into_inner) = Some(Loaded {
+                at: Instant::now(),
+                snapshot: Arc::clone(&snapshot),
+            });
+        }
 
         Ok(snapshot)
     }
@@ -300,10 +239,27 @@ impl Registry {
     }
 }
 
-/// Drop this process's snapshot so the next request reloads it.
+/// Drop this process's snapshot so the next request reloads it. Inside a transaction it is
+/// dropped again after the commit.
 pub async fn invalidate() -> laravel::Result<()> {
-    laravel::resolve::<Registry>().await?.forget();
-    crate::support::docs_cache::bump().await
+    let deferred = db::in_transaction()?;
+    if deferred {
+        // Readers inside the same transaction, such as seeders, must see its writes...
+        laravel::resolve::<Registry>().await?.forget();
+    }
+
+    db::after_commit(async move || {
+        laravel::resolve::<Registry>().await?.forget();
+        match crate::support::docs_cache::bump().await {
+            // A failed after-commit callback would cancel the ones queued behind it...
+            Err(error) if deferred => {
+                tracing::error!(%error, "could not invalidate cached docs");
+                Ok(())
+            }
+            result => result,
+        }
+    })
+    .await
 }
 
 /// Drop the snapshot whenever a model it is built from changes.
@@ -330,25 +286,6 @@ async fn updated<M: Model>(_: Event<Updated<M>>) -> laravel::Result<()> {
 
 async fn deleted<M: Model>(_: Event<Deleted<M>>) -> laravel::Result<()> {
     invalidate().await
-}
-
-fn parse_relation(value: &Value) -> Option<Relation> {
-    let object = value.as_object()?;
-    let resource = object.get("resource")?.as_str()?.to_string();
-    let kind = Cardinality::parse(object.get("type")?.as_str()?)?;
-    let name = object
-        .get("name")
-        .and_then(Value::as_str)
-        .filter(|name| !name.is_empty())
-        .map(str::to_string);
-    let on_delete = object.get("onDelete").and_then(Value::as_str).and_then(OnDelete::parse);
-
-    Some(Relation {
-        resource,
-        kind,
-        name,
-        on_delete,
-    })
 }
 
 #[derive(db::FromRow)]
@@ -384,14 +321,12 @@ impl BoundFieldRow {
             .map(|values| values.iter().filter_map(Value::as_str).map(str::to_string).collect())
             .unwrap_or_default();
 
-        let relation = self.relations.as_ref().and_then(parse_relation);
+        let relation = self.relations.as_ref().and_then(Relation::from_stored);
         let to_many = self
             .relations
             .as_ref()
-            .and_then(|relations| relations.get("type"))
-            .and_then(Value::as_str)
-            .and_then(Cardinality::parse)
-            .is_some_and(Cardinality::is_to_many);
+            .and_then(RelationKind::from_stored)
+            .is_some_and(RelationKind::is_to_many);
 
         let field = FieldDef {
             name: self.name,

@@ -36,11 +36,17 @@ impl Charter {
     )]
     async fn users_list(&self) -> CallToolResult {
         self.run(async {
-            let users = User::query().order_by(User::email).get().await?;
+            let users = User::query()
+                .with(User::eager_live_roles())
+                .order_by(User::email)
+                .get()
+                .await?;
             let mut items = Vec::with_capacity(users.len());
 
             for user in &users {
-                items.push(with_roles(user).await?);
+                // Serialize the bare roles: joined roles would add a `join` key...
+                let roles = user.roles.iter().map(|role| &role.model).collect::<Vec<_>>();
+                items.push(user_json(user, &roles)?);
             }
 
             listing("users", &items)
@@ -98,10 +104,14 @@ impl Charter {
 
 async fn with_roles(user: &User) -> laravel::Result<serde_json::Value> {
     let roles = user.live_roles().await?;
+    user_json(user, &roles)
+}
+
+fn user_json(user: &User, roles: &impl serde::Serialize) -> laravel::Result<serde_json::Value> {
     let mut value = to_json(user)?;
 
     if let Some(object) = value.as_object_mut() {
-        object.insert("roles".into(), to_json(&roles)?);
+        object.insert("roles".into(), to_json(roles)?);
     }
 
     Ok(value)

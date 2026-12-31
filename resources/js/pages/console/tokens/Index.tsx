@@ -1,17 +1,18 @@
 import { router, useForm, usePage } from '@inertiajs/react';
-import { useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 
 import { ConfirmDialog } from '../../../components/console/ConfirmDialog';
 import { ConsoleButton } from '../../../components/console/ConsoleButton';
 import { FilterInput } from '../../../components/console/FilterInput';
 import { PageHeader } from '../../../components/console/PageHeader';
+import { PaginationFooter } from '../../../components/console/PaginationFooter';
 import { SegmentedControl } from '../../../components/console/SegmentedControl';
 import { SegmentedTab } from '../../../components/console/SegmentedTab';
 import { SlideOverDrawer } from '../../../components/console/SlideOverDrawer';
 import { StatusPill } from '../../../components/console/StatusPill';
 import { CheckIcon, CopyIcon, PlusIcon } from '../../../components/console/icons';
 import { ConsoleLayout } from '../../../layouts/ConsoleLayout';
-import type { SharedPageProps, TokenDto } from '../../../types/console';
+import type { PaginationMeta, SharedPageProps, TokenDto } from '../../../types/console';
 
 interface UserOption {
     id: string;
@@ -19,10 +20,31 @@ interface UserOption {
     email: string;
 }
 
+type StatusTab = 'active' | 'all' | 'revoked';
+
 interface Props {
     tokens: TokenDto[];
+    pagination: PaginationMeta;
+    filters: { status: StatusTab; search: string };
+    counts: Record<StatusTab, number>;
     users: UserOption[];
     defaultTtl: number;
+}
+
+interface ViewParams {
+    status: StatusTab;
+    search: string;
+    page: number;
+    per_page: number;
+}
+
+function viewQuery({ status, search, page, per_page }: ViewParams): Record<string, string> {
+    const query: Record<string, string> = {};
+    if (status !== 'active') query.status = status;
+    if (search.trim()) query.search = search.trim();
+    if (page > 1) query.page = String(page);
+    if (per_page !== 25) query.per_page = String(per_page);
+    return query;
 }
 
 const TTL_PRESETS = [
@@ -32,13 +54,18 @@ const TTL_PRESETS = [
     { label: '1 year', seconds: 365 * 86_400 },
 ];
 
-export default function TokensIndex({ tokens, users, defaultTtl }: Props) {
+export default function TokensIndex({ tokens, pagination, filters, counts, users, defaultTtl }: Props) {
     const page = usePage<SharedPageProps>();
     const flash = page.flash as { issuedToken?: unknown } | undefined;
-    const issuedToken = typeof flash?.issuedToken === 'string' ? flash.issuedToken : null;
+    const flashedToken = typeof flash?.issuedToken === 'string' ? flash.issuedToken : null;
+    // Filtering reloads the page props, which drops the flash that carried the new token.
+    const [issuedToken, setIssuedToken] = useState(flashedToken);
+    if (flashedToken && flashedToken !== issuedToken) {
+        setIssuedToken(flashedToken);
+    }
 
-    const [statusTab, setStatusTab] = useState<'active' | 'all' | 'revoked'>('active');
-    const [search, setSearch] = useState('');
+    const statusTab = filters.status;
+    const [search, setSearch] = useState(filters.search);
     const [drawerOpen, setDrawerOpen] = useState(false);
     const [revokeTarget, setRevokeTarget] = useState<TokenDto | null>(null);
     const [revoking, setRevoking] = useState(false);
@@ -54,22 +81,31 @@ export default function TokensIndex({ tokens, users, defaultTtl }: Props) {
         ttl_seconds: defaultTtl,
     });
 
-    const activeCount = tokens.filter((token) => token.status === 'active').length;
-    const revokedCount = tokens.filter((token) => token.status !== 'active').length;
+    const currentView: ViewParams = {
+        status: statusTab,
+        search: filters.search,
+        page: pagination.page,
+        per_page: pagination.perPage,
+    };
 
-    const filtered = useMemo(() => {
-        const query = search.trim().toLowerCase();
-        return tokens.filter((token) => {
-            if (statusTab === 'active' && token.status !== 'active') return false;
-            if (statusTab === 'revoked' && token.status === 'active') return false;
-            if (!query) return true;
-            return (
-                token.name.toLowerCase().includes(query) ||
-                token.userName.toLowerCase().includes(query) ||
-                token.userEmail.toLowerCase().includes(query)
-            );
+    const navigate = (overrides: Partial<ViewParams>) => {
+        router.get('/console/tokens', viewQuery({ ...currentView, search, ...overrides }), {
+            only: ['tokens', 'pagination', 'filters', 'counts'],
+            preserveState: true,
+            preserveScroll: true,
+            replace: true,
         });
-    }, [tokens, statusTab, search]);
+    };
+
+    const setStatusTab = (status: StatusTab) => navigate({ status, page: 1 });
+
+    useEffect(() => {
+        if (search.trim() === filters.search) {
+            return;
+        }
+        const timer = window.setTimeout(() => navigate({ search, page: 1 }), 260);
+        return () => window.clearTimeout(timer);
+    }, [search]);
 
     const submit = (event: React.FormEvent) => {
         event.preventDefault();
@@ -77,6 +113,7 @@ export default function TokensIndex({ tokens, users, defaultTtl }: Props) {
             preserveScroll: true,
             onSuccess: () => {
                 setDrawerOpen(false);
+                setSearch('');
                 form.setData('name', '');
             },
         });
@@ -87,8 +124,10 @@ export default function TokensIndex({ tokens, users, defaultTtl }: Props) {
             return;
         }
         setRevoking(true);
-        router.delete(`/console/tokens/${revokeTarget.id}`, {
+        const query = new URLSearchParams(viewQuery(currentView)).toString();
+        router.delete(`/console/tokens/${revokeTarget.id}${query ? `?${query}` : ''}`, {
             preserveScroll: true,
+            onSuccess: () => setIssuedToken(null),
             onFinish: () => {
                 setRevoking(false);
                 setRevokeTarget(null);
@@ -134,7 +173,7 @@ export default function TokensIndex({ tokens, users, defaultTtl }: Props) {
                         <div>
                             <p className="text-[13.5px] font-semibold text-foreground">Copy your new API token now</p>
                             <p className="text-[12.5px] text-muted">
-                                Charter does not store the plaintext token — you will not be able to see it again.
+                                Charter does not store the plaintext token. You will not be able to see it again.
                             </p>
                         </div>
                         <ConsoleButton variant="secondary" size="sm" onClick={copyIssuedToken}>
@@ -156,19 +195,19 @@ export default function TokensIndex({ tokens, users, defaultTtl }: Props) {
                 <SegmentedControl>
                     <SegmentedTab
                         label="Active"
-                        count={activeCount}
+                        count={counts.active}
                         active={statusTab === 'active'}
                         onClick={() => setStatusTab('active')}
                     />
                     <SegmentedTab
                         label="Revoked / Expired"
-                        count={revokedCount}
+                        count={counts.revoked}
                         active={statusTab === 'revoked'}
                         onClick={() => setStatusTab('revoked')}
                     />
                     <SegmentedTab
                         label="All"
-                        count={tokens.length}
+                        count={counts.all}
                         active={statusTab === 'all'}
                         onClick={() => setStatusTab('all')}
                     />
@@ -183,65 +222,77 @@ export default function TokensIndex({ tokens, users, defaultTtl }: Props) {
             </div>
 
             <div className="mt-5 overflow-hidden rounded-[14px] border border-line bg-surface">
-                {filtered.length === 0 ? (
+                {tokens.length === 0 ? (
                     <div className="px-6 py-14 text-center text-[13.5px] text-muted">No tokens in this view.</div>
                 ) : (
-                    <div className="overflow-x-auto">
-                        <table className="w-full border-collapse text-left text-[13.5px]">
-                            <thead>
-                                <tr className="border-b border-line bg-surface-subtle text-[11.5px] font-medium tracking-[0.02em] text-faint uppercase">
-                                    <th className="py-2.5 pl-4 pr-3 font-medium">Token</th>
-                                    <th className="py-2.5 pr-3 font-medium">Owner</th>
-                                    <th className="py-2.5 pr-3 font-medium">Status</th>
-                                    <th className="py-2.5 pr-3 font-medium">Expires</th>
-                                    <th className="py-2.5 pr-4 text-right font-medium">Action</th>
-                                </tr>
-                            </thead>
-                            <tbody>
-                                {filtered.map((token) => (
-                                    <tr key={token.id} className="border-b border-line last:border-b-0">
-                                        <td className="py-3 pl-4 pr-3">
-                                            <p className="font-medium text-foreground">{token.name}</p>
-                                            <p className="font-mono text-[11.5px] text-faint">{token.id}</p>
-                                        </td>
-                                        <td className="py-3 pr-3">
-                                            <p className="text-foreground">{token.userName}</p>
-                                            <p className="font-mono text-[12px] text-muted">{token.userEmail}</p>
-                                        </td>
-                                        <td className="py-3 pr-3 whitespace-nowrap">
-                                            <StatusPill
-                                                label={token.status}
-                                                tone={
-                                                    token.status === 'active'
-                                                        ? 'enabled'
-                                                        : token.status === 'expired'
-                                                          ? 'warning'
-                                                          : 'disabled'
-                                                }
-                                                dot={token.status === 'active'}
-                                            />
-                                        </td>
-                                        <td className="py-3 pr-3 whitespace-nowrap font-mono text-[12px] text-muted">
-                                            {token.expiresAt.slice(0, 10)}
-                                        </td>
-                                        <td className="py-3 pr-4 text-right whitespace-nowrap">
-                                            {token.status === 'active' ? (
-                                                <ConsoleButton
-                                                    variant="danger"
-                                                    size="sm"
-                                                    onClick={() => setRevokeTarget(token)}
-                                                >
-                                                    Revoke
-                                                </ConsoleButton>
-                                            ) : (
-                                                <span className="text-[12px] text-faint">—</span>
-                                            )}
-                                        </td>
+                    <>
+                        <div className="overflow-x-auto">
+                            <table className="w-full border-collapse text-left text-[13.5px]">
+                                <thead>
+                                    <tr className="border-b border-line bg-surface-subtle text-[11.5px] font-medium tracking-[0.02em] text-faint uppercase">
+                                        <th className="py-2.5 pl-4 pr-3 font-medium">Token</th>
+                                        <th className="py-2.5 pr-3 font-medium">Owner</th>
+                                        <th className="py-2.5 pr-3 font-medium">Status</th>
+                                        <th className="py-2.5 pr-3 font-medium">Expires</th>
+                                        <th className="py-2.5 pr-4 text-right font-medium">Action</th>
                                     </tr>
-                                ))}
-                            </tbody>
-                        </table>
-                    </div>
+                                </thead>
+                                <tbody>
+                                    {tokens.map((token) => (
+                                        <tr key={token.id} className="border-b border-line last:border-b-0">
+                                            <td className="py-3 pl-4 pr-3">
+                                                <p className="font-medium text-foreground">{token.name}</p>
+                                                <p className="font-mono text-[11.5px] text-faint">{token.id}</p>
+                                            </td>
+                                            <td className="py-3 pr-3">
+                                                <p className="text-foreground">{token.userName}</p>
+                                                <p className="font-mono text-[12px] text-muted">{token.userEmail}</p>
+                                            </td>
+                                            <td className="py-3 pr-3 whitespace-nowrap">
+                                                <StatusPill
+                                                    label={token.status}
+                                                    tone={
+                                                        token.status === 'active'
+                                                            ? 'enabled'
+                                                            : token.status === 'expired'
+                                                              ? 'warning'
+                                                              : 'disabled'
+                                                    }
+                                                    dot={token.status === 'active'}
+                                                />
+                                            </td>
+                                            <td className="py-3 pr-3 whitespace-nowrap font-mono text-[12px] text-muted">
+                                                {token.expiresAt.slice(0, 10)}
+                                            </td>
+                                            <td className="py-3 pr-4 text-right whitespace-nowrap">
+                                                {token.status === 'active' ? (
+                                                    <ConsoleButton
+                                                        variant="danger"
+                                                        size="sm"
+                                                        onClick={() => setRevokeTarget(token)}
+                                                    >
+                                                        Revoke
+                                                    </ConsoleButton>
+                                                ) : (
+                                                    <span className="text-[12px] text-faint">—</span>
+                                                )}
+                                            </td>
+                                        </tr>
+                                    ))}
+                                </tbody>
+                            </table>
+                        </div>
+
+                        <PaginationFooter
+                            page={pagination.page}
+                            perPage={pagination.perPage}
+                            total={pagination.total}
+                            lastPage={pagination.lastPage}
+                            noun="tokens"
+                            onPageChange={(nextPage) => navigate({ page: nextPage })}
+                            onPerPageChange={(nextPerPage) => navigate({ per_page: nextPerPage, page: 1 })}
+                        />
+                    </>
                 )}
             </div>
 

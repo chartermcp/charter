@@ -1,13 +1,13 @@
 use laravel::http::{Next, middleware};
 use laravel::prelude::*;
 
+use super::authentication::{bearer_principal, missing_token};
 use crate::support::api::authorized::{Authorized, Caller, Grant, record_id};
 use crate::support::api::write::{Mode, WriteFailure};
 use crate::support::api::{ApiError, ApiErrors};
 use crate::support::authz::Action;
 use crate::support::registry::Registry;
 use crate::support::sensitive;
-use crate::support::tokens;
 
 /// Authenticates the caller, then checks role, action, fields, filters and body against the
 /// resource's permissions, so a handler only ever sees a request that is already allowed.
@@ -18,7 +18,13 @@ pub async fn authorize_resource(mut request: Request, next: Next) -> laravel::Re
             request.extensions_mut().insert(authorized);
             Ok(next.run(request).await)
         }
-        Err(Failure::Api(errors)) => Ok(errors.into_response()),
+        Err(Failure::Api(errors)) => {
+            let response = errors.into_response();
+            if response.status() == StatusCode::UNAUTHORIZED {
+                return Ok(response.with_header("www-authenticate", "Bearer"));
+            }
+            Ok(response)
+        }
         Err(Failure::Server(error)) => Err(error),
     }
 }
@@ -61,28 +67,19 @@ async fn authorize(request: &mut Request) -> Result<Authorized, Failure> {
         .ok_or_else(|| ApiError::not_found("no such endpoint"))?;
     let action = action_of(request.method().as_str());
 
-    let principal = match request.bearer_token() {
-        Some(raw) => Some(
-            tokens::authenticate(raw)
-                .await?
-                .ok_or_else(|| ApiError::unauthenticated("token is invalid, expired or revoked"))?,
-        ),
-        None => None,
-    };
+    let principal = bearer_principal(request).await??;
     if let Some(principal) = principal.clone() {
         request.extensions_mut().insert(principal);
     }
 
     let snapshot = laravel::resolve::<Registry>().await?.snapshot().await?;
-    let resource = snapshot.resource(&name).filter(|resource| resource.enabled);
+    let resource = snapshot.enabled_resource(&name);
 
     let (resource, caller) = match (principal, resource) {
         (Some(principal), Some(resource)) => (resource, Caller::of(&principal)),
         (Some(_), None) => return Err(ApiError::not_found("resource does not exist").into()),
         (None, Some(resource)) if resource.allow_anonymous_access => (resource, Caller::anonymous(&snapshot)),
-        (None, _) => {
-            return Err(ApiError::unauthenticated("send a credential as `Authorization: Bearer <token>`").into());
-        }
+        (None, _) => return Err(missing_token().into()),
     };
 
     let id = raw_id.as_deref().map(|raw| record_id(&resource, raw)).transpose()?;

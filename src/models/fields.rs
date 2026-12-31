@@ -1,4 +1,4 @@
-use laravel::model::{BelongsToMany, factory, model};
+use laravel::model::{BelongsToMany, Joined, factory, model};
 use laravel::str::Uuid;
 use laravel::time::Timestamp;
 use serde_json::Value;
@@ -30,7 +30,11 @@ pub struct Field {
 
 impl Field {
     pub async fn all_live() -> laravel::Result<Vec<Self>> {
-        Self::query().filter(Self::deleted_at.is_null()).get().await
+        Self::query()
+            .filter(Self::deleted_at.is_null())
+            .order_by(Self::name)
+            .get()
+            .await
     }
 
     pub async fn find_live_or_fail(id: Uuid) -> laravel::Result<Self> {
@@ -44,6 +48,20 @@ impl Field {
         Self::query()
             .filter(Self::deleted_at.is_null() & Self::name.eq(name))
             .first_or_fail()
+            .await
+    }
+
+    /// Live resources this field is bound to, in display order.
+    pub async fn bound_resources(&self) -> laravel::Result<Vec<Joined<Resource, ResourceField>>> {
+        self.resources()
+            .joined()
+            .query(|resources| {
+                resources
+                    .filter(Resource::deleted_at.is_null())
+                    .order_by(ResourceField::position)
+                    .order_by(Resource::name)
+            })
+            .get()
             .await
     }
 

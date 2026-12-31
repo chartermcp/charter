@@ -14,7 +14,7 @@ async fn a_token_can_list_auth_users_for_relation_pickers(app: Application) -> l
         .state(|user, _| user.name("Ada Lovelace").email("ada@example.com"))
         .create()
         .await?;
-    let token = tokens::issue(&ada, "docs", 3600).await?.token;
+    let token = tokens::issue(&ada, "docs", Some(3600)).await?.token;
 
     let response = app.get("/v1/auth_users?_limit=100").token(&token).await;
     response

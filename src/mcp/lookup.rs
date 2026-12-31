@@ -3,6 +3,7 @@
 use laravel::str::Uuid;
 
 use crate::models::{Field, Resource, Role, User};
+use crate::support::names;
 
 pub async fn resource(ident: &str) -> laravel::Result<Resource> {
     let ident = ident.trim();
@@ -12,7 +13,7 @@ pub async fn resource(ident: &str) -> laravel::Result<Resource> {
         Ok(id) => Resource::query().filter(live & Resource::id.eq(id)).first().await?,
         Err(_) => {
             Resource::query()
-                .filter(live & Resource::name.eq(ident))
+                .filter(live & Resource::name.eq(names::normalize_identifier(ident)))
                 .first()
                 .await?
         }
@@ -39,7 +40,7 @@ pub async fn role(ident: &str) -> laravel::Result<Role> {
 
     let found = match ident.parse::<Uuid>() {
         Ok(id) => Role::query().filter(live & Role::id.eq(id)).first().await?,
-        Err(_) => Role::find_live_by_name(ident).await?,
+        Err(_) => Role::find_live_by_name(&names::normalize_identifier(ident)).await?,
     };
 
     found.ok_or_else(|| laravel::Error::msg(format!("no role `{ident}`")))

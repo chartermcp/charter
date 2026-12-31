@@ -3,9 +3,10 @@
 use laravel::prelude::*;
 use serde_json::json;
 
-use super::records::{caller_for, search_relation_options};
+use super::records::search_relation_options;
 use super::resources::find_resource_or_404;
 use crate::models::User;
+use crate::support::api::authorized::Caller;
 use crate::support::registry::Registry;
 
 #[laravel::query]
@@ -36,7 +37,7 @@ pub async fn index(
         return Err(laravel::abort(404));
     }
 
-    let caller = caller_for(&user).await?;
+    let caller = Caller::for_user(&user).await?;
     let search = query.q.as_deref().map(str::trim).filter(|term| !term.is_empty());
     let options = search_relation_options(&resource, &snapshot, &caller, &query.target, search, None).await?;
 

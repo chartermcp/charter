@@ -28,7 +28,7 @@ async fn editor_token(app: &Application) -> laravel::Result<String> {
     let (user, role) = user_with_role("editor").await?;
     grant_everything(&role, &resources[0]).await?;
 
-    Ok(tokens::issue(&user, "mcp", 3600).await?.token)
+    Ok(tokens::issue(&user, "mcp", Some(3600)).await?.token)
 }
 
 fn lists_registry_tools(response: &TestResponse) -> bool {
@@ -159,7 +159,7 @@ async fn a_caller_cannot_reach_registry_tools_without_the_admin_role(app: Applic
 async fn a_deleted_users_cached_token_is_unauthorized(app: Application) -> laravel::Result<()> {
     // Arrange
     let (user, _) = user_with_role("admin").await?;
-    let token = tokens::issue(&user, "mcp", 3600).await?.token;
+    let token = tokens::issue(&user, "mcp", Some(3600)).await?.token;
     // Cache the principal first. Deleting the user cascades the token row, and a cold cache would only see a missing token...
     tokens::authenticate(&token).await?.expect("token is valid");
     user.delete().await?;
@@ -185,7 +185,7 @@ async fn registry_tools_follow_the_live_admin_role(app: Application) -> laravel:
     let resources = resources(&app, &[("posts", false)]).await?;
     let (user, role) = user_with_role("admin").await?;
     grant_everything(&role, &resources[0]).await?;
-    let token = tokens::issue(&user, "mcp", 3600).await?.token;
+    let token = tokens::issue(&user, "mcp", Some(3600)).await?.token;
     let granted = rpc(&app, Some(&token), "tools/list", json!({})).await;
 
     // The cached principal still names `admin`. Detach skips the cache bust that `remove_role` does...
@@ -195,7 +195,7 @@ async fn registry_tools_follow_the_live_admin_role(app: Application) -> laravel:
     let revoked = rpc(&app, Some(&token), "tools/list", json!({})).await;
 
     let (promoted, _) = user_with_role("member").await?;
-    let promoted_token = tokens::issue(&promoted, "mcp", 3600).await?.token;
+    let promoted_token = tokens::issue(&promoted, "mcp", Some(3600)).await?.token;
     let before = rpc(&app, Some(&promoted_token), "tools/list", json!({})).await;
     // The cached principal has no admin role. Attach skips the cache bust that `assign_role` does...
     promoted.roles().attach(&role).await?;

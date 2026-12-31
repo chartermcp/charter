@@ -54,7 +54,7 @@ async fn user_tokens(user_id: laravel::str::Uuid) -> laravel::Result<Vec<TokenPr
     Ok(tokens
         .into_iter()
         .map(|token| {
-            let status = if token.is_live() { "active" } else { "expired" };
+            let status = token.status().as_str();
             TokenProp {
                 id: token.id.to_string(),
                 name: token.name,

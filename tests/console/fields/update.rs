@@ -222,3 +222,42 @@ async fn updating_a_relation_field_skips_the_sensitive_prompt(app: Application) 
 
     Ok(())
 }
+
+#[laravel::test]
+async fn updating_a_legacy_relation_stores_the_current_shape(app: Application) -> laravel::Result<()> {
+    // Arrange
+    let field = Field::factory()
+        .state(|field, _| {
+            field
+                .name("owner")
+                .field_type("relation")
+                .content_type("relation")
+                .relations(Some(json!({ "target": "auth_users", "cardinality": "to-one" })))
+        })
+        .create()
+        .await?;
+
+    // Act
+    app.command(&format!("fields:update {}", field.id))
+        .expects_question("Name of the field", "owner")
+        .expects_choice("Content type (optional)", Some("relation"))
+        .expects_question("Display name", "Owner")
+        .expects_question("Description of the field", "Who owns it")
+        .expects_question("Target resource", "auth_users")
+        .expects_choice("Relation type", "many-to-one")
+        .expects_question("Include alias (optional)", "")
+        .expects_choice("onDelete", "cascade")
+        .expects_confirmation("Should the field be updated?", true)
+        .await
+        .assert_successful();
+
+    // Assert
+    let field = Field::find_or_fail(field.id).await?;
+    assert_eq!(field.description.as_deref(), Some("Who owns it"));
+    assert_eq!(
+        field.relations,
+        Some(json!({ "resource": "auth_users", "type": "many-to-one", "onDelete": "cascade" }))
+    );
+
+    Ok(())
+}

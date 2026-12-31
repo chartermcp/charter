@@ -22,7 +22,7 @@ use tokio_rustls::server::TlsStream;
 use crate::config::tls::{self, Tls, TlsSources};
 
 /// Serve the application.
-#[command("serve", long_running)]
+#[command("serve", long_running, with_ticks)]
 pub async fn serve(
     /// The address to listen on, instead of the server configuration's.
     #[arg(long, value_name = "ADDRESS")]
@@ -54,15 +54,17 @@ pub async fn serve(
     let sources = TlsSources::resolve(tls_cert, tls_key, tls_client_ca, app.config().section::<Tls>());
     let tls = tls::load(&sources).await?;
 
-    match tls {
-        None => {
-            app.clone()
+    let server = async {
+        match tls {
+            None => app
+                .clone()
                 .serve((host.as_str(), port))
                 .await
-                .map_err(|error| laravel::Error::msg(format!("failed to serve on `{host}:{port}`: {error}")))?;
+                .map_err(|error| laravel::Error::msg(format!("failed to serve on `{host}:{port}`: {error}"))),
+            Some(tls) => serve_tls(app, console, &host, port, tls).await,
         }
-        Some(tls) => serve_tls(app, console, &host, port, tls).await?,
-    }
+    };
+    super::worker::alongside(app.config(), server).await?;
 
     Ok(0)
 }
@@ -227,6 +229,7 @@ async fn accept_tcp(
     open: Option<&Arc<Semaphore>>,
 ) -> Option<(TcpStream, SocketAddr, Option<OwnedSemaphorePermit>)> {
     // The semaphore is never closed, so acquiring only waits...
+    // INTENTIONAL: AcquireError only happens if the semaphore is closed.
     let permit = match open {
         Some(open) => Arc::clone(open).acquire_owned().await.ok(),
         None => None,

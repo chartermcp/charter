@@ -3,6 +3,7 @@ use laravel::{
     str::Uuid,
 };
 
+use crate::actions::permissions;
 use crate::models::Role;
 
 use super::pick_role_id;
@@ -32,7 +33,7 @@ pub async fn view_role(
         };
 
         let role = Role::find_live_or_fail(id).await?;
-        let permissions = role.permissions().get().await?;
+        let permissions = permissions::list(Some(role.id), None).await?;
 
         let role_id = role.id.to_string();
         console.table(
@@ -49,7 +50,8 @@ pub async fn view_role(
         } else {
             console.table(
                 ["Action", "Resource ID", "Description", "Fields", "Permission ID"],
-                permissions.into_iter().map(|permission| {
+                permissions.into_iter().map(|listed| {
+                    let permission = listed.permission;
                     let fields = permission.fields_label();
 
                     [

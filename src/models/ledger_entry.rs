@@ -4,6 +4,8 @@ use laravel::str::Uuid;
 use laravel::time::Timestamp;
 use serde_json::{Value, json};
 
+use crate::support::ledger::REDACTED;
+
 /// One immutable entry in the ledger.
 ///
 /// Rows are only ever inserted, by `support::ledger`. The database rejects updates, deletes and
@@ -58,7 +60,14 @@ impl LedgerEntry {
         if let Some(changes) = self.data.get("changes").and_then(Value::as_object) {
             return changes
                 .iter()
-                .map(|(column, change)| format!("{column}: {} -> {}", short(&change["old"]), short(&change["new"])))
+                .map(|(column, change)| {
+                    let (old, new) = (&change["old"], &change["new"]);
+                    if old == REDACTED && new == REDACTED {
+                        format!("{column}: changed {REDACTED}")
+                    } else {
+                        format!("{column}: {} -> {}", short(old), short(new))
+                    }
+                })
                 .collect::<Vec<_>>()
                 .join(", ");
         }
@@ -129,13 +138,13 @@ impl LedgerFilter {
             self.actor.as_deref().map(actor_condition),
             self.actor_role
                 .as_ref()
-                .map(|role| col("subject->roles").json_contains(json!([role]))),
+                .map(|role| contains("subject", "roles", json!([role]))),
             self.object_type
                 .as_ref()
-                .map(|kind| col("object->type").eq(kind.as_str())),
+                .map(|kind| contains("object", "type", json!(kind))),
             self.object
                 .as_ref()
-                .map(|object| col("object->id").eq(object.as_str()) | col("object->label").eq(object.as_str())),
+                .map(|object| contains("object", "id", json!(object)) | contains("object", "label", json!(object))),
             self.scope_condition(),
             self.source
                 .as_ref()
@@ -168,7 +177,7 @@ impl LedgerFilter {
             db::all(
                 self.scope
                     .iter()
-                    .map(|(key, value)| col("scope").json_contains(DbValue::json(json!({ key: value })))),
+                    .map(|(key, value)| contains("scope", key, json!(value))),
             )
         })
     }
@@ -187,7 +196,12 @@ fn actor_condition(actor: &str) -> Condition {
         return col("subject").is_null();
     }
 
-    col("subject->id").eq(actor) | col("subject->email").eq(actor.to_lowercase())
+    contains("subject", "id", json!(actor)) | contains("subject", "email", json!(actor.to_lowercase()))
+}
+
+/// Containment on the whole column, which the ledger's GIN indexes serve.
+fn contains(column: &'static str, key: &str, value: Value) -> Condition {
+    col(column).json_contains(DbValue::json(json!({ key: value })))
 }
 
 fn search_condition(term: &str) -> Condition {

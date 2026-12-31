@@ -37,6 +37,13 @@ Leave the TLS variables unset for plain HTTP. Do that when a reverse proxy or lo
 | `DB_CONNECTION` | `postgres` |
 | `DATABASE_URL` | Postgres URL |
 
+## Cache and queues
+
+| Variable | Default | Effect |
+| --- | --- | --- |
+| `CACHE_STORE` | `database` when unset | Shared cache for token lookups and locks. The database store keeps CLI revocations visible to `serve` without Redis |
+| `QUEUE_CONNECTION` | `database` | Where webhook jobs wait. `sync` runs them inline. `discard` drops them. `charter serve` starts a worker for every other connection |
+
 ## Charter runtime
 
 | Variable | Default | Effect |
@@ -60,6 +67,8 @@ Leave the TLS variables unset for plain HTTP. Do that when a reverse proxy or lo
 | `CHARTER_LICENSE` | unset | Opaque license token. Private hosts may omit it |
 | `CHARTER_WEBHOOK_SECRET` | unset | Default HMAC secret for outbound webhooks. `charter new` fills a blank value. A webhook can override it with `secretEnv` |
 | `CHARTER_LICENSE_VERIFY_URL` | `https://chartermcp.com/api/licenses/verify` | Endpoint that reports whether the license is valid for the host |
+| `CHARTER_PRUNE_AFTER_DAYS` | `30` | Days to keep finished webhook deliveries, expired or revoked tokens, and failed jobs. `0` keeps them forever |
+| `CHARTER_TRUSTED_PROXIES` | unset | Comma-separated IPs or CIDR ranges whose `X-Forwarded-*` headers are trusted, or `*` when only your proxy can reach Charter. Login rate limits then see each client's IP |
 
 ## Auth
 

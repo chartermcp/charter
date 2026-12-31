@@ -3,7 +3,7 @@ use laravel::prelude::*;
 use laravel::validation::invalid;
 use serde_json::Value;
 
-use crate::actions::fields::{self, Binding, FieldInput};
+use crate::actions::fields::{self, Binding, FieldChanges};
 use crate::http::handlers::console::resources::find_resource_or_404;
 use crate::models::Field;
 
@@ -132,44 +132,30 @@ pub async fn update(
         .description
         .map(|value| value.trim().to_string())
         .filter(|value| !value.is_empty());
-    let next_enum_values = if field.field_type == "enum" {
-        input.enum_values.map(|values| {
-            Value::Array(
-                values
-                    .into_iter()
-                    .map(|value| value.trim().to_string())
-                    .filter(|value| !value.is_empty())
-                    .map(Value::String)
-                    .collect(),
-            )
-        })
-    } else {
-        field.enum_values.clone()
-    };
+    let next_enum_values = input.enum_values.filter(|_| field.field_type == "enum").map(|values| {
+        Value::Array(
+            values
+                .into_iter()
+                .map(|value| value.trim().to_string())
+                .filter(|value| !value.is_empty())
+                .map(Value::String)
+                .collect(),
+        )
+    });
 
     let shared_changed = next_display_name != field.display_name
         || next_description != field.description
-        || (field.field_type == "enum" && next_enum_values.is_some() && next_enum_values != field.enum_values);
+        || (next_enum_values.is_some() && next_enum_values != field.enum_values);
 
     if shared_changed {
-        field = match fields::update(
-            field.id,
-            FieldInput {
-                name: field.name.clone(),
-                content_type: field.content_type.clone().or_else(|| Some(field.field_type.clone())),
-                display_name: next_display_name,
-                description: next_description,
-                enum_values: if field.field_type == "enum" {
-                    next_enum_values.or_else(|| field.enum_values.clone())
-                } else {
-                    None
-                },
-                relations: field.relations.clone(),
-                sensitive: field.sensitive,
-            },
-        )
-        .await
-        {
+        // The form's blank inputs arrive as `None` and mean "clear"...
+        let changes = FieldChanges {
+            display_name: Some(next_display_name.unwrap_or_default()),
+            description: Some(next_description.unwrap_or_default()),
+            enum_values: next_enum_values,
+            ..FieldChanges::default()
+        };
+        field = match fields::patch(field.id, changes).await {
             Ok(updated) => updated,
             Err(error) => invalid!(display_name => error.to_string()),
         };
@@ -202,13 +188,12 @@ pub async fn reorder(
     Valid(input): Valid<ReorderFieldsInput>,
 ) -> laravel::Result<Redirect> {
     let resource = find_resource_or_404(&name).await?;
-    let joined = resource.fields().joined().get().await?;
-    let mut by_name = std::collections::HashMap::with_capacity(joined.len());
-    for bound in joined {
-        if bound.deleted_at.is_none() {
-            by_name.insert(bound.model.name.clone(), bound);
-        }
-    }
+    let mut by_name = resource
+        .bound_fields()
+        .await?
+        .into_iter()
+        .map(|bound| (bound.name.clone(), bound))
+        .collect::<std::collections::HashMap<_, _>>();
 
     for (index, item) in input.fields.into_iter().enumerate() {
         let Some(bound) = by_name.remove(&item.field_name) else {

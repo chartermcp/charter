@@ -12,7 +12,9 @@ pub fn routes(route: &mut Router) {
             route.post("/token", auth_tokens::store);
         });
 
-    route.delete("/auth/token", auth_tokens::destroy);
+    route
+        .delete("/auth/token", auth_tokens::destroy)
+        .middleware(authenticate_token);
 
     route
         .prefix("/users")
@@ -24,6 +26,8 @@ pub fn routes(route: &mut Router) {
     route.prefix("/user").middleware(authenticate_token).group(|route| {
         route.get("/", account::show);
         route.patch("/", account::update);
-        route.put("/password", account::update_password);
+        route
+            .put("/password", account::update_password)
+            .middleware(Throttle::per_minute(10).bucket("api-password"));
     });
 }

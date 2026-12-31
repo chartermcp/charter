@@ -318,3 +318,132 @@ async fn editing_includes_the_current_relation_outside_the_hundred_newest(app: A
 
     Ok(())
 }
+
+async fn attach_to_many(name: &str, target: &str) -> laravel::Result<()> {
+    let books = Resource::find_live_by_name_or_fail("books").await?;
+    let field = fields::create(FieldInput {
+        name: name.to_string(),
+        content_type: Some("relation".to_string()),
+        relations: Some(json!({ "resource": target, "type": "many-to-many" })),
+        ..FieldInput::default()
+    })
+    .await?;
+    fields::attach(&field, &books, Binding::default()).await?;
+
+    Ok(())
+}
+
+async fn current_options(app: &Application, user: &User, book: Uuid, target: &str) -> Vec<Value> {
+    let page = app
+        .get(format!("/console/resources/books/records/{book}"))
+        .acting_as(user)
+        .await
+        .assert_ok()
+        .assert_inertia();
+
+    page.page().props["relationOptions"][target]
+        .as_array()
+        .expect("relation options")[100..]
+        .to_vec()
+}
+
+#[laravel::test]
+async fn current_relations_are_appended_once_in_stored_order(app: Application) -> laravel::Result<()> {
+    let library = library().await?;
+    attach_to_many("coauthors", "authors").await?;
+    permissions::grant(
+        &library.role,
+        &library.authors,
+        Action::Read,
+        reading(&[ALL_FIELDS], low_ranks()),
+    )
+    .await?;
+    let older = insert("authors", json!({ "name": "Older", "rank": 1 }), 180).await?;
+    let old = insert("authors", json!({ "name": "Old", "rank": 1 }), 120).await?;
+    let hidden = insert("authors", json!({ "name": "Hidden", "rank": 10 }), 120).await?;
+    for index in 0..100 {
+        insert("authors", json!({ "name": format!("Recent {index}"), "rank": 1 }), 0).await?;
+    }
+    let book = insert(
+        "books",
+        json!({ "title": "Draft", "coauthors": [older, "not-a-uuid", hidden, old, older, Uuid::new_v4()] }),
+        0,
+    )
+    .await?;
+
+    assert_eq!(
+        current_options(&app, &library.user, book, "authors").await,
+        [option(older, "Older"), option(old, "Old")]
+    );
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn current_user_relations_are_appended_once_in_stored_order(app: Application) -> laravel::Result<()> {
+    let library = library().await?;
+    attach_to_many("reviewers", "auth_users").await?;
+    db::query!(
+        "INSERT INTO users (id, name, email, created_at, updated_at) \
+         SELECT gen_random_uuid(), '000 ' || n, 'u' || n || '@example.com', now(), now() \
+         FROM generate_series(1, 100) n"
+    )
+    .insert()
+    .await?;
+    let mut users = Vec::new();
+    for name in ["zzz second", "zzz first"] {
+        let user = User::factory().state(move |user, _| user.name(name)).create().await?;
+        users.push(user);
+    }
+    let (second, first) = (&users[0], &users[1]);
+    let book = insert(
+        "books",
+        json!({ "title": "Draft", "reviewers": [second.id, "not-a-uuid", first.id, second.id] }),
+        0,
+    )
+    .await?;
+
+    let expected = users
+        .iter()
+        .map(|user| json!({ "id": user.id, "label": format!("{} ({})", user.name, user.email) }))
+        .collect::<Vec<_>>();
+    assert_eq!(current_options(&app, &library.user, book, "auth_users").await, expected);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn the_record_count_ignores_search_and_invalid_sorting(app: Application) -> laravel::Result<()> {
+    let library = library().await?;
+    let books = Resource::find_live_by_name_or_fail("books").await?;
+    let field = fields::create(FieldInput {
+        name: "isbn".to_string(),
+        content_type: Some("string".to_string()),
+        ..FieldInput::default()
+    })
+    .await?;
+    let binding = Binding {
+        searchable: true,
+        ..Binding::default()
+    };
+    fields::attach(&field, &books, binding).await?;
+    insert("books", json!({ "isbn": "111" }), 0).await?;
+    insert("books", json!({ "isbn": "222" }), 0).await?;
+
+    for (query, total) in [
+        ("", 2),
+        ("?page=9&per_page=1", 2),
+        ("?search=111", 1),
+        ("?sort=nope", 0),
+    ] {
+        app.get(format!("/console/resources/books/records{query}"))
+            .acting_as(&library.user)
+            .await
+            .assert_ok()
+            .assert_inertia()
+            .equals("pagination.total", total)
+            .equals("resource.recordCount", 2);
+    }
+
+    Ok(())
+}

@@ -4,7 +4,7 @@
 //! permission filters and readable fields apply. Schema details for users, roles, permissions and
 //! configuration are limited to operators.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use laravel::ai;
@@ -12,11 +12,12 @@ use laravel::http::StatusCode;
 use laravel::str::Uuid;
 use serde_json::{Value, json};
 
+use crate::actions::{permissions, records};
 use crate::ai::Identity;
-use crate::models::{Permission, Role, User};
+use crate::models::{Role, User};
 use crate::support::api::authorized::{Caller, Grant, record_id};
 use crate::support::api::document;
-use crate::support::api::query::Param;
+use crate::support::api::query::ListQuery;
 use crate::support::api::{ApiError, ApiErrors};
 use crate::support::authz::{Action, Claims};
 use crate::support::registry::{Registry, ResourceDef, Snapshot};
@@ -38,26 +39,26 @@ impl AssistantAgent {
 
         // The local operator already administers the registry, so it reads what the admin role may
         // read. It has no user id, so filters that compare with the caller's id match no rows.
-        let (roles, claims, operator) = match identity {
+        let (caller, operator) = match identity {
             Identity::User(user) => {
-                let roles = user.live_roles().await?;
+                let roles = user.live_roles_once().await?;
                 let operator = roles.iter().any(|role| &role.name == admin_role);
-                (roles, Claims::for_user(user), operator)
+                (Caller::for_user(user).await?, operator)
             }
             Identity::LocalCli => {
-                let roles = Role::find_live_by_name(admin_role).await?.into_iter().collect();
-                (roles, Claims::default(), true)
+                let admin = Role::find_live_by_name(admin_role).await?;
+                let caller = Caller {
+                    role_ids: admin.into_iter().map(|role| role.id).collect(),
+                    claims: Claims::default(),
+                };
+                (caller, true)
             }
         };
 
-        let mut role_ids = roles.iter().map(|role| role.id).collect::<Vec<_>>();
-        role_ids.sort_unstable();
-        role_ids.dedup();
-
         Ok(Self {
-            claims,
+            claims: caller.claims,
             operator,
-            role_ids,
+            role_ids: caller.role_ids,
             provider,
         })
     }
@@ -76,8 +77,7 @@ impl AssistantAgent {
     async fn resource(&self, name: &str) -> laravel::Result<Arc<ResourceDef>> {
         self.snapshot()
             .await?
-            .resource(name.trim())
-            .filter(|resource| resource.enabled)
+            .enabled_resource(name.trim())
             .ok_or_else(|| rejected(ApiError::not_found(format!("resource `{name}` does not exist"))))
     }
 
@@ -223,16 +223,15 @@ pub async fn describe_resource(
 async fn operator_schema(name: &str) -> laravel::Result<Value> {
     match name {
         "users" => {
-            let users = User::query().order_by(User::email).get().await?;
+            let users = User::query()
+                .with(User::eager_live_roles())
+                .order_by(User::email)
+                .get()
+                .await?;
             let mut items = Vec::with_capacity(users.len());
 
             for user in &users {
-                let roles = user
-                    .live_roles()
-                    .await?
-                    .into_iter()
-                    .map(|role| role.name)
-                    .collect::<Vec<_>>();
+                let roles = user.roles.iter().map(|role| role.name.as_str()).collect::<Vec<_>>();
 
                 items.push(json!({
                     "id": user.id,
@@ -260,71 +259,24 @@ async fn operator_schema(name: &str) -> laravel::Result<Value> {
             }))
         }
         "permissions" => {
-            let permissions = Permission::query().get().await?;
-            let roles = Role::all_live().await?;
-            let resources = crate::models::Resource::all_live().await?;
-            let role_names: HashMap<_, _> = roles.iter().map(|role| (role.id, role.name.as_str())).collect();
-            let resource_names: HashMap<_, _> = resources
-                .iter()
-                .map(|resource| (resource.id, resource.name.as_str()))
-                .collect();
+            let permissions = permissions::list(None, None).await?;
 
             Ok(json!({
                 "fields": ["id", "role_id", "resource_id", "action", "fields", "filters", "checks", "description"],
-                "permissions": permissions.iter().map(|permission| json!({
-                    "id": permission.id,
-                    "role": role_names.get(&permission.role_id).copied(),
-                    "resource": resource_names.get(&permission.resource_id).copied(),
-                    "action": permission.action,
-                    "fields": permission.fields,
-                    "filters": permission.filters,
-                    "checks": permission.checks,
+                "permissions": permissions.iter().map(|listed| json!({
+                    "id": listed.permission.id,
+                    "role": listed.role,
+                    "resource": listed.resource,
+                    "action": listed.permission.action,
+                    "fields": listed.permission.fields,
+                    "filters": listed.permission.filters,
+                    "checks": listed.permission.checks,
                 })).collect::<Vec<_>>(),
             }))
         }
         _ => Ok(json!({
             "configuration": crate::actions::config::export().await?,
         })),
-    }
-}
-
-fn list_params(
-    filter: Option<&Value>,
-    sort: Option<String>,
-    limit: Option<i64>,
-    offset: Option<i64>,
-    fields: Option<&[String]>,
-) -> laravel::Result<Vec<(String, Param)>> {
-    let mut params = Vec::new();
-
-    for (key, value) in filter.and_then(Value::as_object).into_iter().flatten() {
-        if matches!(key.as_str(), "fields" | "include" | "_sort" | "_limit" | "_offset") {
-            return Err(rejected(ApiError::invalid_query_param(
-                key,
-                format!("`{key}` is not a filter; use the tool's own arguments for sorting, paging and fields"),
-            )));
-        }
-
-        let param = match value {
-            Value::Array(values) => Param::List(values.iter().map(filter_text).collect()),
-            other => Param::Text(filter_text(other)),
-        };
-
-        params.push((key.clone(), param));
-    }
-
-    params.extend(sort.map(|sort| ("_sort".to_string(), Param::Text(sort))));
-    params.extend(limit.map(|limit| ("_limit".to_string(), Param::Text(limit.to_string()))));
-    params.extend(offset.map(|offset| ("_offset".to_string(), Param::Text(offset.to_string()))));
-    params.extend(fields.map(|fields| ("fields".to_string(), Param::Text(fields.join(",")))));
-
-    Ok(params)
-}
-
-fn filter_text(value: &Value) -> String {
-    match value {
-        Value::String(text) => text.clone(),
-        other => other.to_string(),
     }
 }
 
@@ -357,16 +309,19 @@ pub async fn list_records(
         )));
     }
 
-    let params = list_params(filter.as_ref(), sort, limit, offset, fields.as_deref())?;
+    let query = ListQuery::builder()
+        .filters(filter.as_ref().and_then(Value::as_object))
+        .map_err(rejected)?
+        .sort(sort)
+        .limit(limit)
+        .offset(offset)
+        .fields(fields);
     let access = Grant::check(resource, Action::Read, agent.caller(), false)
         .map_err(rejected)?
-        .list_params(params)
+        .list_with(query)
         .map_err(rejected)?;
 
-    let (statement, query) = access.list()?;
-    let rows = statement.query()?.select().await?;
-
-    document::page(&access.resource, &rows, query, false)
+    records::list(&access).await
 }
 
 /// Show one record of a resource you can read. Sensitive fields are returned masked.
@@ -396,7 +351,7 @@ pub async fn show_record(
         .show(id, Some(&query))
         .map_err(rejected)?;
 
-    let row = access.show()?.query()?.select_one().await?;
-
-    document::found(&access.resource, row.as_ref(), false)?.ok_or_else(|| rejected(document::missing(&access.resource)))
+    records::show(&access)
+        .await?
+        .ok_or_else(|| rejected(document::missing(&access.resource)))
 }

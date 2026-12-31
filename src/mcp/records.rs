@@ -15,15 +15,15 @@ use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
 use super::{Charter, message};
+use crate::actions::records;
 use crate::models::User;
-use crate::support::api::authorized::{Authorized, Caller, Grant, record_id};
+use crate::support::api::authorized::{Caller, Grant, record_id};
 use crate::support::api::document;
-use crate::support::api::query::Param;
-use crate::support::api::sql;
+use crate::support::api::query::ListQuery;
 use crate::support::api::write::{Mode, WriteFailure};
 use crate::support::api::{ApiError, ApiErrors};
 use crate::support::authz::Action;
-use crate::support::ledger::{self, RecordChange, Source};
+use crate::support::ledger::{self, Source};
 use crate::support::registry::{Registry, ResourceDef, Snapshot};
 
 #[derive(Deserialize, JsonSchema)]
@@ -141,16 +141,20 @@ impl Charter {
     async fn list_records(&self, Parameters(input): Parameters<ListRecords>) -> CallToolResult {
         self.run(async {
             let resource = self.resource(&input.resource).await?;
-            let params = list_params(&input)?;
+            let query = ListQuery::builder()
+                .filters(input.filter.as_ref())
+                .map_err(rejected)?
+                .sort(input.sort)
+                .limit(input.limit)
+                .offset(input.offset)
+                .fields(input.fields)
+                .reveal(input.reveal.unwrap_or(false));
             let access = self
                 .grant(resource, Action::Read, false)?
-                .list_params(params)
+                .list_with(query)
                 .map_err(rejected)?;
 
-            let (statement, query) = access.list()?;
-            let rows = statement.query()?.select().await?;
-
-            document::page(&access.resource, &rows, query, access.reveal)
+            records::list(&access).await
         })
         .await
     }
@@ -170,9 +174,8 @@ impl Charter {
                 .show(id, Some(&query))
                 .map_err(rejected)?;
 
-            let row = access.show()?.query()?.select_one().await?;
-
-            document::found(&access.resource, row.as_ref(), access.reveal)?
+            records::show(&access)
+                .await?
                 .ok_or_else(|| rejected(document::missing(&access.resource)))
         })
         .await
@@ -192,15 +195,9 @@ impl Charter {
                 .await
                 .map_err(write_failure)?;
 
-            let (statement, attributes) = access.insert()?;
-            let row = statement.query()?.use_write_connection().select_one().await?;
-            let saved =
-                document::saved_record(&access.resource, attributes, row.as_ref(), access.reveal)?.map_err(rejected)?;
+            self.attribute_write().await?;
 
-            self.record_write(RecordChange::Created, &access, saved_id(&saved)?, attributes)
-                .await?;
-
-            Ok(saved)
+            records::create(&access).await?.map_err(rejected)
         })
         .await
     }
@@ -220,15 +217,9 @@ impl Charter {
                 .await
                 .map_err(write_failure)?;
 
-            let (statement, attributes) = access.update()?;
-            let row = statement.query()?.use_write_connection().select_one().await?;
-            let saved =
-                document::saved_record(&access.resource, attributes, row.as_ref(), access.reveal)?.map_err(rejected)?;
+            self.attribute_write().await?;
 
-            self.record_write(RecordChange::Updated, &access, saved_id(&saved)?, attributes)
-                .await?;
-
-            Ok(saved)
+            records::update(&access).await?.map_err(rejected)
         })
         .await
     }
@@ -242,15 +233,12 @@ impl Charter {
             let resource = self.resource(&input.resource).await?;
             let id = record_id(&resource, &input.id).map_err(rejected)?;
             let access = self.grant(resource, Action::Delete, true)?.delete(id);
-            let attributes = live_attributes(&access, id).await?;
+            self.attribute_write().await?;
 
-            match access.delete()?.query()?.update_returning().await? {
-                Some(_) => {
-                    self.record_write(RecordChange::Deleted, &access, id, &attributes)
-                        .await?;
-                    message(format!("Deleted {} record {id}.", access.resource.name))
-                }
-                None => Err(rejected(document::missing(&access.resource))),
+            if records::delete(&access).await? {
+                message(format!("Deleted {} record {id}.", access.resource.name))
+            } else {
+                Err(rejected(document::missing(&access.resource)))
             }
         })
         .await
@@ -260,8 +248,7 @@ impl Charter {
         let snapshot = laravel::resolve::<Registry>().await?.snapshot().await?;
 
         snapshot
-            .resource(name)
-            .filter(|resource| resource.enabled)
+            .enabled_resource(name)
             .ok_or_else(|| rejected(ApiError::not_found(format!("resource `{name}` does not exist"))))
     }
 
@@ -274,14 +261,8 @@ impl Charter {
         Grant::check(resource, action, Caller::of(&session.principal), single).map_err(rejected)
     }
 
-    /// Attribute a successful record write to this MCP caller.
-    async fn record_write(
-        &self,
-        change: RecordChange,
-        access: &Authorized,
-        id: Uuid,
-        attributes: &Map<String, Value>,
-    ) -> laravel::Result<()> {
+    /// Attribute the record write that follows to this MCP caller.
+    async fn attribute_write(&self) -> laravel::Result<()> {
         ledger::source(Source::Mcp);
 
         if let Some(session) = &self.session {
@@ -292,41 +273,7 @@ impl Charter {
             ledger::acting_as(&user).await?;
         }
 
-        ledger::record_change(change, &access.resource, id, attributes).await?;
-
         Ok(())
-    }
-}
-
-fn saved_id(document: &Value) -> laravel::Result<Uuid> {
-    document["data"]["id"]
-        .as_str()
-        .ok_or_else(|| laravel::Error::msg("a write saved no row"))?
-        .parse()
-        .map_err(|_| laravel::Error::msg("a write saved no row"))
-}
-
-async fn live_attributes(access: &Authorized, id: Uuid) -> laravel::Result<Map<String, Value>> {
-    let fields = access
-        .resource
-        .fields
-        .iter()
-        .map(|field| field.name.clone())
-        .collect::<Vec<_>>();
-    let row = sql::show(&access.resource, id, &fields, &access.row_filters(), &access.claims)
-        .query()?
-        .select_one()
-        .await?;
-
-    match row {
-        Some(row) => match row.try_get::<Value>("attrs")? {
-            Value::Object(mut attributes) => {
-                crate::support::sensitive::decrypt_attributes(&access.resource, &mut attributes)?;
-                Ok(attributes)
-            }
-            _ => Ok(Map::new()),
-        },
-        None => Ok(Map::new()),
     }
 }
 
@@ -357,41 +304,6 @@ fn offering(schema: &JsonObject, resources: &[String]) -> JsonObject {
     schema
 }
 
-/// The list arguments as the parameters of `GET /v1/{resource}`, so they are parsed and checked
-/// the same way.
-fn list_params(input: &ListRecords) -> laravel::Result<Vec<(String, Param)>> {
-    let mut params = Vec::new();
-
-    for (key, value) in input.filter.iter().flatten() {
-        if matches!(
-            key.as_str(),
-            "fields" | "include" | "_sort" | "_limit" | "_offset" | "reveal" | "reveal_sensitive"
-        ) {
-            return Err(rejected(ApiError::invalid_query_param(
-                key,
-                format!("`{key}` is not a filter; use the tool's own arguments for sorting, paging, fields and reveal"),
-            )));
-        }
-
-        params.push((key.clone(), filter_param(value)));
-    }
-
-    let text = |key: &str, value: String| (key.to_string(), Param::Text(value));
-
-    params.extend(input.sort.clone().map(|sort| text("_sort", sort)));
-    params.extend(input.limit.map(|limit| text("_limit", limit.to_string())));
-    params.extend(input.offset.map(|offset| text("_offset", offset.to_string())));
-    params.extend(input.fields.as_ref().map(|fields| text("fields", fields.join(","))));
-    params.extend(
-        input
-            .reveal
-            .filter(|reveal| *reveal)
-            .map(|_| text("reveal", String::from("true"))),
-    );
-
-    Ok(params)
-}
-
 fn fields_query(fields: Option<&[String]>, reveal: bool) -> String {
     let mut query = form_urlencoded::Serializer::new(String::new());
 
@@ -404,23 +316,6 @@ fn fields_query(fields: Option<&[String]>, reveal: bool) -> String {
     }
 
     query.finish()
-}
-
-/// A filter argument as a list parameter: a JSON list keeps each value whole, so a value may hold
-/// a comma, and anything else is one value.
-fn filter_param(value: &Value) -> Param {
-    match value {
-        Value::Array(values) => Param::List(values.iter().map(filter_text).collect()),
-        other => Param::Text(filter_text(other)),
-    }
-}
-
-/// A filter value as the text a query string would carry for it.
-fn filter_text(value: &Value) -> String {
-    match value {
-        Value::String(text) => text.clone(),
-        other => other.to_string(),
-    }
 }
 
 /// The JSON:API document a `/v1` write would carry.

@@ -170,6 +170,23 @@ async fn operators_can_describe_management_schema(app: Application) -> laravel::
 }
 
 #[laravel::test]
+async fn the_users_schema_lists_live_roles_by_name(_app: Application) -> laravel::Result<()> {
+    let operator = admin().await?;
+    let mut gone = Role::factory().state(|role, _| role.name("gone")).create().await?;
+    let writer = Role::factory().state(|role, _| role.name("writer")).create().await?;
+    operator.assign_role(&writer).await?;
+    operator.assign_role(&gone).await?;
+    gone.soft_delete().await?;
+    let agent = agent(operator).await?;
+
+    let description = describe_resource(&agent, "users".into()).await?;
+
+    assert_eq!(description["users"][0]["roles"], json!(["admin", "writer"]));
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn streamed_chat_runs_read_only_tools_for_the_signed_in_user(app: Application) -> laravel::Result<()> {
     let posts = resource(&app, "posts").await?;
     let user = admin().await?;
@@ -404,6 +421,35 @@ async fn filters_on_the_callers_id_match_nothing_for_the_local_operator(app: App
     let agent = Agent::new(&Identity::LocalCli, ProviderTarget::from("openai")).await?;
     let listed = list_records(&agent, "posts".into(), None, None, None, None, None).await?;
     assert_eq!(listed["meta"]["total"], 0);
+
+    Ok(())
+}
+
+#[laravel::test(app = revealing)]
+async fn reveal_is_refused_as_a_filter(app: Application) -> laravel::Result<()> {
+    let vaults = vault(&app).await?;
+    let operator = admin().await?;
+    let role = Role::find_live_by_name("admin")
+        .await?
+        .ok_or_else(|| laravel::Error::msg("admin role missing"))?;
+    role.give_permission_to(
+        &vaults,
+        Action::Read,
+        vec!["title".into(), "pin".into()],
+        None,
+        None,
+        None,
+    )
+    .await?;
+    let agent = agent(operator).await?;
+
+    for key in ["reveal", "reveal_sensitive"] {
+        let filter = json!({ key: true });
+        let error = list_records(&agent, "vaults".into(), Some(filter), None, None, None, None)
+            .await
+            .expect_err("reserved key");
+        assert!(error.to_string().contains("is not a filter"), "{error}");
+    }
 
     Ok(())
 }

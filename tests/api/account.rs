@@ -263,3 +263,34 @@ async fn account_writes_require_a_json_content_type(app: Application) -> laravel
 
     Ok(())
 }
+
+#[laravel::test]
+async fn changing_your_own_email_clears_verification(app: Application) -> laravel::Result<()> {
+    let user = User::factory()
+        .state(|user, _| user.email("ada@example.com"))
+        .create()
+        .await?;
+    let token = app::support::tokens::issue(&user, "test", Some(3600)).await?.token;
+
+    let renamed = app
+        .patch("/api/user")
+        .token(&token)
+        .json(json!({ "name": "Ada Lovelace", "email": "ADA@example.com" }))
+        .await;
+    renamed.assert_ok();
+    assert!(!renamed.json()["email_verified_at"].is_null());
+
+    let moved = app
+        .patch("/api/user")
+        .token(&token)
+        .json(json!({ "email": "grace@example.com" }))
+        .await;
+    moved.assert_ok();
+    assert!(moved.json()["email_verified_at"].is_null());
+
+    let user = User::find_or_fail(user.id).await?;
+    assert_eq!(user.email, "grace@example.com");
+    assert!(user.email_verified_at.is_none());
+
+    Ok(())
+}

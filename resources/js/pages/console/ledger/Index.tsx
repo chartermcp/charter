@@ -32,7 +32,9 @@ const WINDOWS = [
     { value: '30d', label: 'Last 30 days' },
 ];
 
-function extractChanges(data: unknown): Array<{ field: string; oldVal: string; newVal: string }> {
+const REDACTED = '[redacted]';
+
+function extractChanges(data: unknown): Array<{ field: string; oldVal: string; newVal: string; redacted: boolean }> {
     if (typeof data !== 'object' || data === null) {
         return [];
     }
@@ -46,6 +48,7 @@ function extractChanges(data: unknown): Array<{ field: string; oldVal: string; n
             field,
             oldVal: JSON.stringify(obj.old ?? null),
             newVal: JSON.stringify(obj.new ?? null),
+            redacted: obj.old === REDACTED && obj.new === REDACTED,
         };
     });
 }
@@ -252,8 +255,14 @@ export default function LedgerIndex({ entries, total, limit, filterError, filter
                                             className="space-y-1 bg-surface-subtle p-3 font-mono text-[12px]"
                                         >
                                             <p className="font-medium text-foreground">{change.field}</p>
-                                            <p className="text-danger">- {change.oldVal}</p>
-                                            <p className="text-success">+ {change.newVal}</p>
+                                            {change.redacted ? (
+                                                <p className="text-muted">Changed · values redacted</p>
+                                            ) : (
+                                                <>
+                                                    <p className="text-danger">- {change.oldVal}</p>
+                                                    <p className="text-success">+ {change.newVal}</p>
+                                                </>
+                                            )}
                                         </div>
                                     ))}
                                 </div>

@@ -92,11 +92,12 @@ async fn requests_without_a_valid_token_are_unauthenticated(app: Application) ->
     app.get("/v1/posts")
         .await
         .assert_unauthorized()
+        .assert_header("www-authenticate", "Bearer")
         .assert_json(json!({ "errors": [{ "status": "401", "code": "unauthenticated" }] }));
 
     app.get("/v1/posts").token("garbage").await.assert_unauthorized();
 
-    let issued = app::support::tokens::issue(&api.user, "gone", 3600).await?;
+    let issued = app::support::tokens::issue(&api.user, "gone", Some(3600)).await?;
     app.get("/v1/posts").token(&issued.token).await.assert_ok();
 
     app::support::tokens::revoke(issued.record.id).await?;
@@ -395,7 +396,7 @@ async fn the_same_body_is_validated_against_the_callers_own_permission(app: Appl
 
     let other = app::models::User::factory().create().await?;
     other.assign_role(&limited).await?;
-    let other_token = app::support::tokens::issue(&other, "drafter", 3600).await?.token;
+    let other_token = app::support::tokens::issue(&other, "drafter", Some(3600)).await?.token;
 
     let body = json!({ "data": { "type": "posts", "attributes": { "title": "Hello", "body": "text" } } });
 

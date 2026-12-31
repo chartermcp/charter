@@ -31,11 +31,7 @@ pub async fn view_field(
             }
         };
 
-        let field = Field::query()
-            .filter(Field::deleted_at.is_null() & Field::id.eq(id))
-            .with(Field::resources)
-            .first_or_fail()
-            .await?;
+        let field = Field::find_live_or_fail(id).await?;
 
         let id = field.id.to_string();
         let enum_values = field
@@ -72,7 +68,7 @@ pub async fn view_field(
             ]],
         );
 
-        let resources = field.resources;
+        let resources = field.bound_resources().await?;
         if !resources.is_empty() {
             console.new_line();
             console.note("Resources", "Assigned resources");

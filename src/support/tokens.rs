@@ -3,11 +3,13 @@
 //! A request pays for the signature check (no I/O) and one cache read. Only a cache miss touches
 //! the database, and revoking a token forgets its cache entry so it stops working at once.
 
+use std::time::Duration;
+
 use laravel::cache;
 use laravel::db;
 use laravel::model::{create, update};
 use laravel::prelude::*;
-use laravel::str::Uuid;
+use laravel::str::{Uuid, uuid7};
 use laravel::time::Timestamp;
 use pasetors::claims::{Claims, ClaimsValidationRules};
 use pasetors::keys::SymmetricKey;
@@ -74,16 +76,28 @@ struct TokenRow {
     roles: Vec<RoleRef>,
 }
 
-pub async fn issue(user: &User, name: &str, ttl_seconds: i64) -> laravel::Result<IssuedToken> {
+/// Issue a token that lives for `ttl_seconds`, or for `CHARTER_TOKEN_TTL` when `None`.
+pub async fn issue(user: &User, name: &str, ttl_seconds: Option<i64>) -> laravel::Result<IssuedToken> {
     let name = name.trim();
 
     if name.is_empty() || name.chars().count() > 100 {
         return Err(laravel::Error::msg("token name must be 1 to 100 characters"));
     }
 
-    let expires_at = laravel::now().timestamp().plus(ttl_seconds.seconds());
+    let (lifetime, expires_at) = expiry(ttl_seconds)?;
+
+    let roles = user
+        .live_roles()
+        .await?
+        .into_iter()
+        .map(|role| role.name)
+        .collect::<Vec<_>>();
+
+    let id = uuid7();
+    let token = sign(id, user.id, &roles, lifetime)?;
 
     let record = create!(AccessToken {
+        id: id,
         user_id: user.id,
         name: name.to_string(),
         expires_at: expires_at,
@@ -93,16 +107,24 @@ pub async fn issue(user: &User, name: &str, ttl_seconds: i64) -> laravel::Result
     })
     .await?;
 
-    let roles = user
-        .live_roles()
-        .await?
-        .into_iter()
-        .map(|role| role.name)
-        .collect::<Vec<_>>();
-
-    let token = sign(&record, &roles, ttl_seconds)?;
-
     Ok(IssuedToken { token, record })
+}
+
+fn expiry(ttl_seconds: Option<i64>) -> laravel::Result<(Duration, Timestamp)> {
+    let ttl_seconds = ttl_seconds.unwrap_or_else(|| laravel::config().section::<Charter>().token_ttl);
+
+    let lifetime = u64::try_from(ttl_seconds)
+        .ok()
+        .filter(|seconds| *seconds > 0)
+        .map(Duration::from_secs)
+        .ok_or_else(|| laravel::Error::msg("token lifetime must be a positive number of seconds"))?;
+
+    let expires_at = laravel::now()
+        .timestamp()
+        .checked_add(lifetime)
+        .map_err(|_| laravel::Error::msg("token lifetime is too long"))?;
+
+    Ok((lifetime, expires_at))
 }
 
 /// The principal behind a bearer token, or `None` when it is forged, expired or revoked.
@@ -145,8 +167,23 @@ pub async fn revoke(id: Uuid) -> laravel::Result<AccessToken> {
     Ok(token)
 }
 
-/// Drop cached principals so role changes apply to the next request.
+/// Drop cached principals once the current transaction commits, so role changes apply to the
+/// next request.
 pub async fn forget_user(user_id: Uuid) -> laravel::Result<()> {
+    let deferred = db::in_transaction()?;
+
+    db::after_commit(async move || match forget_cached(user_id).await {
+        // A failed after-commit callback would cancel the ones queued behind it...
+        Err(error) if deferred => {
+            tracing::error!(%user_id, %error, "could not forget cached access tokens");
+            Ok(())
+        }
+        result => result,
+    })
+    .await
+}
+
+async fn forget_cached(user_id: Uuid) -> laravel::Result<()> {
     let ids = AccessToken::query()
         .filter(AccessToken::user_id.eq(user_id) & AccessToken::revoked_at.is_null())
         .pluck(AccessToken::id)
@@ -182,6 +219,7 @@ async fn lookup(token_id: Uuid) -> laravel::Result<Option<Principal>> {
 }
 
 fn verify(raw: &str) -> Option<Uuid> {
+    // INTENTIONAL: a missing key, bad signature, or malformed claims means the token is unusable.
     let key = signing_key().ok()?;
     let untrusted = UntrustedToken::<Local, V4>::try_from(raw).ok()?;
 
@@ -193,18 +231,13 @@ fn verify(raw: &str) -> Option<Uuid> {
     trusted.payload_claims()?.get_claim("jti")?.as_str()?.parse().ok()
 }
 
-fn sign(record: &AccessToken, roles: &[String], ttl_seconds: i64) -> laravel::Result<String> {
+fn sign(id: Uuid, user_id: Uuid, roles: &[String], lifetime: Duration) -> laravel::Result<String> {
     let sign_error = |error: pasetors::errors::Error| laravel::Error::msg(error.to_string());
 
-    let lifetime = u64::try_from(ttl_seconds)
-        .ok()
-        .filter(|seconds| *seconds > 0)
-        .ok_or_else(|| laravel::Error::msg("token lifetime must be a positive number of seconds"))?;
-
-    let mut claims = Claims::new_expires_in(&std::time::Duration::from_secs(lifetime)).map_err(sign_error)?;
+    let mut claims = Claims::new_expires_in(&lifetime).map_err(sign_error)?;
     claims.issuer(ISSUER).map_err(sign_error)?;
-    claims.subject(&record.user_id.to_string()).map_err(sign_error)?;
-    claims.token_identifier(&record.id.to_string()).map_err(sign_error)?;
+    claims.subject(&user_id.to_string()).map_err(sign_error)?;
+    claims.token_identifier(&id.to_string()).map_err(sign_error)?;
     claims.add_additional("roles", json!(roles)).map_err(sign_error)?;
 
     local::encrypt(&signing_key()?, &claims, None, None).map_err(sign_error)

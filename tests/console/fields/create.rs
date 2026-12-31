@@ -340,3 +340,25 @@ async fn creating_a_sensitive_field_assigns_without_unique_search_or_sort(app: A
 
     Ok(())
 }
+
+#[laravel::test]
+async fn a_relation_can_target_auth_users_without_any_resources(app: Application) -> laravel::Result<()> {
+    // Act
+    app.command("fields:create owner_id relation Owner ''")
+        .expects_question("Target resource", "auth_users")
+        .expects_choice("Relation type", "many-to-one")
+        .expects_question("Include alias (optional)", "owner")
+        .expects_choice("onDelete", "restrict")
+        .expects_confirmation("Should the field be created?", true)
+        .await
+        .assert_successful();
+
+    // Assert
+    let field = Field::find_live_by_name_or_fail("owner_id").await?;
+    assert_eq!(
+        field.relations,
+        Some(json!({ "resource": "auth_users", "type": "many-to-one", "name": "owner", "onDelete": "restrict" }))
+    );
+
+    Ok(())
+}

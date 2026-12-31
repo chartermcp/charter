@@ -21,7 +21,7 @@ pub async fn delete_permission(
         let id = match id {
             Some(id) => id,
             None => {
-                if !Permission::query().exists().await? {
+                if !Permission::query().filter(Permission::live()).exists().await? {
                     console.error("No permissions found.");
                     return Ok(());
                 }

@@ -9,7 +9,8 @@ use laravel::validation::invalid;
 use serde::Serialize;
 
 use crate::actions::ledger as ledger_action;
-use crate::actions::users::{self, UserChanges};
+use crate::actions::users::{self, UserError};
+use crate::http::handlers::auth::form_error;
 use crate::models::{AccessToken, LedgerFilter, User};
 use crate::support::{auth_gates, tokens};
 
@@ -95,13 +96,13 @@ pub async fn show(Authenticated(user): Authenticated<User>) -> laravel::Result<P
         ..LedgerFilter::default()
     };
 
-    let (live_roles, user_tokens, ledger_page) = tokio::try_join!(
+    let (live_roles, user_tokens, ledger_entries) = tokio::try_join!(
         user.live_roles(),
         AccessToken::query()
             .filter(AccessToken::user_id.eq(user.id) & AccessToken::revoked_at.is_null())
             .order_by(AccessToken::created_at.desc())
             .get(),
-        ledger_action::list(ledger_filter.condition(), 5, false),
+        ledger_action::recent(ledger_filter.condition(), 5),
     )?;
 
     let roles = live_roles.into_iter().map(|role| role.name).collect::<Vec<_>>();
@@ -110,7 +111,7 @@ pub async fn show(Authenticated(user): Authenticated<User>) -> laravel::Result<P
     let tokens = user_tokens
         .into_iter()
         .map(|token| {
-            let is_active = !token.expires_at.is_past();
+            let is_active = token.is_live();
             let status = if !is_active {
                 TokenStatus::Expired
             } else if token.expires_at <= expiring_cutoff {
@@ -130,8 +131,7 @@ pub async fn show(Authenticated(user): Authenticated<User>) -> laravel::Result<P
         })
         .collect::<Vec<_>>();
 
-    let recent_activity = ledger_page
-        .entries
+    let recent_activity = ledger_entries
         .into_iter()
         .map(|entry| ProfileActivityRow {
             id: entry.id,
@@ -169,25 +169,12 @@ pub async fn show(Authenticated(user): Authenticated<User>) -> laravel::Result<P
 }
 
 pub async fn update(
-    Authenticated(user): Authenticated<User>,
+    Authenticated(mut user): Authenticated<User>,
     Valid(input): Valid<UpdateProfileInput>,
 ) -> laravel::Result<Redirect> {
-    if let Err(error) = users::update(
-        user.id,
-        UserChanges {
-            name: Some(input.name),
-            email: Some(input.email),
-            ..UserChanges::default()
-        },
-    )
-    .await
-    {
-        let message = error.to_string();
-        if message.starts_with("Name ") {
-            invalid!(name => message);
-        }
-        invalid!(email => message);
-    }
+    users::update_profile(&mut user, Some(input.name), Some(input.email))
+        .await
+        .map_err(form_error)?;
 
     inertia::flash("toast", "Profile updated.")?;
 
@@ -198,19 +185,15 @@ pub async fn update_password(
     Authenticated(mut user): Authenticated<User>,
     Valid(input): Valid<UpdatePasswordInput>,
 ) -> laravel::Result<Redirect> {
-    if !auth_gates::charter().allows_password_auth()? {
-        inertia::flash("error", "Password sign-in is disabled for this workspace.")?;
-        return Ok(Redirect::to("/console/profile"));
-    }
-
     if let Err(error) =
         users::change_password(&mut user, input.current_password.as_str(), input.password.as_str()).await
     {
-        let message = error.to_string();
-        if message.contains("incorrect") || message.contains("no password") {
-            invalid!(current_password => message);
+        if matches!(error.downcast_ref::<UserError>(), Some(UserError::PasswordAuthDisabled)) {
+            inertia::flash("error", "Password sign-in is disabled for this workspace.")?;
+            return Ok(Redirect::to("/console/profile"));
         }
-        invalid!(password => message);
+
+        return Err(form_error(error));
     }
 
     inertia::flash("toast", "Password updated.")?;
@@ -222,10 +205,7 @@ pub async fn store_token(
     Authenticated(user): Authenticated<User>,
     Valid(input): Valid<IssuePersonalTokenInput>,
 ) -> laravel::Result<Redirect> {
-    let ttl = input
-        .ttl_seconds
-        .filter(|seconds| *seconds > 0)
-        .unwrap_or_else(|| auth_gates::charter().token_ttl);
+    let ttl = input.ttl_seconds.filter(|seconds| *seconds > 0);
 
     let issued = match tokens::issue(&user, &input.name, ttl).await {
         Ok(issued) => issued,

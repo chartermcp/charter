@@ -6,6 +6,7 @@ use laravel::{
 use crate::actions::resources::optional_description;
 use crate::actions::roles;
 use crate::models::{Role, validate_role_name};
+use crate::support::names;
 
 use super::pick_role_id;
 
@@ -44,6 +45,7 @@ pub async fn update_role(
             .trim()
             .to_string();
 
+        let name = names::normalize_identifier(&name);
         if name != role.name
             && Role::find_live_by_name(&name)
                 .await?

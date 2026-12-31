@@ -2,14 +2,18 @@ use std::collections::HashSet;
 
 use laravel::auth::social::Provider;
 use laravel::auth::{Authenticatable, RememberToken};
+use laravel::db;
 use laravel::hash::PasswordHash;
-use laravel::model::{BelongsToMany, Faker, IntoCreate, create, factory, model};
+use laravel::model::{BelongsToMany, Eager, Faker, HasMany, IntoCreate, Relation, create, factory, model};
 use laravel::str::Uuid;
 use laravel::time::Timestamp;
 
-use crate::models::{Role, RoleUser};
+use crate::actions::users::UserError;
+use crate::models::{AccessToken, Role, RoleUser};
 use crate::support::ledger::{self, Ledgered, Link};
 use crate::support::tokens;
+
+const REMEMBER_ROLES_KEY: &str = "user.remember_live_roles";
 
 #[model]
 #[derive(Authenticatable)]
@@ -29,6 +33,8 @@ pub struct User {
 
     #[belongs_to_many]
     pub roles: BelongsToMany<Role, RoleUser>,
+    #[has_many]
+    pub access_tokens: HasMany<AccessToken>,
 }
 
 impl User {
@@ -44,8 +50,17 @@ impl User {
     }
 
     pub async fn ensure_email_available(email: &str, except_id: Option<Uuid>) -> laravel::Result<()> {
-        if Self::taken_emails(except_id).await?.contains(email) {
-            return Err(laravel::Error::msg(format!("email `{email}` is already taken")));
+        let taken = Self::query()
+            .filter(db::raw!("lower(email) = lower({email}::text)"))
+            .filter(except_id.map(|id| Self::id.ne(id)))
+            .exists()
+            .await?;
+
+        if taken {
+            return Err(UserError::EmailTaken {
+                email: email.to_string(),
+            }
+            .into());
         }
 
         Ok(())
@@ -54,7 +69,38 @@ impl User {
     pub async fn live_roles(&self) -> laravel::Result<Vec<Role>> {
         self.roles()
             .query()
-            .filter(Role::deleted_at.is_null())
+            .filter(Role::live())
+            .order_by(Role::name)
+            .get()
+            .await
+    }
+
+    /// Eager load for [`Self::live_roles`] across many users.
+    pub fn eager_live_roles() -> Eager<Self, Role> {
+        Self::roles.query(|roles| roles.filter(Role::live()).order_by(Role::name))
+    }
+
+    /// Let [`Self::live_roles_once`] remember roles for the rest of this request. Only call it for
+    /// read-only HTTP requests: a long-running command shares one context for its whole life.
+    pub fn remember_live_roles() {
+        laravel::context::add_hidden(REMEMBER_ROLES_KEY, true);
+    }
+
+    /// [`Self::live_roles`], queried once per request after [`Self::remember_live_roles`] and
+    /// read fresh everywhere else.
+    pub async fn live_roles_once(&self) -> laravel::Result<Vec<Role>> {
+        if laravel::context::get_hidden::<bool>(REMEMBER_ROLES_KEY).unwrap_or(false) {
+            Self::memoized_live_roles(self.id).await
+        } else {
+            self.live_roles().await
+        }
+    }
+
+    #[laravel::once]
+    async fn memoized_live_roles(id: Uuid) -> laravel::Result<Vec<Role>> {
+        Role::query()
+            .has_where(Role::users, Self::id.eq(id))
+            .filter(Role::live())
             .order_by(Role::name)
             .get()
             .await

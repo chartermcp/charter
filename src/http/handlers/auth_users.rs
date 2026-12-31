@@ -4,8 +4,6 @@ use laravel::prelude::*;
 use serde_json::json;
 
 use crate::models::User;
-use crate::support::api::ApiError;
-use crate::support::tokens;
 
 const JSON_API: &str = "application/vnd.api+json";
 const DEFAULT_LIMIT: i64 = 100;
@@ -16,14 +14,7 @@ pub struct AuthUsersQuery {
     pub limit: Option<i64>,
 }
 
-pub async fn index(Query(query): Query<AuthUsersQuery>, request: Request) -> laravel::Result<Response> {
-    let Some(raw) = request.bearer_token() else {
-        return Ok(ApiError::unauthenticated("send a credential as `Authorization: Bearer <token>`").into_response());
-    };
-    if tokens::authenticate(raw).await?.is_none() {
-        return Ok(ApiError::unauthenticated("token is invalid, expired or revoked").into_response());
-    }
-
+pub async fn index(Query(query): Query<AuthUsersQuery>) -> laravel::Result<Response> {
     let limit = query.limit.unwrap_or(DEFAULT_LIMIT).clamp(1, DEFAULT_LIMIT) as u64;
     let users = User::query().order_by(User::name).limit(limit).get().await?;
     let data = users

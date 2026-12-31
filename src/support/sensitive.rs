@@ -5,7 +5,7 @@
 //! `CHARTER_REVEAL_SECRETS` is on.
 
 use laravel::crypt;
-use laravel::db::{self, AssertSqlSafe};
+use laravel::db::{self, AssertSqlSafe, SqlSafeStr};
 use laravel::str::Uuid;
 use serde_json::{Map, Value};
 
@@ -16,6 +16,8 @@ use crate::support::registry::ResourceDef;
 
 /// Placeholder returned for a stored sensitive value when the read is not revealed.
 pub const MASK: &str = "••••••••";
+
+const REWRITE_BATCH_SIZE: usize = 500;
 
 /// Whether this request may return plaintext for sensitive fields.
 #[must_use]
@@ -80,6 +82,23 @@ pub fn decrypt_attributes(resource: &ResourceDef, attributes: &mut Map<String, V
     Ok(())
 }
 
+/// Whether two stored sensitive values hold the same plaintext. Ciphertext differs on every
+/// write, so this compares in memory; a value that cannot be decrypted counts as different.
+#[must_use]
+pub(crate) fn is_same_value(left: &Value, right: &Value) -> bool {
+    if left == right {
+        return true;
+    }
+
+    match (left.as_str(), right.as_str()) {
+        (Some(left), Some(right)) => matches!(
+            (decrypt_value(left), decrypt_value(right)),
+            (Ok(left), Ok(right)) if left == right
+        ),
+        _ => false,
+    }
+}
+
 /// Decrypt sensitive keys, then mask them unless `reveal` is true.
 pub fn present(resource: &ResourceDef, attributes: &mut Map<String, Value>, reveal: bool) -> laravel::Result<()> {
     decrypt_attributes(resource, attributes)?;
@@ -106,12 +125,13 @@ pub fn present(resource: &ResourceDef, attributes: &mut Map<String, Value>, reve
 }
 
 /// Rewrite stored values of `field` in every bound resource table after `sensitive` flips.
+/// Call it inside the transaction that saves the flag, which holds the row locks until both commit.
 pub async fn rewrite_stored(field: &Field, was_sensitive: bool) -> laravel::Result<()> {
     if was_sensitive == field.sensitive {
         return Ok(());
     }
 
-    let resources = field.resources().query().get().await?;
+    let resources = field.resources().query().order_by(Resource::name).get().await?;
 
     for resource in resources {
         rewrite_resource(&resource, &field.name, field.sensitive).await?;
@@ -156,39 +176,60 @@ async fn rewrite_resource(resource: &Resource, field: &str, encrypt: bool) -> la
     }
 
     let table = quote_ident(&resource.name);
-    let select = format!("SELECT id, data FROM {table}");
-    let rows = connection.query(AssertSqlSafe(select)).select().await?;
+    // Soft-deleted rows are rewritten too, so restoring one never mixes plaintext and ciphertext...
+    let select = format!(
+        "SELECT id, data -> $1::text AS value FROM {table} \
+         WHERE ($2::uuid IS NULL OR id > $2::uuid) AND data -> $1::text <> 'null'::jsonb \
+         ORDER BY id LIMIT {REWRITE_BATCH_SIZE} FOR UPDATE"
+    );
+    let select = AssertSqlSafe(select).into_sql_str();
+    let update = format!(
+        "UPDATE {table} AS target \
+         SET data = jsonb_set(target.data, ARRAY[$1::text], batch.value) \
+         FROM jsonb_each($2::jsonb) AS batch \
+         WHERE target.id = batch.key::uuid"
+    );
+    let update = AssertSqlSafe(update).into_sql_str();
 
-    for row in rows {
-        let id = row.try_get::<Uuid>("id")?;
-        let mut data = row.try_get::<Value>("data")?;
-        let Some(object) = data.as_object_mut() else {
-            continue;
-        };
-        let Some(value) = object.get_mut(field) else {
-            continue;
-        };
+    let mut after = None::<Uuid>;
+    loop {
+        let rows = connection
+            .query(select.clone())
+            .bind(field)
+            .bind(after)
+            .select()
+            .await?;
 
-        if value.is_null() {
-            continue;
+        if rows.is_empty() {
+            return Ok(());
         }
 
-        if encrypt {
-            *value = Value::String(encrypt_value(value)?);
-        } else {
-            decrypt_in_place(value)?;
+        let mut batch = Map::with_capacity(rows.len());
+        for row in &rows {
+            let id = row.try_get::<Uuid>("id")?;
+            let mut value = row.try_get::<Value>("value")?;
+
+            if encrypt {
+                value = Value::String(encrypt_value(&value)?);
+            } else {
+                decrypt_in_place(&mut value)?;
+            }
+
+            batch.insert(id.to_string(), value);
+            after = Some(id);
         }
 
-        let update = format!("UPDATE {table} SET data = $1::jsonb WHERE id = $2::uuid");
         connection
-            .query(AssertSqlSafe(update))
-            .bind(data)
-            .bind(id)
+            .query(update.clone())
+            .bind(field)
+            .bind(Value::Object(batch))
             .update()
             .await?;
-    }
 
-    Ok(())
+        if rows.len() < REWRITE_BATCH_SIZE {
+            return Ok(());
+        }
+    }
 }
 
 fn quote_ident(name: &str) -> String {

@@ -64,6 +64,12 @@ Filters other than `is_null` and `is_not_null`, and `_sort`, are refused on a se
 
 Issue a token with `charter tokens:create`. Password mode also accepts `POST /api/auth/token`. After a web login, `POST /api/auth/token/session` issues a Bearer token. A resource with `allowAnonymousAccess` accepts unauthenticated reads under the `public` role. See [Roles and permissions](/docs/roles-and-permissions).
 
+A missing, invalid, expired, or revoked token gets `401` with `WWW-Authenticate: Bearer`. Token issue, signup, and password change are limited to 10 requests per minute. A caller over that limit gets `429` with code `too_many_requests`.
+
+## Record events
+
+Writes append a ledger entry in the same transaction as the record. `record.updated` includes the written `attributes` and a `changes` map of `{old, new}` for each field that changed. Sensitive fields and secret-looking names are `[redacted]`. Quantity names such as `max_tokens` stay visible. Webhook consumers receive that same payload.
+
 ## Next steps
 
 - [Roles and permissions](/docs/roles-and-permissions)

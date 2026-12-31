@@ -14,11 +14,13 @@ use serde_json::{Map, Value, json};
 
 use crate::models::{AccessToken, AiProviderKey, Field, LedgerEntry, Permission, Resource, Role, User, Webhook};
 use crate::support::registry::ResourceDef;
+use crate::support::sensitive;
 
 const ACTOR_KEY: &str = "ledger.actor";
 const SOURCE_KEY: &str = "ledger.source";
 const MUTE_KEY: &str = "ledger.mute";
-const REDACTED: &str = "[redacted]";
+/// What the ledger stores in place of a secret value.
+pub const REDACTED: &str = "[redacted]";
 
 /// A model whose writes are recorded in the ledger.
 pub trait Ledgered: Model + Serialize {
@@ -72,17 +74,21 @@ impl Link {
 
 /// A create, update or soft-delete of a dynamic resource record.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum RecordChange {
+pub enum RecordChange<'a> {
     Created,
-    Updated,
+    /// Carries the stored fields before and after the write, which are diffed into `changes`.
+    Updated {
+        before: &'a Map<String, Value>,
+        after: &'a Map<String, Value>,
+    },
     Deleted,
 }
 
-impl RecordChange {
+impl RecordChange<'_> {
     const fn verb(self) -> &'static str {
         match self {
             Self::Created => "created",
-            Self::Updated => "updated",
+            Self::Updated { .. } => "updated",
             Self::Deleted => "deleted",
         }
     }
@@ -154,25 +160,29 @@ fn register_model<M: Ledgered>(events: &mut Dispatcher) {
 
 /// Attribute the rest of this request or command to `user`.
 pub async fn acting_as(user: &User) -> laravel::Result<()> {
-    let roles = user
-        .live_roles()
-        .await?
-        .into_iter()
-        .map(|role| role.name)
-        .collect::<Vec<_>>();
+    acting_as_with_roles(user, &user.live_roles().await?);
+    Ok(())
+}
+
+/// [`acting_as`] with the user's live roles already loaded.
+pub fn acting_as_with_roles(user: &User, roles: &[Role]) {
+    acting_as_user(user.id, &user.email, roles);
+}
+
+/// [`acting_as`] for a user known only by id and email, such as one about to be created.
+pub fn acting_as_user(id: Uuid, email: &str, roles: &[Role]) {
+    let roles = roles.iter().map(|role| role.name.as_str()).collect::<Vec<_>>();
 
     context::add_hidden(
         ACTOR_KEY,
         json!({
             "type": User::TYPE,
-            "id": user.ledger_id(),
-            "email": user.email,
-            "label": user.ledger_label(),
+            "id": id.to_string(),
+            "email": email,
+            "label": email,
             "roles": roles,
         }),
     );
-
-    Ok(())
 }
 
 /// Name the entry point for the rest of this request.
@@ -208,7 +218,21 @@ pub async fn record(entry: Entry) -> laravel::Result<LedgerEntry> {
     .await?;
 
     log_recorded(&recorded);
-    crate::support::webhooks::fanout(&recorded).await;
+
+    let entry = recorded.clone();
+    let deferred = laravel::db::after_commit(async move || {
+        crate::support::webhooks::fanout(&entry).await;
+        Ok(())
+    })
+    .await;
+    if let Err(error) = deferred {
+        tracing::error!(
+            ledger.entry_id = %recorded.id,
+            ledger.action = %recorded.action,
+            %error,
+            "could not enqueue webhook deliveries"
+        );
+    }
 
     Ok(recorded)
 }
@@ -234,23 +258,29 @@ fn str_at<'a>(value: Option<&'a Value>, key: &str) -> Option<&'a str> {
 /// Record a write to a resource record that skipped model events.
 ///
 /// Actions are `record.created`, `record.updated` and `record.deleted`. The resource name is the
-/// object label and `scope.resource`; secret-looking attributes are redacted.
+/// object label and `scope.resource`; sensitive and secret-looking attributes are redacted.
+/// Updates also carry `changes`, the `{old, new}` of each field whose value changed.
 pub async fn record_change(
-    change: RecordChange,
+    change: RecordChange<'_>,
     resource: &ResourceDef,
     record_id: Uuid,
     attributes: &Map<String, Value>,
 ) -> laravel::Result<()> {
     let id = record_id.to_string();
+    let mut data = json!({
+        "resource": resource.name,
+        "attributes": redact_attributes(resource, attributes),
+    });
+    if let RecordChange::Updated { before, after } = change {
+        data["changes"] = Value::Object(attribute_changes(resource, before, after));
+    }
+
     let entry = Entry::new(format!("record.{}", change.verb()))
         .object(json!({ "type": "record", "id": id, "label": resource.name }))
         .scoped("record_id", &id)
         .scoped("resource", &resource.name)
         .scoped("resource_id", resource.id.to_string())
-        .data(json!({
-            "resource": resource.name,
-            "attributes": redact_attributes(resource, attributes),
-        }));
+        .data(data);
 
     record(entry).await?;
 
@@ -261,7 +291,7 @@ fn redact_attributes(resource: &ResourceDef, attributes: &Map<String, Value>) ->
     let mut public = Map::new();
 
     for (name, value) in attributes {
-        let stored = if resource.field(name).is_some_and(|field| field.sensitive) || is_secret_attribute(name) {
+        let stored = if is_sensitive(resource, name) || is_secret_attribute(name) {
             json!(REDACTED)
         } else {
             value.clone()
@@ -272,16 +302,142 @@ fn redact_attributes(resource: &ResourceDef, attributes: &Map<String, Value>) ->
     Value::Object(public)
 }
 
-fn is_secret_attribute(name: &str) -> bool {
-    let name = name.to_ascii_lowercase();
+fn attribute_changes(
+    resource: &ResourceDef,
+    before: &Map<String, Value>,
+    after: &Map<String, Value>,
+) -> Map<String, Value> {
+    let mut changes = Map::new();
 
-    name == "password"
-        || name == "secret"
-        || name == "token"
-        || name.contains("password")
-        || name.contains("secret")
-        || name.ends_with("_token")
-        || name.ends_with("api_key")
+    for (name, new) in after {
+        let old = before.get(name).unwrap_or(&Value::Null);
+        if old == new {
+            continue;
+        }
+
+        let sensitive = is_sensitive(resource, name);
+        if sensitive && sensitive::is_same_value(old, new) {
+            continue;
+        }
+
+        let change = if sensitive || is_secret_attribute(name) {
+            json!({ "old": REDACTED, "new": REDACTED })
+        } else {
+            json!({ "old": old, "new": new })
+        };
+        changes.insert(name.clone(), change);
+    }
+
+    changes
+}
+
+fn is_sensitive(resource: &ResourceDef, name: &str) -> bool {
+    resource.field(name).is_some_and(|field| field.sensitive)
+}
+
+/// Whether a record attribute's name suggests a secret whose value must stay out of the ledger.
+/// `token` and `api key` match as whole words, in snake_case or camelCase, so `tokenizer` does not.
+/// Quantity names such as `max_tokens` and `token_count` stay visible.
+#[must_use]
+fn is_secret_attribute(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    if lower.contains("password") || lower.contains("secret") {
+        return true;
+    }
+
+    let mut words = words_of(name);
+    for word in &mut words {
+        let len = word.trim_end_matches(|c: char| c.is_ascii_digit()).len();
+        word.truncate(len);
+    }
+
+    let api_key = words
+        .iter()
+        .any(|word| word.ends_with("apikey") || word.ends_with("apikeys"))
+        || words
+            .windows(2)
+            .any(|pair| pair[0].ends_with("api") && matches!(pair[1].as_str(), "key" | "keys"));
+    if api_key {
+        return true;
+    }
+
+    let names_a_token = words
+        .iter()
+        .any(|word| word.ends_with("token") || word.ends_with("tokens"));
+    names_a_token && !is_token_quantity(&words)
+}
+
+/// Limits, counts, and rates that happen to contain `token` are not credentials.
+fn is_token_quantity(words: &[String]) -> bool {
+    words.iter().any(|word| {
+        matches!(
+            word.as_str(),
+            "max"
+                | "min"
+                | "count"
+                | "counts"
+                | "limit"
+                | "limits"
+                | "total"
+                | "totals"
+                | "num"
+                | "nums"
+                | "number"
+                | "numbers"
+                | "remaining"
+                | "available"
+                | "used"
+                | "unused"
+                | "allowed"
+                | "quota"
+                | "quotas"
+                | "rate"
+                | "rates"
+                | "ttl"
+                | "expiry"
+                | "expiration"
+                | "timeout"
+                | "timeouts"
+                | "budget"
+                | "budgets"
+                | "per"
+        )
+    })
+}
+
+/// The lowercase words of an identifier: `APIKey_value` is `api`, `key`, `value`.
+fn words_of(name: &str) -> Vec<String> {
+    let mut words = Vec::new();
+    let mut word = String::new();
+    let mut previous = None;
+    let mut chars = name.chars().peekable();
+
+    while let Some(c) = chars.next() {
+        if !c.is_ascii_alphanumeric() {
+            if !word.is_empty() {
+                words.push(std::mem::take(&mut word));
+            }
+            previous = Some(c);
+            continue;
+        }
+
+        if c.is_ascii_uppercase() && !word.is_empty() {
+            let ends_acronym = previous.is_some_and(|prev| prev.is_ascii_uppercase())
+                && chars.peek().is_some_and(char::is_ascii_lowercase);
+            if previous.is_none_or(|prev| !prev.is_ascii_uppercase()) || ends_acronym {
+                words.push(std::mem::take(&mut word));
+            }
+        }
+
+        word.push(c.to_ascii_lowercase());
+        previous = Some(c);
+    }
+
+    if !word.is_empty() {
+        words.push(word);
+    }
+
+    words
 }
 
 /// Record that `right` was linked to or unlinked from `left`, such as a role assigned to a user.
@@ -417,4 +573,51 @@ fn json_of(value: &laravel::db::Value<'_>) -> laravel::Result<Value> {
     };
 
     Ok(json?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_secret_attribute;
+
+    #[test]
+    fn secret_looking_names_are_recognized() {
+        for name in [
+            "password",
+            "client_secret",
+            "token",
+            "access_token",
+            "token_value",
+            "accessToken",
+            "accesstoken",
+            "JWTToken",
+            "refresh_tokens",
+            "token2",
+            "api_key",
+            "stripe_api_key",
+            "api_key_id",
+            "apikey",
+            "apiKey",
+            "APIKey",
+            "secret_token_2",
+        ] {
+            assert!(is_secret_attribute(name), "`{name}` should be redacted");
+        }
+
+        for name in [
+            "title",
+            "tokenizer",
+            "tokenization",
+            "keyboard",
+            "monkey",
+            "api",
+            "api_version",
+            "primary_key",
+            "max_tokens",
+            "token_count",
+            "tokens_per_day",
+            "maxTokens",
+        ] {
+            assert!(!is_secret_attribute(name), "`{name}` should stay visible");
+        }
+    }
 }

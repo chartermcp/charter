@@ -5,6 +5,7 @@ use serde_json::{Value, json};
 
 use crate::console::picker::{Entry, pick_with_default};
 use crate::models::Resource;
+use crate::support::relation::{OnDelete, Relation, RelationKind};
 
 use crate::actions::fields;
 pub use crate::actions::fields::parse_content_type as parse_arg;
@@ -81,49 +82,25 @@ pub async fn ask_enum_values(console: &mut Console, current: Option<&Value>) -> 
 
 pub async fn ask_relations(console: &mut Console, current: Option<&Value>) -> laravel::Result<Value> {
     let resources = Resource::all_live().await?;
+    let current = current.and_then(Relation::from_stored);
 
-    if resources.is_empty() {
-        return Err(laravel::Error::msg(
-            "cannot configure a relation field without any resources. create a resource first",
-        ));
-    }
-
-    let current_target = current
-        .and_then(|value| value.get("resource").or_else(|| value.get("target")))
-        .and_then(Value::as_str)
-        .map(str::to_string);
-    let current_type = current
-        .and_then(|value| value.get("type").or_else(|| value.get("cardinality")))
-        .and_then(Value::as_str)
-        .map_or("many-to-one", |value| match value {
-            "to-one" | "many-to-one" => "many-to-one",
-            "one-to-one" => "one-to-one",
-            "to-many" | "one-to-many" => "one-to-many",
-            "many-to-many" => "many-to-many",
-            _ => "many-to-one",
+    let default = current
+        .as_ref()
+        .map(|relation| relation.resource.clone())
+        .filter(|target| target == fields::AUTH_USERS || resources.iter().any(|resource| resource.name == *target))
+        .unwrap_or_else(|| {
+            resources
+                .first()
+                .map_or_else(|| fields::AUTH_USERS.to_string(), |resource| resource.name.clone())
         });
-    let current_name = current
-        .and_then(|value| value.get("name"))
-        .and_then(Value::as_str)
-        .map(str::to_string);
-    let current_on_delete = current.and_then(|value| value.get("onDelete")).and_then(Value::as_str);
 
-    let default = current_target
-        .filter(|target| resources.iter().any(|resource| resource.name == *target))
-        .or_else(|| resources.first().map(|resource| resource.name.clone()));
+    let targets = resources
+        .into_iter()
+        .map(|resource| Entry::named(resource.name.clone(), resource.name, resource.id))
+        .chain([Entry::labeled(fields::AUTH_USERS.to_string(), fields::AUTH_USERS)]);
+    let resource = pick_with_default(console, "Target resource", "resource", targets, Some(&default)).await?;
 
-    let resource = pick_with_default(
-        console,
-        "Target resource",
-        "resource",
-        resources
-            .into_iter()
-            .map(|resource| Entry::named(resource.name.clone(), resource.name, resource.id)),
-        default.as_ref(),
-    )
-    .await?;
-
-    let relation_type = console
+    let kind = console
         .choice(
             "Relation type",
             [
@@ -133,14 +110,22 @@ pub async fn ask_relations(console: &mut Console, current: Option<&Value>) -> la
                 Choice::new("many-to-many", "many-to-many").hint("Either side links to many via a junction table."),
             ],
         )
-        .default(current_type)
-        .await?
-        .to_string();
+        .default(
+            current
+                .as_ref()
+                .map_or(RelationKind::ManyToOne.as_str(), |relation| relation.kind.as_str()),
+        )
+        .await?;
 
-    let relation_name = console
+    let name = console
         .ask("Include alias (optional)")
         .required(false)
-        .default(current_name.unwrap_or_default())
+        .default(
+            current
+                .as_ref()
+                .and_then(|relation| relation.name.clone())
+                .unwrap_or_default(),
+        )
         .await?;
 
     let on_delete = console
@@ -152,26 +137,20 @@ pub async fn ask_relations(console: &mut Console, current: Option<&Value>) -> la
                 Choice::new("none", "none").hint("Leave dependents alone."),
             ],
         )
-        .default(match current_on_delete {
-            Some("restrict") => "restrict",
-            Some("none") => "none",
-            _ => "cascade",
-        })
-        .await?
-        .to_string();
+        .default(
+            current
+                .as_ref()
+                .and_then(|relation| relation.on_delete)
+                .unwrap_or_default()
+                .as_str(),
+        )
+        .await?;
 
-    let mut relations = json!({
-        "resource": resource,
-        "type": relation_type,
-        "onDelete": on_delete,
-    });
-
-    if !relation_name.is_empty() {
-        relations
-            .as_object_mut()
-            .expect("BUG: relations json! produced an object")
-            .insert("name".to_string(), Value::String(relation_name));
+    Ok(Relation {
+        resource,
+        kind: RelationKind::parse(kind).unwrap_or_default(),
+        name: (!name.is_empty()).then_some(name),
+        on_delete: OnDelete::parse(on_delete),
     }
-
-    Ok(relations)
+    .to_value())
 }

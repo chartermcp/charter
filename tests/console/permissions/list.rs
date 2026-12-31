@@ -42,3 +42,20 @@ async fn listing_permissions_with_none_offers_to_create_one(app: Application) ->
 
     Ok(())
 }
+
+#[laravel::test]
+async fn permissions_of_deleted_resources_are_not_listed(app: Application) -> laravel::Result<()> {
+    let role = Role::factory().state(|role, _| role.name("editor")).create().await?;
+    let mut resource = Resource::factory().create().await?;
+    role.give_permission_to(&resource, Action::Read, vec!["title".to_string()], None, None, None)
+        .await?;
+    resource.soft_delete().await?;
+
+    app.command("permissions:list")
+        .expects_confirmation("Create a new permission?", false)
+        .await
+        .assert_successful()
+        .assert_error_output_contains("No permissions found.");
+
+    Ok(())
+}

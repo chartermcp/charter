@@ -215,9 +215,7 @@ async fn ask_generated_from(
     }
 
     let siblings = resource
-        .fields()
-        .joined()
-        .get()
+        .bound_fields()
         .await?
         .into_iter()
         .filter(|bound| bound.id != field.id)

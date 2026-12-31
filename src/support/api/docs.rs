@@ -1830,7 +1830,7 @@ fn error_statuses(example_resource: Option<&ResourceDef>) -> Vec<ErrorStatus> {
         ErrorStatus {
             code: "429",
             title: "Too Many Requests",
-            summary: "The caller exceeded the rate limit on token issue or signup. Code: too_many_requests. Content-Type is `application/vnd.api+json`.",
+            summary: "The caller exceeded the rate limit on token issue, signup, or a password change. Code: too_many_requests. Content-Type is `application/vnd.api+json`.",
             example: pretty(&json!({
                 "errors": [{
                     "status": "429",

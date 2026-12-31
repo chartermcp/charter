@@ -71,9 +71,11 @@ secretEnv = "CHARTER_WEBHOOK_BILLING_SECRET"
 
 By default Charter signs with `CHARTER_WEBHOOK_SECRET`. Set `secretEnv` when one endpoint needs its own secret. Charter computes HMAC-SHA256 over the exact JSON body and puts the digest in `Signature`. The secret itself is not sent. Retries reuse the same `Webhook-Id`.
 
-A delivery succeeds when the destination returns `2xx`. If it fails, Charter tries twice more, after 10 seconds and then after 100 seconds. If a required environment variable is missing, the delivery fails. Charter does not send an unsigned request.
+A delivery succeeds when the destination returns `2xx`. A redirect counts as a failed attempt. Charter does not follow `Location`. It tries a failed attempt twice more, after 10 seconds and then after 100 seconds. If the job dies, the delivery is marked `failed` and can be retried by hand. Retry works only on a `failed` delivery. A missing required environment variable fails the delivery. Charter does not send an unsigned request.
 
-The URL must be `https`, except `http` on loopback in local and testing. Charter refuses private and link-local destinations.
+A `record.updated` payload carries the written `attributes` and a `changes` map of `{old, new}` for each field that changed. Sensitive fields and secret-looking names such as `api_key` and `access_token` are `[redacted]` in both. Quantity names such as `max_tokens` stay visible.
+
+The URL must be `https`, except `http` on loopback in local and testing. Charter refuses private and link-local destinations, including IPv4-mapped IPv6 addresses. DNS lookup is bounded.
 
 ## CLI
 
@@ -96,11 +98,11 @@ charter webhooks:create notify https://hooks.example.com/charter 'record.*'
 charter webhooks:test notify
 ```
 
-`charter serve` starts a queue worker unless `QUEUE_CONNECTION` is `sync`. If you run workers separately, keep `charter queue:work` running.
+`charter serve` starts a queue worker unless `QUEUE_CONNECTION` is `sync` or `discard`. The default connection is `database`. If you run workers yourself, keep `charter queue:work` running. Keep `charter serve` as the only process that starts a worker. `npm run dev` uses the worker `serve` already starts. `npm run dev:queue` starts a worker for a process that is not `serve`, and it does nothing when the connection is `sync` or `discard`.
 
 ## Console
 
-`/console/webhooks` lists each endpoint, any missing environment variables, and the last delivery status. Create and edit pick events from the catalog. The detail page shows deliveries and attempts, and it has Test ping and Retry.
+`/console/webhooks` lists each endpoint, any missing environment variables, and the last delivery status. Create and edit pick events from the catalog. The detail page shows deliveries and attempts, and it has Test ping. Retry appears only on a failed delivery.
 
 ## MCP
 

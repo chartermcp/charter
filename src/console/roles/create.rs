@@ -3,6 +3,7 @@ use laravel::console::{Console, command};
 use crate::actions::resources::optional_description;
 use crate::actions::roles;
 use crate::models::{Role, validate_role_name};
+use crate::support::names;
 
 use crate::console::error::{self, CliError, Code};
 
@@ -29,6 +30,7 @@ pub async fn create_role(
                 .to_string(),
         };
 
+        let name = names::normalize_identifier(&name);
         if Role::find_live_by_name(&name).await?.is_some() {
             return Err(CliError::new(Code::DbConflict, format!("role `{name}` already exists"))
                 .next_step("Choose another name, or view the existing record.")

@@ -5,10 +5,12 @@ use laravel::str::Uuid;
 
 use crate::actions::resources::optional_description;
 use crate::models::{Role, User, validate_role_name};
+use crate::support::names;
 
 pub async fn create(name: &str, description: Option<String>) -> laravel::Result<Role> {
     validate_role_name(name).map_err(laravel::Error::msg)?;
-    let name = name.trim().to_string();
+    let name = names::normalize_identifier(name);
+    validate_role_name(&name).map_err(laravel::Error::msg)?;
 
     if Role::find_live_by_name(&name).await?.is_some() {
         return Err(laravel::Error::msg(format!("role `{name}` already exists")));
@@ -30,7 +32,8 @@ pub async fn update(id: Uuid, name: &str, description: Option<String>) -> larave
     let mut role = Role::find_live_or_fail(id).await?;
 
     validate_role_name(name).map_err(laravel::Error::msg)?;
-    let name = name.trim().to_string();
+    let name = names::normalize_identifier(name);
+    validate_role_name(&name).map_err(laravel::Error::msg)?;
 
     if name != role.name
         && Role::find_live_by_name(&name)

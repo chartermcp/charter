@@ -1,7 +1,7 @@
 use app::actions::fields::{self, Binding, FieldInput};
 use app::actions::permissions::{self, Rules};
 use app::actions::resources::{self, NewResource};
-use app::models::{Field, Resource, Role, User};
+use app::models::{Field, LedgerEntry, Resource, Role, User};
 use app::support::authz::{ALL_FIELDS, Action};
 use app::support::sensitive::MASK;
 use laravel::db;
@@ -377,6 +377,45 @@ async fn console_sort_on_a_sensitive_field_is_refused(app: Application) -> larav
         .equals("records.0.attributes.title", "Prod")
         .equals("records.0.attributes.api_key", MASK)
         .equals("queryError", Value::Null);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn console_updates_keep_api_key_values_out_of_the_ledger(app: Application) -> laravel::Result<()> {
+    let (admin, admin_role) = create_admin().await?;
+    let resource = vault().await?;
+    for name in ["title", "api_key"] {
+        let field = fields::create(FieldInput {
+            name: String::from(name),
+            content_type: Some(String::from("string")),
+            ..FieldInput::default()
+        })
+        .await?;
+        fields::attach(&field, &resource, Binding::default()).await?;
+    }
+    grant_all(&admin_role, &resource).await?;
+    let id = create_secret(&app, &admin).await?;
+    let location = format!("/console/resources/vaults/records/{id}");
+
+    app.patch(&location)
+        .acting_as(&admin)
+        .json(json!({ "attributes": { "title": "Renamed", "api_key": "sk_live_rotated" } }))
+        .await
+        .assert_redirect_to(&location);
+
+    assert_eq!(stored_data(&id).await?["api_key"], "sk_live_rotated");
+    let entry = LedgerEntry::query()
+        .filter(LedgerEntry::action.eq("record.updated"))
+        .first_or_fail()
+        .await?;
+    let logged = entry.data.to_string();
+    assert!(logged.contains("Renamed"), "{logged}");
+    assert!(!logged.contains("sk_live"), "{logged}");
+    assert_eq!(
+        entry.data["changes"]["api_key"],
+        json!({ "old": "[redacted]", "new": "[redacted]" })
+    );
 
     Ok(())
 }

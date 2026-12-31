@@ -1,5 +1,3 @@
-use std::collections::HashMap;
-
 use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
 use laravel::str::Uuid;
@@ -8,7 +6,7 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::actions::permissions::{self, Rules};
-use crate::models::{Permission, Resource, Role};
+use crate::models::{Field, Resource, Role};
 use crate::support::auth_gates;
 use crate::support::authz::{ALL_FIELDS, Action};
 use crate::support::registry::PUBLIC_ROLE;
@@ -93,11 +91,12 @@ pub struct PermissionsQuery {
 
 pub async fn index(Query(query): Query<PermissionsQuery>) -> laravel::Result<Page> {
     let admin_role = auth_gates::charter().admin_role;
-    let roles_models = Role::all_live().await?;
+    let mut roles_models = Role::all_live().await?;
+    roles_models.load_count(Role::users).await?;
     let mut roles = Vec::with_capacity(roles_models.len());
 
     for role in roles_models {
-        let user_count = role.users().query().count().await?;
+        let user_count = role.users.count();
         roles.push(RoleRow {
             is_admin: role.name == admin_role,
             is_anonymous: role.name == PUBLIC_ROLE,
@@ -109,20 +108,16 @@ pub async fn index(Query(query): Query<PermissionsQuery>) -> laravel::Result<Pag
     }
 
     let mut live_resources = Resource::all_live().await?;
-    live_resources.sort_by(|left, right| left.name.cmp(&right.name));
+    live_resources
+        .load_where(Resource::fields, Field::deleted_at.is_null())
+        .await?;
 
-    let mut resource_names = HashMap::with_capacity(live_resources.len());
     let mut resources = Vec::with_capacity(live_resources.len());
     for resource in live_resources {
-        resource_names.insert(resource.id, resource.name.clone());
         let mut fields = resource
-            .fields()
-            .joined()
-            .get()
-            .await?
-            .into_iter()
-            .filter(|field| field.deleted_at.is_none())
-            .map(|field| field.model.name)
+            .fields
+            .iter()
+            .map(|field| field.name.clone())
             .collect::<Vec<_>>();
         fields.sort();
         resources.push(MatrixResource {
@@ -135,24 +130,23 @@ pub async fn index(Query(query): Query<PermissionsQuery>) -> laravel::Result<Pag
         });
     }
 
-    let permissions = Permission::query()
-        .get()
+    let permissions = permissions::list(None, None)
         .await?
         .into_iter()
-        .filter_map(|permission| {
-            let resource_name = resource_names.get(&permission.resource_id)?.clone();
+        .map(|listed| {
+            let permission = listed.permission;
             let fields = permission.field_names().unwrap_or_default();
-            Some(PermissionRow {
+            PermissionRow {
                 id: permission.id,
                 role_id: permission.role_id,
                 resource_id: permission.resource_id,
-                resource_name,
+                resource_name: listed.resource,
                 action: permission.action.to_string(),
                 fields,
                 filters: permission.filters,
                 checks: permission.checks,
                 description: permission.description,
-            })
+            }
         })
         .collect::<Vec<_>>();
 

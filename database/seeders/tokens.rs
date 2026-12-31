@@ -85,7 +85,8 @@ const TOKENS: [Seed; 14] = [
     },
     Seed {
         name: "Retired bot",
-        expires_in_days: -40,
+        // Inside the default 30-day retention, or `serve` would prune it on startup...
+        expires_in_days: -20,
         revoked: false,
     },
 ];

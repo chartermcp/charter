@@ -5,18 +5,22 @@ use laravel::db;
 use laravel::inertia::{self, Page, props};
 use laravel::model::update;
 use laravel::prelude::*;
+use laravel::task;
 use laravel::validation::invalid;
 use serde::Serialize;
 use serde_json::Value;
 
 use crate::actions::ledger as ledger_action;
 use crate::actions::resources::{self, NewResource};
-use crate::http::handlers::console::records::caller_for;
 use crate::models::{Field, LedgerFilter, Permission, Resource, Role, User};
 use crate::support::api::authorized::{Caller, Grant};
 use crate::support::auth_gates;
 use crate::support::authz::Action;
 use crate::support::registry::{self, PUBLIC_ROLE, Registry, ResourceDef};
+use crate::support::relation::Relation;
+
+/// Resources counted at once, kept low so one page can't take the whole connection pool.
+pub(crate) const COUNT_CONCURRENCY: usize = 4;
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -101,17 +105,31 @@ const fn default_true() -> bool {
 }
 
 pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<Response> {
-    let mut live = Resource::all_live().await?;
-    live.sort_by(|left, right| left.name.cmp(&right.name));
+    let live = Resource::all_live().await?;
 
     if live.is_empty() {
         return Ok(inertia::render("console/resources/Empty", props! {}).into_response());
     }
 
-    let mut resources = Vec::with_capacity(live.len());
-    for resource in live {
-        resources.push(resource_detail(&resource, &user).await?);
-    }
+    let registry = laravel::resolve::<Registry>().await?;
+    let (snapshot, caller, tables) = tokio::try_join!(registry.snapshot(), Caller::for_user(&user), async {
+        Ok(existing_tables().await)
+    })?;
+
+    let resources = task::map(live, COUNT_CONCURRENCY, |resource| {
+        let grant = snapshot
+            .resource(&resource.name)
+            .filter(|_| tables.contains(&resource.name))
+            .and_then(|definition| read_grant(definition, caller.clone()));
+        async move {
+            let record_count = match grant {
+                Some(grant) => count_granted(&grant).await?,
+                None => 0,
+            };
+            Ok::<_, laravel::Error>(detail_with_count(&resource, record_count))
+        }
+    })
+    .await?;
 
     Ok(inertia::render("console/resources/Index", props! { resources }).into_response())
 }
@@ -140,14 +158,11 @@ pub async fn show(Authenticated(user): Authenticated<User>, Params(name): Params
     let detail = resource_detail(&resource, &user).await?;
     let usage_map = field_usage_map().await?;
 
-    let joined = resource.fields().joined().get().await?;
+    let joined = resource.bound_fields().await?;
     let mut bound_fields = Vec::with_capacity(joined.len());
     let mut attached_ids = HashSet::with_capacity(joined.len());
 
     for bound in joined {
-        if bound.deleted_at.is_some() {
-            continue;
-        }
         attached_ids.insert(bound.id);
         let used_by = usage_map.get(&bound.id).cloned().unwrap_or_default();
         bound_fields.push(BindingRow {
@@ -158,7 +173,7 @@ pub async fn show(Authenticated(user): Authenticated<User>, Params(name): Params
             description: bound.model.description,
             content_type: bound.model.content_type,
             enum_values: bound.model.enum_values,
-            relations: bound.model.relations,
+            relations: bound.model.relations.map(Relation::normalize),
             used_by,
             required: bound.join.required,
             sortable: bound.join.sortable,
@@ -172,15 +187,8 @@ pub async fn show(Authenticated(user): Authenticated<User>, Params(name): Params
             position: bound.join.position,
         });
     }
-    bound_fields.sort_by(|left, right| {
-        (left.position.is_none(), left.position, &left.name).cmp(&(
-            right.position.is_none(),
-            right.position,
-            &right.name,
-        ))
-    });
 
-    let mut available_fields = Field::all_live()
+    let available_fields = Field::all_live()
         .await?
         .into_iter()
         .filter(|field| !attached_ids.contains(&field.id))
@@ -193,7 +201,6 @@ pub async fn show(Authenticated(user): Authenticated<User>, Params(name): Params
             sensitive: field.sensitive,
         })
         .collect::<Vec<_>>();
-    available_fields.sort_by(|left, right| left.name.cmp(&right.name));
 
     Ok(inertia::render(
         "console/resources/Show",
@@ -231,21 +238,18 @@ pub async fn settings(Authenticated(user): Authenticated<User>, Params(name): Pa
         ..LedgerFilter::default()
     };
 
-    let (table_exists, detail, joined_fields, roles, permissions, ledger_page) = tokio::try_join!(
+    let (table_exists, detail, joined_fields, roles, permissions, ledger_entries) = tokio::try_join!(
         async { Ok(table_exists(&resource.name).await) },
         resource_detail(&resource, &user),
-        resource.fields().joined().get(),
+        resource.bound_fields(),
         Role::all_live(),
         Permission::query()
             .filter(Permission::resource_id.eq(resource.id))
             .get(),
-        ledger_action::list(ledger_filter.condition(), 5, false),
+        ledger_action::recent(ledger_filter.condition(), 5),
     )?;
 
-    let field_count = joined_fields
-        .into_iter()
-        .filter(|field| field.deleted_at.is_none())
-        .count();
+    let field_count = joined_fields.len();
 
     let mut role_access = Vec::with_capacity(roles.len());
     for role in roles {
@@ -265,8 +269,7 @@ pub async fn settings(Authenticated(user): Authenticated<User>, Params(name): Pa
         }
     }
 
-    let recent_activity = ledger_page
-        .entries
+    let recent_activity = ledger_entries
         .into_iter()
         .map(|entry| ResourceActivityRow {
             id: entry.id,
@@ -340,20 +343,15 @@ pub(crate) async fn find_resource_or_404(name: &str) -> laravel::Result<Resource
 
 pub(crate) async fn field_usage_map() -> laravel::Result<HashMap<laravel::str::Uuid, Vec<String>>> {
     let mut usage: HashMap<laravel::str::Uuid, Vec<String>> = HashMap::new();
-    let resources = Resource::all_live().await?;
+    let mut resources = Resource::all_live().await?;
+    resources
+        .load_where(Resource::fields, Field::deleted_at.is_null())
+        .await?;
 
     for resource in resources {
-        for field in resource.fields().joined().get().await? {
-            if field.deleted_at.is_some() {
-                continue;
-            }
+        for field in &resource.fields {
             usage.entry(field.id).or_default().push(resource.name.clone());
         }
-    }
-
-    for list in usage.values_mut() {
-        list.sort();
-        list.dedup();
     }
 
     Ok(usage)
@@ -362,11 +360,15 @@ pub(crate) async fn field_usage_map() -> laravel::Result<HashMap<laravel::str::U
 async fn resource_detail(resource: &Resource, user: &User) -> laravel::Result<ResourceDetail> {
     let snapshot = laravel::resolve::<Registry>().await?.snapshot().await?;
     let record_count = match snapshot.resource(&resource.name) {
-        Some(resource) => readable_record_count(&resource, caller_for(user).await?).await?,
+        Some(resource) => readable_record_count(&resource, Caller::for_user(user).await?).await?,
         None => 0,
     };
 
-    Ok(ResourceDetail {
+    Ok(detail_with_count(resource, record_count))
+}
+
+fn detail_with_count(resource: &Resource, record_count: i64) -> ResourceDetail {
+    ResourceDetail {
         id: resource.id,
         name: resource.name.clone(),
         description: resource.description.clone(),
@@ -376,13 +378,12 @@ async fn resource_detail(resource: &Resource, user: &User) -> laravel::Result<Re
         record_count,
         created_at: resource.created_at.to_string(),
         updated_at: resource.updated_at.to_string(),
-    })
+    }
 }
 
 /// How many live records `caller` can read: none without a read grant.
 pub(crate) async fn readable_record_count(resource: &Arc<ResourceDef>, caller: Caller) -> laravel::Result<i64> {
-    // INTENTIONAL: a missing read grant means the caller can read no records of this resource.
-    let Ok(grant) = Grant::check(Arc::clone(resource), Action::Read, caller, false) else {
+    let Some(grant) = read_grant(Arc::clone(resource), caller) else {
         return Ok(0);
     };
 
@@ -390,9 +391,32 @@ pub(crate) async fn readable_record_count(resource: &Arc<ResourceDef>, caller: C
         return Ok(0);
     }
 
+    count_granted(&grant).await
+}
+
+fn read_grant(resource: Arc<ResourceDef>, caller: Caller) -> Option<Grant> {
+    // INTENTIONAL: a missing read grant means the caller can read no records of this resource.
+    Grant::check(resource, Action::Read, caller, false).ok()
+}
+
+async fn count_granted(grant: &Grant) -> laravel::Result<i64> {
     let row = grant.count().query()?.select_one().await?;
 
     Ok(row.map(|row| row.try_get::<i64>("total")).transpose()?.unwrap_or(0))
+}
+
+/// Names of every table on the default connection. Empty when the lookup fails, matching the
+/// `false` that [`table_exists`] falls back to.
+pub(crate) async fn existing_tables() -> HashSet<String> {
+    let tables = async { db::default_connection()?.schema().tables().await };
+
+    match tables.await {
+        Ok(tables) => tables.into_iter().map(|table| table.name).collect(),
+        Err(error) => {
+            tracing::warn!(%error, "Failed to list resource tables");
+            HashSet::new()
+        }
+    }
 }
 
 pub(crate) async fn table_exists(table_name: &str) -> bool {

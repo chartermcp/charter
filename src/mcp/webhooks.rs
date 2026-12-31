@@ -38,8 +38,7 @@ impl Charter {
     )]
     async fn webhooks_list(&self) -> CallToolResult {
         self.run(async {
-            let mut webhooks = Webhook::all_live().await?;
-            webhooks.sort_by(|a, b| a.name.cmp(&b.name));
+            let webhooks = Webhook::all_live().await?;
             listing("webhooks", &webhooks.iter().map(public_webhook).collect::<Vec<_>>())
         })
         .await

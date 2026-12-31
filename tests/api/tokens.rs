@@ -8,7 +8,7 @@ async fn an_issued_token_authenticates_with_the_users_roles(_app: Application) -
     let editor = Role::factory().state(|role, _| role.name("editor")).create().await?;
     user.assign_role(&editor).await?;
 
-    let issued = tokens::issue(&user, "ci", 3600).await?;
+    let issued = tokens::issue(&user, "ci", Some(3600)).await?;
     let principal = tokens::authenticate(&issued.token).await?.expect("valid token");
 
     assert_eq!(principal.user_id, user.id);
@@ -22,7 +22,7 @@ async fn an_issued_token_authenticates_with_the_users_roles(_app: Application) -
 #[laravel::test]
 async fn a_revoked_token_stops_authenticating_even_when_cached(_app: Application) -> laravel::Result<()> {
     let user = User::factory().create().await?;
-    let issued = tokens::issue(&user, "ci", 3600).await?;
+    let issued = tokens::issue(&user, "ci", Some(3600)).await?;
 
     assert!(tokens::authenticate(&issued.token).await?.is_some());
 
@@ -37,7 +37,7 @@ async fn a_revoked_token_stops_authenticating_even_when_cached(_app: Application
 #[laravel::test]
 async fn a_tampered_token_is_rejected(_app: Application) -> laravel::Result<()> {
     let user = User::factory().create().await?;
-    let issued = tokens::issue(&user, "ci", 3600).await?;
+    let issued = tokens::issue(&user, "ci", Some(3600)).await?;
 
     let mut forged = issued.token.clone();
     forged.push('x');
@@ -52,7 +52,7 @@ async fn a_tampered_token_is_rejected(_app: Application) -> laravel::Result<()> 
 async fn role_changes_reach_cached_tokens(_app: Application) -> laravel::Result<()> {
     let user = User::factory().create().await?;
     let editor = Role::factory().state(|role, _| role.name("editor")).create().await?;
-    let issued = tokens::issue(&user, "ci", 3600).await?;
+    let issued = tokens::issue(&user, "ci", Some(3600)).await?;
 
     assert!(
         tokens::authenticate(&issued.token)
@@ -178,8 +178,8 @@ async fn token_issue_throttle_returns_json_api_errors(app: Application) -> larav
 async fn a_token_needs_a_positive_lifetime(_app: Application) -> laravel::Result<()> {
     let user = User::factory().create().await?;
 
-    assert!(tokens::issue(&user, "ci", 0).await.is_err());
-    assert!(tokens::issue(&user, "ci", -60).await.is_err());
+    assert!(tokens::issue(&user, "ci", Some(0)).await.is_err());
+    assert!(tokens::issue(&user, "ci", Some(-60)).await.is_err());
 
     Ok(())
 }

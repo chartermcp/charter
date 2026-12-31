@@ -62,11 +62,11 @@ async fn admin_views_profile_with_own_tokens_and_status(app: Application) -> lar
     let (admin, _) = create_admin().await?;
     let other = User::factory().create().await?;
 
-    let long_lived = tokens::issue(&admin, "cli-main", 30 * 86_400).await?;
-    let expiring = tokens::issue(&admin, "short-lived", 3 * 86_400).await?;
-    let revoked = tokens::issue(&admin, "old-token", 30 * 86_400).await?;
+    let long_lived = tokens::issue(&admin, "cli-main", Some(30 * 86_400)).await?;
+    let expiring = tokens::issue(&admin, "short-lived", Some(3 * 86_400)).await?;
+    let revoked = tokens::issue(&admin, "old-token", Some(30 * 86_400)).await?;
     tokens::revoke(revoked.record.id).await?;
-    let _other_token = tokens::issue(&other, "other-user-token", 30 * 86_400).await?;
+    let _other_token = tokens::issue(&other, "other-user-token", Some(30 * 86_400)).await?;
 
     let page = app
         .get("/console/profile")
@@ -159,7 +159,7 @@ async fn admin_can_update_profile_and_password(app: Application) -> laravel::Res
 async fn admin_can_issue_and_revoke_own_personal_tokens_only(app: Application) -> laravel::Result<()> {
     let (admin, _) = create_admin().await?;
     let other = User::factory().create().await?;
-    let other_token = tokens::issue(&other, "other-secret", 3600).await?;
+    let other_token = tokens::issue(&other, "other-secret", Some(3600)).await?;
 
     // Issue personal token
     app.post("/console/profile/tokens")
@@ -194,6 +194,29 @@ async fn admin_can_issue_and_revoke_own_personal_tokens_only(app: Application) -
         .first_or_fail()
         .await?;
     assert!(revoked.revoked_at.is_some());
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn changing_your_email_on_the_profile_page_clears_verification(app: Application) -> laravel::Result<()> {
+    let (admin, _) = create_admin().await?;
+
+    app.patch("/console/profile")
+        .acting_as(&admin)
+        .json(json!({ "name": "Maya Lin", "email": "maya@example.com" }))
+        .await
+        .assert_redirect_to("/console/profile");
+
+    let admin = User::find_or_fail(admin.id).await?;
+    assert!(admin.email_verified_at.is_none());
+
+    app.get("/console/profile")
+        .acting_as(&admin)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .equals("profile.emailVerified", false);
 
     Ok(())
 }

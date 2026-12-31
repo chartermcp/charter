@@ -22,6 +22,9 @@ Create `/etc/charter/charter.env`:
 | `DATABASE_URL` | Postgres URL Charter can own |
 | `APP_URL` | Public URL |
 | `CHARTER_LICENSE` | License token for a public host |
+| `CACHE_STORE` | `database`, so a token revoked from the CLI stops working in `serve` |
+| `QUEUE_CONNECTION` | `database`. `charter serve` starts the worker that delivers webhooks |
+| `CHARTER_TRUSTED_PROXIES` | The reverse proxy address, when login rate limits should see each client's IP |
 | `SERVER_HOST` | `127.0.0.1` behind a local reverse proxy, or `0.0.0.0` when callers reach the process directly |
 | `SERVER_TLS_CERT` | PEM file path or PEM text, when Charter terminates TLS |
 | `SERVER_TLS_KEY` | PEM file path or PEM text. Omit it when the cert file also holds the key |

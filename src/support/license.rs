@@ -6,6 +6,7 @@ use laravel::cache;
 use laravel::config::app::Environment;
 use laravel::http::client::{self, reqwest};
 use laravel::prelude::*;
+use laravel::task;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -196,15 +197,30 @@ pub fn deployment_host() -> Option<String> {
         .or_else(|| host_from_url(&config.app.url))
 }
 
-/// Current license snapshot for an HTTP request host.
+/// Current license snapshot for a host, verifying inline when the cached check is stale.
 pub async fn report_for_host(host: &str) -> LicenseReport {
-    match evaluate(host).await {
-        Ok(report) => report,
-        Err(error) => {
-            tracing::warn!(error = %error, "license check failed");
-            fallback_report(host)
-        }
-    }
+    evaluate(host, Refresh::Inline)
+        .await
+        .unwrap_or_else(|error| failed_report(host, &error))
+}
+
+/// Cached license snapshot for an HTTP request host. A stale or missing check refreshes in the
+/// background, so the request never waits on the license server.
+pub async fn cached_report_for_host(host: &str) -> LicenseReport {
+    evaluate(host, Refresh::Background)
+        .await
+        .unwrap_or_else(|error| failed_report(host, &error))
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Refresh {
+    Inline,
+    Background,
+}
+
+fn failed_report(host: &str, error: &laravel::Error) -> LicenseReport {
+    tracing::warn!(error = %error, "license check failed");
+    fallback_report(host)
 }
 
 /// Snapshot for boot and `license:status`, using the configured deployment host.
@@ -233,7 +249,7 @@ pub async fn warn_if_unlicensed_on_boot() {
     }
 }
 
-async fn evaluate(host: &str) -> laravel::Result<LicenseReport> {
+async fn evaluate(host: &str, refresh: Refresh) -> laravel::Result<LicenseReport> {
     let normalized = normalize_host(host);
     let class = classify_host(host);
 
@@ -268,7 +284,50 @@ async fn evaluate(host: &str) -> laravel::Result<LicenseReport> {
         return Ok(report_from_check(entry, normalized, true));
     }
 
-    match verify_remote(&license, host_name).await {
+    let checked = match refresh {
+        Refresh::Inline => refresh_check(&license, host_name, &cache_key, now).await?,
+        Refresh::Background => {
+            refresh_in_background(&license, host_name, &cache_key).await?;
+            None
+        }
+    };
+
+    Ok(match (checked, cached) {
+        (Some(entry), _) => report_from_check(&entry, normalized, false),
+        (None, Some(entry)) => report_from_check(&entry, normalized, true),
+        (None, None) if refresh == Refresh::Background && !cache::has(&failure_key(&cache_key)).await? => {
+            // The first check is still running, so there is no failure to report yet...
+            LicenseReport {
+                nag: false,
+                message: None,
+                ..public_report(LicenseStatus::Unverified, normalized, None, false)
+            }
+        }
+        (None, None) => public_report(LicenseStatus::Unverified, normalized, None, false),
+    })
+}
+
+async fn refresh_in_background(license: &str, host: &str, cache_key: &str) -> laravel::Result<()> {
+    if !cache::add(&format!("{cache_key}:cooldown"), true, 5.minutes()).await? {
+        return Ok(());
+    }
+
+    let (license, host, cache_key) = (license.to_owned(), host.to_owned(), cache_key.to_owned());
+    let started = task::background(async move {
+        let now = laravel::now().timestamp().as_second();
+        refresh_check(&license, &host, &cache_key, now).await?;
+        Ok(())
+    });
+    if let Err(error) = started {
+        tracing::warn!(error = %error, "could not start license refresh");
+    }
+
+    Ok(())
+}
+
+/// Verify with the license server and cache the answer. `None` when the server gave no answer.
+async fn refresh_check(license: &str, host: &str, cache_key: &str, now: i64) -> laravel::Result<Option<CachedCheck>> {
+    match verify_remote(license, host).await {
         Ok(response) => {
             let entry = CachedCheck {
                 valid: response.valid,
@@ -282,22 +341,23 @@ async fn evaluate(host: &str) -> laravel::Result<LicenseReport> {
                 }),
                 checked_at: now,
             };
-            cache::put(&cache_key, &entry, 30.days()).await?;
-            Ok(report_from_check(&entry, normalized, false))
+            cache::put(cache_key, &entry, 30.days()).await?;
+            Ok(Some(entry))
         }
         Err(error) => {
             tracing::warn!(
-                host = host_name,
+                host = host,
                 error = %error,
                 "license verification request failed"
             );
-            if let Some(entry) = cached {
-                Ok(report_from_check(&entry, normalized, true))
-            } else {
-                Ok(public_report(LicenseStatus::Unverified, normalized, None, false))
-            }
+            cache::put(&failure_key(cache_key), true, 1.day()).await?;
+            Ok(None)
         }
     }
+}
+
+fn failure_key(cache_key: &str) -> String {
+    format!("{cache_key}:failed")
 }
 
 async fn verify_remote(license: &str, host: &str) -> laravel::Result<VerifyResponse> {

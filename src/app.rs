@@ -6,7 +6,7 @@ use laravel::rate_limit::TooManyAttempts;
 use laravel::{Application, inertia, model};
 use serde_json::json;
 
-use crate::http::middleware::{HandleInertiaRequests, example_middleware};
+use crate::http::middleware::HandleInertiaRequests;
 use crate::models::User;
 use crate::providers::{AutoMigrateServiceProvider, LicenseServiceProvider, WebhookServiceProvider};
 use crate::routes;
@@ -29,12 +29,12 @@ pub fn configure() -> ApplicationBuilder {
         })
         .with_services(|app| {
             app.singleton(async |_| Ok(Registry::default()));
-            app.singleton(async |_| Ok(crate::support::webhooks::EnabledWebhooks::default()));
         })
         .with_events(|events, _| {
             ledger::register(events);
             registry::register(events);
         })
+        .with_ticks(|ticks, _| crate::console::ticks(ticks))
         .with_auth(|auth, _| {
             auth.session::<model::Users<User>>();
         })
@@ -65,10 +65,16 @@ pub fn configure() -> ApplicationBuilder {
                 routing.routes(move |route| routes::llms::routes(route, docs_enabled));
             }
         })
-        .with_middleware(|middleware, _| {
+        .with_middleware(|middleware, config| {
+            let proxies = config.section::<crate::config::charter::Charter>().trusted_proxies();
+            if !proxies.is_empty()
+                && let Err(error) = middleware.try_trust_proxies(proxies)
+            {
+                panic!("invalid CHARTER_TRUSTED_PROXIES: {error}");
+            }
+
             middleware.web(|web| {
-                web.append(inertia::middleware(HandleInertiaRequests))
-                    .append(example_middleware);
+                web.append(inertia::middleware(HandleInertiaRequests));
             });
         })
         .with_head(|head, _| {

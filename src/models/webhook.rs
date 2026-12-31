@@ -1,4 +1,4 @@
-use laravel::model::{Faker, HasMany, IntoCreate, create, factory, model};
+use laravel::model::{Faker, HasMany, HasOne, IntoCreate, create, factory, model};
 use laravel::str::Uuid;
 use laravel::time::Timestamp;
 use serde::{Deserialize, Serialize};
@@ -34,11 +34,17 @@ pub struct Webhook {
 
     #[has_many]
     pub deliveries: HasMany<WebhookDelivery>,
+    #[has_one(latest_of_many = WebhookDelivery::created_at)]
+    pub latest_delivery: HasOne<Option<WebhookDelivery>>,
 }
 
 impl Webhook {
     pub async fn all_live() -> laravel::Result<Vec<Self>> {
-        Self::query().filter(Self::deleted_at.is_null()).get().await
+        Self::query()
+            .filter(Self::deleted_at.is_null())
+            .order_by(Self::name)
+            .get()
+            .await
     }
 
     pub async fn find_live_or_fail(id: Uuid) -> laravel::Result<Self> {

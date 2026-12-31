@@ -33,8 +33,9 @@ Failed HTTP calls return a JSON:API-style document:
 | `unknown_field` | 422 | The body named a field the resource does not have |
 | `invalid_type` | 422 | A field value has the wrong type |
 | `invalid_value` | 422 | A field value failed its validation rules, including writing `"••••••••"` to a sensitive field |
+| `too_many_requests` | 429 | The caller exceeded the rate limit on login, register, token issue, signup, or a password change |
 
-A field error includes `source.pointer`. A query error includes `source.parameter`. Login, register, token issue, and sign-up are rate limited; those routes are not the JSON:API `/v1` catalog.
+A field error includes `source.pointer`. A query error includes `source.parameter`. A missing or invalid `/v1` token gets `401` with `WWW-Authenticate: Bearer`. Login, register, token issue, signup, and password change are limited to 10 requests per minute. A throttled JSON request still returns a JSON:API error body.
 
 ## CLI
 
