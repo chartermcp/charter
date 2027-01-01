@@ -11,12 +11,20 @@ export default function AssistantIndex(props: AssistantChatProps) {
             title="Assistant"
             breadcrumbs={[{ label: 'Charter' }, { label: 'Assistant' }]}
             topBarActions={
-                <Link
-                    href={props.settingsUrl}
-                    className="focus-ring inline-flex h-8 items-center rounded-[8px] border border-line bg-surface px-3 text-[13px] font-medium text-foreground transition-colors hover:border-line-strong hover:bg-surface-subtle"
-                >
-                    Settings
-                </Link>
+                <div className="flex items-center gap-2">
+                    <Link
+                        href="/console/assistant/metrics"
+                        className="focus-ring inline-flex h-8 items-center rounded-[8px] border border-line bg-surface px-3 text-[13px] font-medium text-foreground transition-colors hover:border-line-strong hover:bg-surface-subtle"
+                    >
+                        Metrics
+                    </Link>
+                    <Link
+                        href={props.settingsUrl}
+                        className="focus-ring inline-flex h-8 items-center rounded-[8px] border border-line bg-surface px-3 text-[13px] font-medium text-foreground transition-colors hover:border-line-strong hover:bg-surface-subtle"
+                    >
+                        Settings
+                    </Link>
+                </div>
             }
         >
             <PageHeader

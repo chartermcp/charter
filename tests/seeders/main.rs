@@ -1,4 +1,7 @@
-use app::models::{AccessToken, Field, LedgerEntry, Permission, Resource, Role, User};
+use app::models::{
+    AccessToken, AssistantRun, AssistantRunStatus, AssistantToolCall, Field, LedgerEntry, Permission, Resource, Role,
+    User,
+};
 use app::seeders;
 use app::support::authz::{Action, grants_all_fields, resolve_for_user};
 use app::support::registry::Registry;
@@ -329,9 +332,12 @@ async fn the_database_seeder_fills_the_console_with_a_ninety_day_history(app: Ap
 
     assert_eq!(LedgerEntry::query().count().await?, 303);
     assert_seeded_ledger_objects().await?;
+    assert_seeded_assistant_metrics().await?;
     assert_recent("users", "created_at").await?;
     assert_recent("_tokens", "created_at").await?;
     assert_recent("_ledger_entries", "occurred_at").await?;
+    assert_recent("_assistant_runs", "created_at").await?;
+    assert_recent("_assistant_tool_calls", "created_at").await?;
     assert_number_fields().await?;
     assert_encrypted_customer_phones().await?;
     assert_admin_reads_customer_phone().await?;
@@ -356,6 +362,100 @@ fn record_count(name: &str) -> u64 {
         "tickets" => 840,
         other => panic!("unexpected resource {other}"),
     }
+}
+
+async fn assert_seeded_assistant_metrics() -> laravel::Result<()> {
+    assert_eq!(AssistantRun::query().count().await?, 48);
+    assert!(AssistantToolCall::query().count().await? > 0);
+
+    assert!(
+        AssistantRun::query()
+            .filter(AssistantRun::user_id.is_null())
+            .count()
+            .await?
+            > 0,
+        "terminal Assistant runs should be seeded"
+    );
+    assert!(
+        AssistantRun::query()
+            .filter(AssistantRun::user_id.is_not_null())
+            .count()
+            .await?
+            > 0,
+        "console Assistant runs should be seeded"
+    );
+    assert!(
+        AssistantRun::query()
+            .filter(AssistantRun::status.eq(AssistantRunStatus::Failed))
+            .count()
+            .await?
+            > 0,
+        "failed Assistant runs should be seeded"
+    );
+
+    let conversations = laravel::db::default_connection()?
+        .query("SELECT count(DISTINCT conversation_id) AS n FROM _assistant_runs WHERE conversation_id IS NOT NULL")
+        .select_one_as::<CountRow>()
+        .await?
+        .map(|row| row.n)
+        .unwrap_or(0);
+    assert_eq!(conversations, 32);
+
+    let multi_run = laravel::db::default_connection()?
+        .query(
+            "SELECT count(*) AS n FROM (\
+             SELECT conversation_id FROM _assistant_runs \
+             WHERE conversation_id IS NOT NULL \
+             GROUP BY conversation_id HAVING count(*) > 1\
+             ) conversations",
+        )
+        .select_one_as::<CountRow>()
+        .await?
+        .map(|row| row.n)
+        .unwrap_or(0);
+    assert!(
+        multi_run > 0,
+        "some Assistant conversations should have more than one run"
+    );
+
+    let deleted = laravel::db::default_connection()?
+        .query(
+            "SELECT count(*) AS n FROM _assistant_runs r \
+             WHERE r.conversation_id IS NOT NULL \
+             AND NOT EXISTS (SELECT 1 FROM agent_conversations c WHERE c.id = r.conversation_id)",
+        )
+        .select_one_as::<CountRow>()
+        .await?
+        .map(|row| row.n)
+        .unwrap_or(0);
+    assert_eq!(
+        deleted, 48,
+        "seeded Assistant metrics should outlive deleted conversations"
+    );
+
+    let since = |seconds: i64| laravel::now().minus(seconds.seconds()).timestamp();
+    for (label, window) in [
+        ("24h", 24 * 3600),
+        ("7d", 7 * 24 * 3600),
+        ("30d", 30 * 24 * 3600),
+        ("90d", 90 * 24 * 3600),
+    ] {
+        let count = AssistantRun::query()
+            .filter(AssistantRun::created_at.ge(since(window)))
+            .count()
+            .await?;
+        assert!(count > 0, "Assistant metrics should have runs in the last {label}");
+    }
+
+    let tools = laravel::db::default_connection()?
+        .query("SELECT count(DISTINCT tool) AS n FROM _assistant_tool_calls")
+        .select_one_as::<CountRow>()
+        .await?
+        .map(|row| row.n)
+        .unwrap_or(0);
+    assert_eq!(tools, 4, "seeded Assistant tool calls should use each read tool");
+
+    Ok(())
 }
 
 async fn assert_seeded_ledger_objects() -> laravel::Result<()> {

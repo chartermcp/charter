@@ -77,6 +77,13 @@ export function CommandPalette({ open, onClose }: Props) {
                 hint: 'Provider keys',
                 href: '/console/assistant/settings',
             },
+            {
+                id: 'assistant-metrics',
+                label: 'Assistant metrics',
+                section: 'System',
+                hint: 'Usage & latency',
+                href: '/console/assistant/metrics',
+            },
             { id: 'config', label: 'charter.toml', section: 'System', href: '/console/config' },
             {
                 id: 'profile',

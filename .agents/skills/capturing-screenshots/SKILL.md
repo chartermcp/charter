@@ -78,6 +78,8 @@ If the background color is stale, wait and read it again before capturing.
 | `console-overview-90d.png` | `/console` |
 | `console-users.png` | `/console/users` |
 | `console-ledger.png` | `/console/ledger` |
+| `console-assistant-metrics.png` | `/console/assistant/metrics` default 7d view, seeded data, no drawer |
+| `console-assistant-metrics-drawer.png` | `/console/assistant/metrics` with a conversation row drawer open |
 | `resource-schema.png` | `/console/resources/articles` |
 | `resource-field-binding.png` | Articles schema with the `slug` row drawer open |
 | `resource-records.png` | `/console/resources/products/records` |

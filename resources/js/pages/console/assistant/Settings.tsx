@@ -58,14 +58,22 @@ export default function AssistantSettings({
                 { label: 'Settings' },
             ]}
             topBarActions={
-                envDisabled ? undefined : (
+                <div className="flex items-center gap-2">
                     <Link
-                        href="/console/assistant"
+                        href="/console/assistant/metrics"
                         className="focus-ring inline-flex h-8 items-center rounded-[8px] border border-line bg-surface px-3 text-[13px] font-medium text-foreground transition-colors hover:border-line-strong hover:bg-surface-subtle"
                     >
-                        Open chat
+                        Metrics
                     </Link>
-                )
+                    {!envDisabled && (
+                        <Link
+                            href="/console/assistant"
+                            className="focus-ring inline-flex h-8 items-center rounded-[8px] border border-line bg-surface px-3 text-[13px] font-medium text-foreground transition-colors hover:border-line-strong hover:bg-surface-subtle"
+                        >
+                            Open chat
+                        </Link>
+                    )}
+                </div>
             }
         >
             <PageHeader
