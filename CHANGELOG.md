@@ -8,6 +8,10 @@ Before 1.0.0 there is no compatibility promise between releases.
 
 ## [Unreleased]
 
+## [1.0.0-rc.2] - 2026-12-31
+
+Still a public release candidate. The config format, the REST and MCP surfaces, and the CLI may still change before 1.0.0.
+
 ### Added
 
 - `charter version` prints the Charter version and checks GitHub Releases for a newer one. If that check fails, the command still prints the local version.

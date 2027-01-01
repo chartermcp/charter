@@ -85,7 +85,7 @@ Mount the PEM files into the container and set the TLS variables to those paths.
 
 ```yaml
   charter:
-    image: ghcr.io/chartermcp/charter:1.0.0-rc.1
+    image: ghcr.io/chartermcp/charter:1.0.0-rc.2
     ports:
       - "8443:8443"
     volumes:

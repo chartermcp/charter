@@ -40,7 +40,7 @@ brew install --cask chartermcp/charter/charter
 Container:
 
 ```sh
-docker pull ghcr.io/chartermcp/charter:1.0.0-rc.1
+docker pull ghcr.io/chartermcp/charter:1.0.0-rc.2
 ```
 
 The install script checks the download against `SHA256SUMS` for that release. Confirm the binary:

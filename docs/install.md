@@ -16,7 +16,7 @@ brew install --cask chartermcp/charter/charter
 Container:
 
 ```sh
-docker pull ghcr.io/chartermcp/charter:1.0.0-rc.1
+docker pull ghcr.io/chartermcp/charter:1.0.0-rc.2
 ```
 
 ## Pin a version
@@ -24,7 +24,7 @@ docker pull ghcr.io/chartermcp/charter:1.0.0-rc.1
 The install script uses the latest GitHub Release, including a prerelease. Pin a version with `CHARTER_VERSION`:
 
 ```sh
-CHARTER_VERSION=1.0.0-rc.1 curl -fsSL https://chartermcp.com/install | sh
+CHARTER_VERSION=1.0.0-rc.2 curl -fsSL https://chartermcp.com/install | sh
 ```
 
 ## Platforms
@@ -46,7 +46,7 @@ charter --version
 For the container image:
 
 ```sh
-docker run --rm ghcr.io/chartermcp/charter:1.0.0-rc.1 --version
+docker run --rm ghcr.io/chartermcp/charter:1.0.0-rc.2 --version
 ```
 
 Each GitHub Release includes the tarballs, `SHA256SUMS`, and `SHA256SUMS.sigstore.json`. After you download those files:
@@ -77,7 +77,7 @@ brew upgrade --cask charter
 Container:
 
 ```sh
-docker pull ghcr.io/chartermcp/charter:1.0.0-rc.1
+docker pull ghcr.io/chartermcp/charter:1.0.0-rc.2
 ```
 
 ## Next steps
