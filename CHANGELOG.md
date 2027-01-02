@@ -8,6 +8,12 @@ Before 1.0.0 there is no compatibility promise between releases.
 
 ## [Unreleased]
 
+### Changed
+
+- The Release workflow asks for `release` environment approval as soon as the tag check passes, so a reviewer can approve while the binaries build.
+- Release binary jobs cache Cargo artifacts per target.
+- The Linux arm64 release binary builds on an ARM runner.
+
 ## [1.0.0-rc.2] - 2026-12-31
 
 Still a public release candidate. The config format, the REST and MCP surfaces, and the CLI may still change before 1.0.0.
