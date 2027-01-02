@@ -10,8 +10,10 @@ The script checks the download against `SHA256SUMS` for that release.
 Homebrew:
 
 ```sh
-brew install --cask chartermcp/charter/charter
+brew install chartermcp/charter/charter
 ```
+
+If you installed the old cask, run `brew uninstall --cask charter` first.
 
 Container:
 
@@ -71,7 +73,7 @@ curl -fsSL https://chartermcp.com/install | sh
 Homebrew:
 
 ```sh
-brew upgrade --cask charter
+brew upgrade charter
 ```
 
 Container:
