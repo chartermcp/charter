@@ -10,6 +10,7 @@ Before 1.0.0 there is no compatibility promise between releases.
 
 ### Changed
 
+- Homebrew installs Charter as a formula. Run `brew install chartermcp/charter/charter`. If you already installed the old cask, run `brew uninstall --cask charter` first.
 - The Release workflow asks for `release` environment approval as soon as the tag check passes, so a reviewer can approve while the binaries build.
 - Release binary jobs cache Cargo artifacts per target.
 - The Linux arm64 release binary builds on an ARM runner.
