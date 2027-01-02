@@ -25,8 +25,11 @@
 # Required for a full install path:
 #   HOMEBREW_TAP_GITHUB_TOKEN — contents:write on chartermcp/homebrew-charter
 #
-# Publish jobs use the `release` GitHub Environment. Add required reviewers
-# there, and restrict `v*` tag creation to release managers.
+# The approve job uses the `release` GitHub Environment. Required reviewers
+# can approve while the binaries build. Attach and GHCR wait for that job.
+# Homebrew names the environment because HOMEBREW_TAP_GITHUB_TOKEN is stored
+# there, so GitHub may ask for a second review before the cask publish.
+# Restrict `v*` tag creation to release managers.
 
 name: Release
 
@@ -55,7 +58,6 @@ env:
     RELEASE_TAG: ${{ github.event.release.tag_name || inputs.tag }}
     RUST_VERSION: "1.101.0"
     ZIG_VERSION: "0.16.0"
-    ZIG_SHA256: "70e49664a74374b48b51e6f3fdfbf437f6395d42509050588bd49abe52ba3d00"
 
 jobs:
     guard:
@@ -195,6 +197,17 @@ jobs:
                       gh release view "$TAG" --json assets --jq '.assets[].name'
                   fi
 
+    approve:
+        name: Approve the release
+        needs: guard
+        runs-on: ubuntu-24.04
+        timeout-minutes: 5
+        environment: release
+        permissions: {}
+        steps:
+            - name: Record approval
+              run: echo "The release environment was approved."
+
     frontend:
         name: Frontend
         needs: guard
@@ -267,16 +280,22 @@ jobs:
                       target: x86_64-unknown-linux-musl
                       os: ubuntu-24.04
                       zigbuild: true
+                      zig_target: x86_64-linux
+                      zig_sha256: "70e49664a74374b48b51e6f3fdfbf437f6395d42509050588bd49abe52ba3d00"
                       docker_arch: amd64
                     - id: linux-arm64
                       target: aarch64-unknown-linux-musl
-                      os: ubuntu-24.04
+                      os: ubuntu-24.04-arm
                       zigbuild: true
+                      zig_target: aarch64-linux
+                      zig_sha256: "ea4b09bfb22ec6f6c6ceac57ab63efb6b46e17ab08d21f69f3a48b38e1534f17"
                       docker_arch: arm64
                     - id: darwin-arm64
                       target: aarch64-apple-darwin
                       os: macos-15
                       zigbuild: false
+                      zig_target: ""
+                      zig_sha256: ""
                       docker_arch: ""
         steps:
             - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -331,17 +350,23 @@ jobs:
                   toolchain: ${{ env.RUST_VERSION }}
                   targets: ${{ matrix.target }}
 
+            - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+              with:
+                  key: release-${{ matrix.target }}
+                  cache-on-failure: true
+
             - name: Install zig
               if: matrix.zigbuild
               env:
                   ZIG_VERSION: ${{ env.ZIG_VERSION }}
-                  ZIG_SHA256: ${{ env.ZIG_SHA256 }}
+                  ZIG_TARGET: ${{ matrix.zig_target }}
+                  ZIG_SHA256: ${{ matrix.zig_sha256 }}
               run: |
                   set -euo pipefail
-                  curl -fsSL -o zig.tar.xz "https://ziglang.org/download/${ZIG_VERSION}/zig-x86_64-linux-${ZIG_VERSION}.tar.xz"
+                  curl -fsSL -o zig.tar.xz "https://ziglang.org/download/${ZIG_VERSION}/zig-${ZIG_TARGET}-${ZIG_VERSION}.tar.xz"
                   echo "${ZIG_SHA256}  zig.tar.xz" | sha256sum --check
                   tar -xf zig.tar.xz
-                  echo "$PWD/zig-x86_64-linux-${ZIG_VERSION}" >> "$GITHUB_PATH"
+                  echo "$PWD/zig-${ZIG_TARGET}-${ZIG_VERSION}" >> "$GITHUB_PATH"
 
             - name: Install cargo-zigbuild
               if: matrix.zigbuild
@@ -422,10 +447,9 @@ jobs:
 
     release:
         name: Attach release assets
-        needs: [guard, binaries]
+        needs: [guard, approve, binaries]
         runs-on: ubuntu-24.04
         timeout-minutes: 20
-        environment: release
         permissions:
             contents: write
             id-token: write
@@ -567,10 +591,9 @@ jobs:
 
     image:
         name: Publish image to GHCR
-        needs: [guard, binaries, release]
+        needs: [guard, approve, binaries, release]
         runs-on: ubuntu-24.04
         timeout-minutes: 20
-        environment: release
         permissions:
             contents: read
             packages: write
@@ -693,7 +716,7 @@ jobs:
 
     homebrew:
         name: Publish Homebrew cask
-        needs: [guard, release]
+        needs: [guard, approve, release]
         if: needs.guard.outputs.promote == 'true'
         continue-on-error: true
         runs-on: ubuntu-24.04
